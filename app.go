@@ -602,9 +602,6 @@ func (a *App) prepare() error {
 func (a *App) newServer() *fasthttp.Server {
 	return &fasthttp.Server{
 		Handler:            panicGuard(a.Router.HandleRequest),
-		ReadTimeout:        a.Config.Server.ReadTimeout,
-		WriteTimeout:       a.Config.Server.WriteTimeout,
-		IdleTimeout:        a.Config.Server.IdleTimeout,
 		MaxRequestBodySize: a.Config.Server.MaxRequestBodySize,
 	}
 }
@@ -643,6 +640,8 @@ func displayHost(addr string, tls bool) string {
 
 // serve runs the fasthttp server over ln, using TLS when a cert/key is configured.
 func (a *App) serve(server *fasthttp.Server, ln net.Listener) error {
+	cfg := &a.Config.Server
+	ln = newTimeoutListener(ln, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout)
 	if a.Config.Server.TLSEnabled() {
 		return server.ServeTLS(ln, a.Config.Server.TLSCertFile, a.Config.Server.TLSKeyFile)
 	}
