@@ -8,6 +8,23 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Server timeouts no longer cost time on every request.** `ReadTimeout`,
+  `WriteTimeout` and `IdleTimeout` used to be handed to fasthttp, which arms a
+  socket deadline (a runtime timer) around every read and write. They are now
+  enforced by a wrapper around the listener: one goroutine per listener checks
+  the open connections every tenth of the shortest timeout (between 10ms and
+  500ms), so a timeout fires within that interval of its nominal time. The read
+  timeout counts from the first byte of a request (from accept for the first
+  request), the idle timeout from the end of the previous response, and the
+  write timeout limits each write to the connection rather than the whole
+  response, so pipelined responses each get the full timeout. On the
+  goichi-bench HTTP scenarios this cuts server CPU per request by 8-12%
+  (about 1.5 µs), to within 2% of goichi with no timeouts at all. A
+  connection whose deadline is set by code, for example after a hijack, leaves
+  the check and keeps its own deadlines.
+
 ## [0.6.0] - 2026-11-26
 
 ### Changed
