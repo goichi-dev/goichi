@@ -179,6 +179,42 @@ an error closes the connection. `OnClose` reports the bytes moved each way.
 Because the hooks work on bytes, the same proxy fronts any protocol without the
 framework needing to parse it.
 
+## Cookies
+
+`SetCookie` starts from the safe settings — `HttpOnly`, `SameSite=Lax`,
+`Path=/`, and `Secure` whenever the request arrived over HTTPS — so the usual
+session cookie needs only a name and a value:
+
+```go
+app.POST("/login", func(c *goichi.Context) error {
+	// ... check the credentials
+	if err := c.SetCookie(goichi.Cookie{Name: "session", Value: token, MaxAge: 3600}); err != nil {
+		return err
+	}
+	return c.NoContent()
+})
+
+app.GET("/me", func(c *goichi.Context) error {
+	session := c.Cookie("session")
+	if session == "" {
+		return c.Unauthorized("not signed in")
+	}
+	// ... look the session up
+	return c.NoContent()
+})
+
+app.POST("/logout", func(c *goichi.Context) error {
+	c.ClearCookie("session")
+	return c.NoContent()
+})
+```
+
+Set `ScriptReadable` to let the page's JavaScript read a cookie, `SameSite` to
+`goichi.SameSiteStrict` or `goichi.SameSiteNone`, and `Secure` to require HTTPS
+even on a plain-HTTP request. `SetCookie` returns an error for a name or value a
+cookie cannot carry, so encode free text (for example with
+`base64.RawURLEncoding`) before storing it.
+
 ## Testing
 
 `App.Test` sends a request through the app — its middleware, router and

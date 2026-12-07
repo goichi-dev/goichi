@@ -17,6 +17,18 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   full before `Test` returns. An optional timeout bounds the exchange (5 seconds
   by default; zero or less waits indefinitely). Protocol servers are not started
   and TLS is not used.
+- **Cookies: `Context.Cookie`, `Context.SetCookie` and `Context.ClearCookie`.**
+  `SetCookie` takes a `Cookie` whose zero values are the safe ones: the cookie
+  is `HttpOnly` (unless `ScriptReadable`), `SameSite=Lax`, `Path=/`, and
+  `Secure` whenever the request arrived over HTTPS. `SameSite=None` and
+  `Partitioned` always add `Secure`. A name that is not a token, a value holding
+  a character a cookie cannot carry (space, quote, comma, semicolon, backslash,
+  control characters), a `;` or control character in `Path` or `Domain`, or an
+  unknown `SameSite` returns an error and sets nothing, so a value taken from a
+  request cannot add cookie attributes.
+- `Context.IsHTTPS` and `core.IsHTTPS` report whether a request arrived over
+  HTTPS: on TLS, or behind a proxy that set `X-Forwarded-Proto: https`.
+  `SecurityHeaders` uses the same check for `Strict-Transport-Security`.
 
 ### Fixed
 
