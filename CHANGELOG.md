@@ -8,6 +8,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
 ### Changed
 
 - **Breaking: `SecurityHeaders` sends only the headers a browser acts on.**
@@ -19,8 +21,10 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   when the handler set its own; a JSON or plain-text body is not something a
   browser applies a CSP to. `X-Xss-Protection: 0` is no longer sent: it
   switched off a filter that current browsers no longer have. A JSON response
-  over plain HTTP now carries three security headers instead of six, which
-  takes most of their per-request cost away.
+  over plain HTTP now carries three security headers instead of six, and its
+  response header is 401 → 174 bytes on a small JSON body. Routing a request
+  in process is 10–15% faster on goichi-bench; HTTP throughput on loopback did
+  not change measurably.
 
 ### Added
 
@@ -308,7 +312,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.7.0
 [0.6.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.6.2
 [0.6.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.6.1
 [0.6.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.6.0
