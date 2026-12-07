@@ -8,6 +8,22 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **`App.Test` sends a request to the app without opening a port.** It takes a
+  `*http.Request` and returns the `*http.Response`, served by the app's own
+  server over an in-memory connection, so the request passes through the same
+  middleware, timeouts and router as one from the network. The body is read in
+  full before `Test` returns. An optional timeout bounds the exchange (5 seconds
+  by default; zero or less waits indefinitely). Protocol servers are not started
+  and TLS is not used.
+
+### Fixed
+
+- `Listen` and `ListenGraceful` finalise the route table once, even when called
+  after `Test` or after each other, instead of registering the favicon and docs
+  routes again.
+
 ## [0.7.0] - 2026-12-07
 
 ### Changed
