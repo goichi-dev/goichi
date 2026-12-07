@@ -23,6 +23,13 @@ type ErrorHandler func(c *Context, err error) error
 // Middleware wraps a Handler to run code before and after it.
 type Middleware func(Handler) Handler
 
+// JSONCodec replaces the JSON functions Context.JSON and Context.Bind use. A
+// nil function falls back to github.com/goccy/go-json.
+type JSONCodec struct {
+	Marshal   func(v any) ([]byte, error)
+	Unmarshal func(data []byte, v any) error
+}
+
 type Param struct {
 	Key   string
 	Value string
@@ -35,6 +42,8 @@ type Context struct {
 	Params     []Param
 	JWTClaims  map[string]any
 	Locals     map[string]any
+	// Codec, when set, is used by JSON and Bind instead of go-json.
+	Codec *JSONCodec
 }
 
 // Set stores a value for the lifetime of the request.
@@ -73,6 +82,14 @@ func (c *Context) Status(code int) *Context {
 // JSON writes v as an application/json response body.
 func (c *Context) JSON(v any) error {
 	c.RequestCtx.SetContentType("application/json")
+	if c.Codec != nil && c.Codec.Marshal != nil {
+		b, err := c.Codec.Marshal(v)
+		if err != nil {
+			return err
+		}
+		_, err = c.RequestCtx.Write(b)
+		return err
+	}
 	return json.NewEncoder(c.RequestCtx).Encode(v)
 }
 
@@ -266,7 +283,11 @@ func (c *Context) Bind(v any) error {
 
 	body := c.RequestCtx.PostBody()
 	if len(body) > 0 {
-		if err := json.Unmarshal(body, v); err != nil {
+		unmarshal := json.Unmarshal
+		if c.Codec != nil && c.Codec.Unmarshal != nil {
+			unmarshal = c.Codec.Unmarshal
+		}
+		if err := unmarshal(body, v); err != nil {
 			return fmt.Errorf("invalid JSON: %w", err)
 		}
 	}

@@ -6,3 +6,6 @@ import (
 
 type Handler = core.Handler
 type Middleware = core.Middleware
+
+// JSONCodec replaces the JSON functions used by Context.JSON and Context.Bind.
+type JSONCodec = core.JSONCodec

@@ -8,6 +8,27 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: `SecurityHeaders` sends only the headers a browser acts on.**
+  `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` still go on
+  every response. `Strict-Transport-Security` is now sent only over HTTPS — on a
+  TLS connection, or when a proxy that terminated TLS sets
+  `X-Forwarded-Proto: https` — because browsers ignore it over plain HTTP.
+  `Content-Security-Policy` is now sent only on `text/html` responses, and not
+  when the handler set its own; a JSON or plain-text body is not something a
+  browser applies a CSP to. `X-Xss-Protection: 0` is no longer sent: it
+  switched off a filter that current browsers no longer have. A JSON response
+  over plain HTTP now carries three security headers instead of six, which
+  takes most of their per-request cost away.
+
+### Added
+
+- **`Config.JSON` replaces go-json.** Set `Marshal` and/or `Unmarshal` to use
+  another JSON library in `Context.JSON` and `Context.Bind` for routes served by
+  the router; a function left nil keeps `github.com/goccy/go-json`. goichi adds
+  no dependency for this: bring the library you want.
+
 ## [0.6.2] - 2026-12-07
 
 ### Changed
