@@ -12,12 +12,11 @@ var (
 		{[]byte("X-Frame-Options"), []byte("DENY")},
 		{[]byte("Referrer-Policy"), []byte("no-referrer")},
 	}
-	hstsKey     = []byte("Strict-Transport-Security")
-	hstsValue   = []byte("max-age=63072000; includeSubDomains; preload")
-	cspKey      = []byte("Content-Security-Policy")
-	cspValue    = []byte("default-src 'self'; script-src 'self' cdn.jsdelivr.net; style-src 'self' cdn.jsdelivr.net 'unsafe-inline';")
-	textHTML    = []byte("text/html")
-	schemeHTTPS = []byte("https")
+	hstsKey   = []byte("Strict-Transport-Security")
+	hstsValue = []byte("max-age=63072000; includeSubDomains; preload")
+	cspKey    = []byte("Content-Security-Policy")
+	cspValue  = []byte("default-src 'self'; script-src 'self' cdn.jsdelivr.net; style-src 'self' cdn.jsdelivr.net 'unsafe-inline';")
+	textHTML  = []byte("text/html")
 )
 
 // SecurityHeaders adds common HTTP security headers. Enable in production.
@@ -35,7 +34,7 @@ func SecurityHeaders() core.Middleware {
 			for _, kv := range securityHeaders {
 				h.SetCanonical(kv[0], kv[1])
 			}
-			if ctx.IsTLS() || forwardedHTTPS(ctx.Request.Header.Peek("X-Forwarded-Proto")) {
+			if core.IsHTTPS(ctx) {
 				h.SetCanonical(hstsKey, hstsValue)
 			}
 			err := next(c)
@@ -45,11 +44,4 @@ func SecurityHeaders() core.Middleware {
 			return err
 		}
 	}
-}
-
-func forwardedHTTPS(v []byte) bool {
-	if i := bytes.IndexByte(v, ','); i >= 0 {
-		v = v[:i]
-	}
-	return bytes.EqualFold(bytes.TrimSpace(v), schemeHTTPS)
 }
