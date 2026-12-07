@@ -221,6 +221,33 @@ browsers then refuse the cookie unless it is `Secure`, has `Path=/` and no
 the prefix and refuses a `Domain` or another `Path`. It needs HTTPS: over plain
 HTTP during development, use a name without the prefix.
 
+## Files
+
+`SendFile` serves a file from a directory; the name can come straight from the
+request, because it is opened through `os.Root` and cannot reach outside the
+directory — not with `..`, an absolute path or a symbolic link:
+
+```go
+app.GET("/assets/*filepath", func(c *goichi.Context) error {
+	return c.SendFile("./public", c.Param("filepath"))
+})
+```
+
+Serve files that users uploaded with `Download`, which makes the browser save
+the file instead of opening it. Served inline, an uploaded HTML or SVG file would
+run as a page of your site:
+
+```go
+app.GET("/files/:id", func(c *goichi.Context) error {
+	f := lookUpFile(c.Param("id")) // your storage
+	return c.Download("./uploads", f.StoredName, f.OriginalName)
+})
+```
+
+The download name may hold any characters, Thai included. Both answer
+`If-Modified-Since`, `Range` and `HEAD` requests. `SendFS` and `DownloadFS` do
+the same from an `fs.FS`, such as an `embed.FS`.
+
 ## Testing
 
 `App.Test` sends a request through the app — its middleware, router and
