@@ -10,6 +10,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Added
 
+- **Redirects that cannot be turned into open redirects: `Context.Redirect`
+  and `Context.RedirectExternal`.** `Redirect(location)` accepts only a path on
+  this site, starting with a single `/`; absolute URLs, `javascript:` and other
+  schemes, and the forms browsers read as another host (`//evil.com`,
+  `/\evil.com`, also percent-encoded as `/%2f%2fevil.com` or `/%5cevil.com`)
+  return an error and set nothing, as do control characters, so a `?next=`
+  value cannot send users elsewhere or add headers. `RedirectExternal(url,
+  allowedHosts)` sends users to another site only when its host is listed,
+  compared exactly (no subdomains); a URL with user information
+  (`https://good.com@evil.com`), a backslash, `%` or non-ASCII in the host, or a
+  space or control character anywhere is refused. The status is 302 unless
+  301, 303, 307 or 308 is given; the body is emptied.
+
 - **Files: `Context.SendFile`, `Context.Download`, `Context.SendFS` and
   `Context.DownloadFS`.** `SendFile(root, name)` opens `name` through
   `os.Root`, so `..`, absolute paths and symbolic links leading out of `root`

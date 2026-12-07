@@ -13,6 +13,70 @@ import (
 	"strings"
 )
 
+var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
+
+const (
+	// 2xx Success
+	StatusOK                   = 200
+	StatusCreated              = 201
+	StatusAccepted             = 202
+	StatusNonAuthoritativeInfo = 203
+	StatusNoContent            = 204
+	StatusResetContent         = 205
+	StatusPartialContent       = 206
+
+	// 3xx Redirection
+	StatusMultipleChoices   = 300
+	StatusMovedPermanently  = 301
+	StatusFound             = 302
+	StatusSeeOther          = 303
+	StatusNotModified       = 304
+	StatusTemporaryRedirect = 307
+	StatusPermanentRedirect = 308
+
+	// 4xx Client errors
+	StatusBadRequest                   = 400
+	StatusUnauthorized                 = 401
+	StatusPaymentRequired              = 402
+	StatusForbidden                    = 403
+	StatusNotFound                     = 404
+	StatusMethodNotAllowed             = 405
+	StatusNotAcceptable                = 406
+	StatusProxyAuthRequired            = 407
+	StatusRequestTimeout               = 408
+	StatusConflict                     = 409
+	StatusGone                         = 410
+	StatusLengthRequired               = 411
+	StatusPreconditionFailed           = 412
+	StatusRequestEntityTooLarge        = 413
+	StatusRequestURITooLong            = 414
+	StatusUnsupportedMediaType         = 415
+	StatusRequestedRangeNotSatisfiable = 416
+	StatusExpectationFailed            = 417
+	StatusTeapot                       = 418
+	StatusUnprocessableEntity          = 422
+	StatusLocked                       = 423
+	StatusFailedDependency             = 424
+	StatusUpgradeRequired              = 426
+	StatusPreconditionRequired         = 428
+	StatusTooManyRequests              = 429
+	StatusHeaderFieldsTooLarge         = 431
+	StatusUnavailableForLegalReasons   = 451
+
+	// 5xx Server errors
+	StatusInternalServerError           = 500
+	StatusNotImplemented                = 501
+	StatusBadGateway                    = 502
+	StatusServiceUnavailable            = 503
+	StatusGatewayTimeout                = 504
+	StatusHTTPVersionNotSupported       = 505
+	StatusVariantAlsoNegotiates         = 506
+	StatusInsufficientStorage           = 507
+	StatusLoopDetected                  = 508
+	StatusNotExtended                   = 510
+	StatusNetworkAuthenticationRequired = 511
+)
+
 // Handler responds to a request. Returning a non-nil error hands control to the
 // router's error handler.
 type Handler func(c *Context) error
@@ -205,68 +269,6 @@ func (c *Context) TooManyRequests(msg string) error {
 func (c *Context) InternalError(msg string) error {
 	return c.Status(StatusInternalServerError).JSON(map[string]string{"error": msg})
 }
-
-const (
-	// 2xx Success
-	StatusOK                   = 200
-	StatusCreated              = 201
-	StatusAccepted             = 202
-	StatusNonAuthoritativeInfo = 203
-	StatusNoContent            = 204
-	StatusResetContent         = 205
-	StatusPartialContent       = 206
-
-	// 3xx Redirection
-	StatusMultipleChoices   = 300
-	StatusMovedPermanently  = 301
-	StatusFound             = 302
-	StatusSeeOther          = 303
-	StatusNotModified       = 304
-	StatusTemporaryRedirect = 307
-	StatusPermanentRedirect = 308
-
-	// 4xx Client errors
-	StatusBadRequest                   = 400
-	StatusUnauthorized                 = 401
-	StatusPaymentRequired              = 402
-	StatusForbidden                    = 403
-	StatusNotFound                     = 404
-	StatusMethodNotAllowed             = 405
-	StatusNotAcceptable                = 406
-	StatusProxyAuthRequired            = 407
-	StatusRequestTimeout               = 408
-	StatusConflict                     = 409
-	StatusGone                         = 410
-	StatusLengthRequired               = 411
-	StatusPreconditionFailed           = 412
-	StatusRequestEntityTooLarge        = 413
-	StatusRequestURITooLong            = 414
-	StatusUnsupportedMediaType         = 415
-	StatusRequestedRangeNotSatisfiable = 416
-	StatusExpectationFailed            = 417
-	StatusTeapot                       = 418
-	StatusUnprocessableEntity          = 422
-	StatusLocked                       = 423
-	StatusFailedDependency             = 424
-	StatusUpgradeRequired              = 426
-	StatusPreconditionRequired         = 428
-	StatusTooManyRequests              = 429
-	StatusHeaderFieldsTooLarge         = 431
-	StatusUnavailableForLegalReasons   = 451
-
-	// 5xx Server errors
-	StatusInternalServerError           = 500
-	StatusNotImplemented                = 501
-	StatusBadGateway                    = 502
-	StatusServiceUnavailable            = 503
-	StatusGatewayTimeout                = 504
-	StatusHTTPVersionNotSupported       = 505
-	StatusVariantAlsoNegotiates         = 506
-	StatusInsufficientStorage           = 507
-	StatusLoopDetected                  = 508
-	StatusNotExtended                   = 510
-	StatusNetworkAuthenticationRequired = 511
-)
 
 // Bind fills v from the request: the JSON body first, then any fields tagged
 // query, param or header. If v implements SetDefaults() it is called next, and
@@ -471,8 +473,6 @@ func validateStruct(rv reflect.Value, errs *[]string) {
 func isZero(fv reflect.Value) bool {
 	return fv.IsZero()
 }
-
-var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
 
 func isEmail(s string) bool {
 	if s == "" {

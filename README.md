@@ -248,6 +248,28 @@ The download name may hold any characters, Thai included. Both answer
 `If-Modified-Since`, `Range` and `HEAD` requests. `SendFS` and `DownloadFS` do
 the same from an `fs.FS`, such as an `embed.FS`.
 
+## Redirects
+
+`Redirect` sends the client to a path on your own site, and refuses anything
+that would leave it, so a destination taken from the request is safe to pass:
+
+```go
+app.POST("/login", func(c *goichi.Context) error {
+	// ... sign the user in
+	if err := c.Redirect(c.Query("next"), goichi.StatusSeeOther); err != nil {
+		return c.Redirect("/", goichi.StatusSeeOther)
+	}
+	return nil
+})
+```
+
+`https://evil.com`, `//evil.com`, `/\evil.com` and their percent-encoded forms
+are refused. To send users to another site, name the hosts you trust:
+
+```go
+return c.RedirectExternal(target, []string{"pay.example.com", "accounts.example.com"})
+```
+
 ## Testing
 
 `App.Test` sends a request through the app — its middleware, router and
