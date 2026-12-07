@@ -10,6 +10,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Added
 
+- **Files: `Context.SendFile`, `Context.Download`, `Context.SendFS` and
+  `Context.DownloadFS`.** `SendFile(root, name)` opens `name` through
+  `os.Root`, so `..`, absolute paths and symbolic links leading out of `root`
+  cannot reach outside it; names the operating system treats specially (`CON`
+  on Windows, alternate data streams) are refused too. A refused, missing,
+  directory or non-regular name gets the same `404`, so a client cannot probe
+  which files exist. `Download` adds `Content-Disposition: attachment` with an
+  ASCII and an RFC 5987 UTF-8 filename (Thai names keep their characters); only
+  the last element of the given filename is kept and control characters are
+  dropped. Both answer `If-Modified-Since` with `304`, a single `Range` (with
+  `If-Range`) with `206` or `416`, and `HEAD`. `SendFS` and `DownloadFS` serve
+  from an `fs.FS` such as `embed.FS`.
+
 - **`App.Test` sends a request to the app without opening a port.** It takes a
   `*http.Request` and returns the `*http.Response`, served by the app's own
   server over an in-memory connection, so the request passes through the same
