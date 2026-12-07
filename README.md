@@ -213,7 +213,13 @@ Set `ScriptReadable` to let the page's JavaScript read a cookie, `SameSite` to
 `goichi.SameSiteStrict` or `goichi.SameSiteNone`, and `Secure` to require HTTPS
 even on a plain-HTTP request. `SetCookie` returns an error for a name or value a
 cookie cannot carry, so encode free text (for example with
-`base64.RawURLEncoding`) before storing it.
+`base64.RawURLEncoding`) before storing it, and for a cookie over 4096 bytes.
+
+For a session cookie, prefer the `__Host-` name prefix (`__Host-session`):
+browsers then refuse the cookie unless it is `Secure`, has `Path=/` and no
+`Domain`, so a subdomain cannot set or overwrite it. goichi adds `Secure` for
+the prefix and refuses a `Domain` or another `Path`. It needs HTTPS: over plain
+HTTP during development, use a name without the prefix.
 
 ## Testing
 

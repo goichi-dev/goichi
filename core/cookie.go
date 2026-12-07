@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/valyala/fasthttp"
@@ -13,8 +14,12 @@ var (
 	headerForwardProto = []byte("X-Forwarded-Proto")
 )
 
-// SameSite values for Cookie.SameSite.
 const (
+	hostPrefix    = "__Host-"
+	securePrefix  = "__Secure-"
+	maxCookieSize = 4096
+
+	// SameSite values for Cookie.SameSite.
 	SameSiteLax    = "Lax"
 	SameSiteStrict = "Strict"
 	SameSiteNone   = "None"
@@ -41,7 +46,9 @@ type Cookie struct {
 	// is HttpOnly, which keeps it out of reach of an injected script.
 	ScriptReadable bool
 	// Secure sends the cookie only over HTTPS. It is set automatically when the
-	// request arrived over HTTPS; set it to require HTTPS on any request.
+	// request arrived over HTTPS, and for names starting with __Secure- or
+	// __Host-, which browsers keep only when Secure; set it to require HTTPS on
+	// any request.
 	Secure bool
 	// Partitioned keeps a cross-site cookie separate per top-level site (CHIPS).
 	// It requires Secure, which it sets.
@@ -51,6 +58,13 @@ type Cookie struct {
 // IsHTTPS reports whether the request reached the client side over HTTPS: on a
 // TLS connection, or through a proxy that terminated TLS and set
 // X-Forwarded-Proto: https.
+//
+// The header is sent by the client unless a proxy in front of the app replaces
+// it, so a client can claim HTTPS over plain HTTP. goichi uses IsHTTPS only to
+// add protection (Secure cookies, Strict-Transport-Security), which a false
+// claim cannot weaken. Do not use it to allow anything, such as accepting a
+// login only over HTTPS, unless every request reaches the app through a proxy
+// that sets X-Forwarded-Proto itself.
 func IsHTTPS(ctx *fasthttp.RequestCtx) bool {
 	if ctx.IsTLS() {
 		return true
@@ -108,7 +122,8 @@ func (c *Context) SetCookie(ck Cookie) error {
 	}
 	fc.SetHTTPOnly(!ck.ScriptReadable)
 
-	secure := ck.Secure || ck.Partitioned || ck.SameSite == SameSiteNone || c.IsHTTPS()
+	secure := ck.Secure || ck.Partitioned || ck.SameSite == SameSiteNone ||
+		strings.HasPrefix(ck.Name, hostPrefix) || strings.HasPrefix(ck.Name, securePrefix) || c.IsHTTPS()
 	fc.SetSecure(secure)
 	switch ck.SameSite {
 	case "", SameSiteLax:
@@ -141,6 +156,12 @@ func checkCookie(ck Cookie) error {
 		if !isTokenChar(ck.Name[i]) {
 			return fmt.Errorf("goichi: cookie name %q has an invalid character", ck.Name)
 		}
+	}
+	if len(ck.Name)+len(ck.Value) > maxCookieSize {
+		return fmt.Errorf("goichi: cookie %q is larger than the %d bytes browsers keep", ck.Name, maxCookieSize)
+	}
+	if strings.HasPrefix(ck.Name, hostPrefix) && (ck.Domain != "" || ck.Path != "" && ck.Path != "/") {
+		return fmt.Errorf("goichi: cookie %q has the __Host- prefix, which requires Path \"/\" and no Domain", ck.Name)
 	}
 	for i := 0; i < len(ck.Value); i++ {
 		if !isCookieValueChar(ck.Value[i]) {
