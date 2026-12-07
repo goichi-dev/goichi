@@ -179,6 +179,32 @@ an error closes the connection. `OnClose` reports the bytes moved each way.
 Because the hooks work on bytes, the same proxy fronts any protocol without the
 framework needing to parse it.
 
+## Testing
+
+`App.Test` sends a request through the app — its middleware, router and
+timeouts — without opening a port, so handlers can be tested with the standard
+`testing` package:
+
+```go
+func TestPing(t *testing.T) {
+	app := goichi.New(goichi.Config{})
+	app.GET("/ping", func(c *goichi.Context) error {
+		return c.Ok(map[string]string{"message": "pong"})
+	})
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/ping", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+}
+```
+
+The response body is already read, so it may be inspected after `Test` returns.
+Pass a timeout as a second argument to change the 5-second default.
+
 ## Multi-protocol example
 
 Runnable examples — one per protocol, plus a server that starts every protocol

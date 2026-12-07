@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/goichi-dev/goichi/protocol"
 	"github.com/soheilhy/cmux"
 	"github.com/valyala/fasthttp"
+	"github.com/valyala/fasthttp/fasthttputil"
 	"google.golang.org/grpc"
 )
 
@@ -121,6 +123,12 @@ type App struct {
 	// Unified JWT configuration
 	jwtConfig *middleware.JWTConfig
 	Registry  *protocol.ProtocolRegistry
+
+	prepareOnce sync.Once
+	prepareErr  error
+	testOnce    sync.Once
+	testLn      *fasthttputil.InmemoryListener
+	testErr     error
 }
 
 // New returns an App configured by config, with panic recovery and security
@@ -595,15 +603,19 @@ func (a *App) ListenGraceful(addr string) error {
 }
 
 // prepare validates the configuration and finalises the route table. It runs
-// before the listener is bound so misconfiguration fails fast.
+// before the listener is bound so misconfiguration fails fast, and only once:
+// Test and Listen may both call it.
 func (a *App) prepare() error {
-	if err := a.ValidateConfig(); err != nil {
-		return err
-	}
-	a.registerFavicon()
-	a.registerAllDocs()
-	a.Router.Build()
-	return nil
+	a.prepareOnce.Do(func() {
+		if err := a.ValidateConfig(); err != nil {
+			a.prepareErr = err
+			return
+		}
+		a.registerFavicon()
+		a.registerAllDocs()
+		a.Router.Build()
+	})
+	return a.prepareErr
 }
 
 // newServer builds the fasthttp server for the main listener.
