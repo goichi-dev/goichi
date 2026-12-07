@@ -8,6 +8,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
 ### Added
 
 - **Redirects that cannot be turned into open redirects: `Context.Redirect`
@@ -372,7 +374,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.8.0
 [0.7.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.7.0
 [0.6.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.6.2
 [0.6.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.6.1
