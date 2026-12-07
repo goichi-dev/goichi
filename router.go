@@ -37,6 +37,9 @@ type Router struct {
 	// ErrorHandler, when set, receives any error returned by a handler.
 	ErrorHandler core.ErrorHandler
 
+	// JSONCodec, when set, is handed to every request's Context.
+	JSONCodec *core.JSONCodec
+
 	// StrictSlash distinguishes "/users" from "/users/" when true. When false
 	// (the default) a trailing slash is ignored.
 	StrictSlash bool
@@ -344,7 +347,7 @@ func releaseContext(pc *pooledContext) {
 
 func (r *Router) run(pc *pooledContext, ctx *fasthttp.RequestCtx, handler Handler, params []capture, allowed []string) {
 	c := &pc.ctx
-	c.RequestCtx, c.Params = ctx, params
+	c.RequestCtx, c.Params, c.Codec = ctx, params, r.JSONCodec
 	if len(allowed) > 0 {
 		c.Set(allowLocalsKey, strings.Join(allowed, ", "))
 	}

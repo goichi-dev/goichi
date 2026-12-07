@@ -88,6 +88,9 @@ type Config struct {
 	JWT     middleware.JWTConfig
 	// Security is the default security scheme advertised in generated docs.
 	Security openapi.SecurityScheme
+	// JSON replaces go-json in Context.JSON and Context.Bind for routes served
+	// by the router. Leave it zero to keep go-json.
+	JSON JSONCodec
 }
 
 // DocsConfig describes one generated OpenAPI reference page.
@@ -144,6 +147,11 @@ func New(config Config) *App {
 		Router:   NewRouter(config.Routing.StrictSlash, config.Routing.CaseSensitive),
 		Config:   config,
 		Registry: protocol.NewProtocolRegistry(),
+	}
+
+	if config.JSON.Marshal != nil || config.JSON.Unmarshal != nil {
+		codec := config.JSON
+		app.Router.JSONCodec = &codec
 	}
 
 	if app.Config.Server.ShowStartup == nil {
