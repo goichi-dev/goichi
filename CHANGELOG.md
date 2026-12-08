@@ -8,6 +8,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Changed
+
+- **`Static` serves through `SendFile`.** A directory is served by its
+  `index.html`, including the prefix itself (`/assets/`), which previously gave
+  `404`; a directory requested without the trailing slash is redirected with a
+  relative `Location` (`/assets/docs/`), where it was an absolute URL built from
+  the client's `Host` header. A directory without an `index.html` now gets the
+  same JSON `404` as a missing file instead of `403`, so a client cannot tell
+  which directories exist, and errors are JSON like every other goichi
+  response. `Static` gains `Range` and `If-Modified-Since` handling from
+  `SendFile`. A route the application registered for the prefix itself is left
+  alone.
+
 ## [0.8.0] - 2026-12-07
 
 ### Added

@@ -2,7 +2,10 @@ package goichi
 
 import (
 	"encoding/base64"
+	"io/fs"
 	"log"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +14,15 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-var contextPool = sync.Pool{New: func() any { return new(pooledContext) }}
+var (
+	contextPool = sync.Pool{New: func() any { return new(pooledContext) }}
+	anyMethods  = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"}
+)
+
+const (
+	allowLocalsKey = "goichi.allow"
+	staticIndex    = "index.html"
+)
 
 // Router matches incoming requests against a radix tree per HTTP method and
 // invokes the registered handler.
@@ -144,8 +155,6 @@ func (r *Router) ANY(path string, h Handler, m ...Middleware) Routes {
 	return routes
 }
 
-var anyMethods = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"}
-
 func (r *Router) addRoute(method, path string, h Handler, m ...Middleware) *Route {
 	if path == "" {
 		path = "/"
@@ -239,8 +248,6 @@ func setAllowHeader(c *Context) {
 		c.RequestCtx.Response.Header.Set("Allow", allow)
 	}
 }
-
-const allowLocalsKey = "goichi.allow"
 
 // foldCase reports whether literal segments should be matched ignoring ASCII
 // case. It is the inverse of CaseSensitive.
@@ -390,7 +397,11 @@ func (r *Router) EnableDocs(path string, htmlContent string) {
 	})
 }
 
-// Static serves the files under root at the given URL prefix.
+// Static serves the files under root at the given URL prefix, through
+// Context.SendFile: a request cannot reach outside root, and a missing file, a
+// directory without an index.html and a refused name all get the same 404. A
+// directory is served by its index.html; a request for a directory without
+// the trailing slash is redirected to the path with it.
 func (r *Router) Static(prefix, root string) {
 	if prefix == "" {
 		prefix = "/"
@@ -399,21 +410,6 @@ func (r *Router) Static(prefix, root string) {
 		prefix = "/" + prefix
 	}
 
-	stripPrefix := prefix
-	if stripPrefix[len(stripPrefix)-1] != '/' {
-		stripPrefix += "/"
-	}
-
-	fs := &fasthttp.FS{
-		Root:               root,
-		IndexNames:         []string{"index.html"},
-		GenerateIndexPages: false,
-		Compress:           false,
-		AcceptByteRange:    true,
-		PathRewrite:        fasthttp.NewPathPrefixStripper(len(stripPrefix) - 1),
-	}
-	h := fs.NewRequestHandler()
-
 	routePath := prefix
 	if routePath[len(routePath)-1] == '/' {
 		routePath += "*filepath"
@@ -421,10 +417,66 @@ func (r *Router) Static(prefix, root string) {
 		routePath += "/*filepath"
 	}
 
-	r.GET(routePath, func(c *Context) error {
-		h(c.RequestCtx)
-		return nil
-	}).HideDoc()
+	handler := func(c *Context) error {
+		path := string(c.RequestCtx.Path())
+		name := strings.Trim(c.Param("filepath"), "/")
+		switch {
+		case strings.HasSuffix(path, "/"):
+			if name != "" {
+				name += "/"
+			}
+			return c.SendFile(root, name+staticIndex)
+		case name == "" || isStaticDir(root, name):
+			return c.Redirect(path+"/", core.StatusMovedPermanently)
+		}
+		return c.SendFile(root, name)
+	}
+	r.GET(routePath, handler).HideDoc()
+
+	// The catch-all does not match the prefix itself. Serve it too, unless the
+	// application already routes it.
+	bare := strings.TrimSuffix(prefix, "/")
+	if bare == "" {
+		bare = "/"
+	}
+	paths := []string{bare}
+	if r.StrictSlash && bare != "/" {
+		paths = append(paths, bare+"/")
+	}
+	for _, p := range paths {
+		if !r.hasRoute("GET", p) {
+			r.GET(p, handler).HideDoc()
+		}
+	}
+}
+
+// hasRoute reports whether a route for method and path has been registered.
+func (r *Router) hasRoute(method, path string) bool {
+	for _, info := range r.Routes {
+		if info.Method == method && info.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// isStaticDir reports whether name, a path Static may serve, is a directory
+// inside root. Names SendFile would refuse are not.
+func isStaticDir(root, name string) bool {
+	if !fs.ValidPath(name) {
+		return false
+	}
+	local, err := filepath.Localize(name)
+	if err != nil {
+		return false
+	}
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		return false
+	}
+	defer rt.Close()
+	info, err := rt.Stat(local)
+	return err == nil && info.IsDir()
 }
 
 // B64Encode returns the standard base64 encoding of s.
