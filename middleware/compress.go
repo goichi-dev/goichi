@@ -11,6 +11,9 @@ func Compress() core.Middleware {
 			if err := next(c); err != nil {
 				return err
 			}
+			if c.RequestCtx.Response.IsBodyStream() {
+				return nil
+			}
 
 			ae := string(c.RequestCtx.Request.Header.Peek("Accept-Encoding"))
 			body := c.RequestCtx.Response.Body()
