@@ -8,6 +8,20 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-08
+
+### Security
+
+- **gorilla/websocket moved past the fix for GO-2026-6278.** v1.5.3 masked
+  client frames with a key from a weak random generator; goichi pulls it in
+  through the MQTT client (paho.mqtt.golang). No tagged gorilla/websocket
+  release has the fix yet, so goichi now requires the current main pseudo-version,
+  which every module using goichi picks up.
+- **Build with Go 1.27.4 or 1.26.11 or later.** Older releases have
+  GO-2026-6859 (CVE-2026-97054), a race in `net/http`'s `MaxBytesReader` that
+  can crash an HTTP/1 server built on `net/http`. A library cannot pick the
+  standard library you build with, so update your toolchain.
+
 ## [0.9.0] - 2026-12-08
 
 ### Added
@@ -408,7 +422,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.9.1
 [0.9.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.9.0
 [0.8.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.8.0
 [0.7.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.7.0
