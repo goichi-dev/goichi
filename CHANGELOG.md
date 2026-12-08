@@ -8,6 +8,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **Server-sent events: `Context.SSE`.** The handler passes a function that
+  writes events through an `SSEStream` (`Send`, `SendJSON`, `Done`); it runs on
+  its own goroutine after the handler returns, and each event is flushed to the
+  client as it is sent. Multi-line `Data` is split into one `data:` field per
+  line, so text from users cannot start a new field or event; an `Event` or `ID`
+  holding a line break or NUL is refused. A comment line every 15 seconds keeps
+  proxies from closing the connection and notices a client that has gone; then
+  `Send` fails and `Done` closes. A panic in the stream function is recovered
+  and logged instead of stopping the server, which it would otherwise do, as it
+  runs outside the handler's `Recover`.
+
 ### Changed
 
 - **`Static` serves through `SendFile`.** A directory is served by its
@@ -20,6 +33,12 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   response. `Static` gains `Range` and `If-Modified-Since` handling from
   `SendFile`. A route the application registered for the prefix itself is left
   alone.
+
+### Fixed
+
+- `Compress` no longer reads a streamed response body to compress it, which
+  held a streaming response until it ended; streamed responses are passed
+  through uncompressed.
 
 ## [0.8.0] - 2026-12-07
 

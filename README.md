@@ -270,6 +270,36 @@ are refused. To send users to another site, name the hosts you trust:
 return c.RedirectExternal(target, []string{"pay.example.com", "accounts.example.com"})
 ```
 
+## Server-sent events
+
+`SSE` streams events to the browser's `EventSource`. The function runs after the
+handler returns, so read anything it needs from the request first:
+
+```go
+app.GET("/orders/:id/events", func(c *goichi.Context) error {
+	id := c.Param("id")
+	updates := orders.Subscribe(id) // your source of updates
+	return c.SSE(func(s *goichi.SSEStream) error {
+		defer orders.Unsubscribe(id, updates)
+		for {
+			select {
+			case u := <-updates:
+				if err := s.SendJSON("status", u); err != nil {
+					return err
+				}
+			case <-s.Done():
+				return nil
+			}
+		}
+	})
+})
+```
+
+Multi-line data is split safely, so text from users cannot inject fields. A
+comment line every 15 seconds keeps proxies from closing the connection; when
+the client leaves, `Send` fails and `Done` closes. Each stream holds a
+connection, so limit how many a client can open.
+
 ## Testing
 
 `App.Test` sends a request through the app — its middleware, router and
