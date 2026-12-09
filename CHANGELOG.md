@@ -22,6 +22,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   `core.ProxyTrust` from `core.NewProxyTrust`. On the default path a request
   costs one more field assignment; reading the address takes about 7 ns without
   proxies and about 120 ns through a two-entry `X-Forwarded-For`.
+- **`Timeout` cancels the handler's context.** `Context.Context()` inside a
+  handler under `Timeout` now carries the deadline and is cancelled when the
+  timeout fires, so a database call given that context stops instead of
+  running on after the client already got `503`. New `Context.SetContext`
+  replaces the context for later handlers; values set that way reach the
+  handler under `Timeout`. `Timeout` costs about 3% more per request (two more
+  allocations), and nothing else changes.
 - **Connection limits in `ServerConfig`:** `Concurrency` (connections served
   at once; over it a connection gets `503`), `MaxConnsPerIP` (over it `429`;
   counts the connection's address, so behind a proxy every client shares the
