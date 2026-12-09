@@ -1,0 +1,247 @@
+package core
+
+import (
+	"bytes"
+	"fmt"
+	"github.com/goccy/go-json"
+	"github.com/valyala/fasthttp"
+	"mime/multipart"
+	"reflect"
+	"strconv"
+)
+
+var (
+	fileHeaderType  = reflect.TypeFor[*multipart.FileHeader]()
+	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
+)
+
+type formValues struct {
+	args *fasthttp.Args
+	mf   *multipart.Form
+}
+
+func (f *formValues) first(key string) string {
+	if f.mf != nil {
+		if v := f.mf.Value[key]; len(v) > 0 {
+			return v[0]
+		}
+		return ""
+	}
+	return string(f.args.Peek(key))
+}
+
+func (f *formValues) all(key string) []string {
+	if f.mf != nil {
+		return f.mf.Value[key]
+	}
+	return toStrings(f.args.PeekMulti(key))
+}
+
+func (f *formValues) files(key string) []*multipart.FileHeader {
+	if f.mf == nil {
+		return nil
+	}
+	return f.mf.File[key]
+}
+
+// Bind fills v from the request. The body is read according to its
+// Content-Type: application/x-www-form-urlencoded and multipart/form-data fill
+// the fields tagged form, and any other non-empty body is decoded as JSON. Then
+// the fields tagged query, param or header are filled.
+//
+// A slice field takes every value of a repeated form field, query parameter or
+// header, and a pointer field is allocated only when its value is present. A
+// field of type *multipart.FileHeader or []*multipart.FileHeader tagged form
+// receives the uploaded files of that name. If v implements SetDefaults() it is
+// called next, and the result is validated against the struct's validate tags.
+func (c *Context) Bind(v any) error {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+		return fmt.Errorf("bind: v must be a non-nil pointer")
+	}
+	rv = rv.Elem()
+	if rv.Kind() != reflect.Struct {
+		return fmt.Errorf("bind: v must be a pointer to struct")
+	}
+
+	var form *formValues
+	body := c.RequestCtx.PostBody()
+	ct := c.RequestCtx.Request.Header.ContentType()
+	switch {
+	case hasMediaType(ct, "application/x-www-form-urlencoded"):
+		args := fasthttp.AcquireArgs()
+		defer fasthttp.ReleaseArgs(args)
+		args.ParseBytes(body)
+		form = &formValues{args: args}
+	case hasMediaType(ct, "multipart/form-data"):
+		mf, err := c.RequestCtx.MultipartForm()
+		if err != nil {
+			return fmt.Errorf("invalid multipart form: %w", err)
+		}
+		form = &formValues{mf: mf}
+	case len(body) > 0:
+		unmarshal := json.Unmarshal
+		if c.Codec != nil && c.Codec.Unmarshal != nil {
+			unmarshal = c.Codec.Unmarshal
+		}
+		if err := unmarshal(body, v); err != nil {
+			return fmt.Errorf("invalid JSON: %w", err)
+		}
+	}
+
+	if err := c.bindRecursive(rv, form); err != nil {
+		return err
+	}
+
+	if p, ok := v.(interface{ SetDefaults() }); ok {
+		p.SetDefaults()
+	} else if p, ok := rv.Addr().Interface().(interface{ SetDefaults() }); ok {
+		p.SetDefaults()
+	}
+
+	return Validate(v)
+}
+
+func (c *Context) bindRecursive(rv reflect.Value, form *formValues) error {
+	rt := rv.Type()
+	for i := 0; i < rt.NumField(); i++ {
+		field := rt.Field(i)
+		fv := rv.Field(i)
+
+		if !fv.CanSet() {
+			continue
+		}
+
+		if field.Anonymous && fv.Kind() == reflect.Struct {
+			if err := c.bindRecursive(fv, form); err != nil {
+				return err
+			}
+			continue
+		}
+
+		multi := fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() != reflect.Uint8
+		var raw string
+		var vals []string
+
+		if key := field.Tag.Get("form"); key != "" && form != nil {
+			switch fv.Type() {
+			case fileHeaderType:
+				if files := form.files(key); len(files) > 0 {
+					fv.Set(reflect.ValueOf(files[0]))
+				}
+				continue
+			case fileHeadersType:
+				if files := form.files(key); len(files) > 0 {
+					fv.Set(reflect.ValueOf(files))
+				}
+				continue
+			}
+			if multi {
+				vals = form.all(key)
+			} else {
+				raw = form.first(key)
+			}
+		} else if key := field.Tag.Get("query"); key != "" {
+			if multi {
+				vals = toStrings(c.RequestCtx.QueryArgs().PeekMulti(key))
+			} else {
+				raw = c.Query(key)
+			}
+		} else if key := field.Tag.Get("param"); key != "" {
+			raw = c.Param(key)
+		} else if key := field.Tag.Get("header"); key != "" {
+			if multi {
+				vals = toStrings(c.RequestCtx.Request.Header.PeekAll(key))
+			} else {
+				raw = c.Header(key)
+			}
+		} else {
+			continue
+		}
+
+		var err error
+		switch {
+		case multi && len(vals) > 0:
+			s := reflect.MakeSlice(fv.Type(), len(vals), len(vals))
+			for j, val := range vals {
+				if err = setField(s.Index(j), val); err != nil {
+					break
+				}
+			}
+			if err == nil {
+				fv.Set(s)
+			}
+		case !multi && raw != "":
+			err = setField(fv, raw)
+		}
+		if err != nil {
+			name := field.Tag.Get("json")
+			if name == "" {
+				name = field.Name
+			}
+			return fmt.Errorf("field %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func setField(fv reflect.Value, raw string) error {
+	switch fv.Kind() {
+	case reflect.Pointer:
+		nv := reflect.New(fv.Type().Elem())
+		if err := setField(nv.Elem(), raw); err != nil {
+			return err
+		}
+		fv.Set(nv)
+
+	case reflect.String:
+		fv.SetString(raw)
+
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(raw, 10, fv.Type().Bits())
+		if err != nil {
+			return fmt.Errorf("expected integer, got %q", raw)
+		}
+		fv.SetInt(n)
+
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		n, err := strconv.ParseUint(raw, 10, fv.Type().Bits())
+		if err != nil {
+			return fmt.Errorf("expected unsigned integer, got %q", raw)
+		}
+		fv.SetUint(n)
+
+	case reflect.Float32, reflect.Float64:
+		n, err := strconv.ParseFloat(raw, fv.Type().Bits())
+		if err != nil {
+			return fmt.Errorf("expected number, got %q", raw)
+		}
+		fv.SetFloat(n)
+
+	case reflect.Bool:
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("expected boolean, got %q", raw)
+		}
+		fv.SetBool(b)
+	}
+	return nil
+}
+
+func hasMediaType(ct []byte, mt string) bool {
+	if len(ct) < len(mt) || !bytes.EqualFold(ct[:len(mt)], []byte(mt)) {
+		return false
+	}
+	return len(ct) == len(mt) || ct[len(mt)] == ';' || ct[len(mt)] == ' '
+}
+
+func toStrings(b [][]byte) []string {
+	if len(b) == 0 {
+		return nil
+	}
+	s := make([]string, len(b))
+	for i, v := range b {
+		s[i] = string(v)
+	}
+	return s
+}
