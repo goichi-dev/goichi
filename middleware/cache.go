@@ -1,9 +1,22 @@
 package middleware
 
 import (
-	"github.com/goichi-dev/goichi/core"
+	"bytes"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/goichi-dev/goichi/core"
+)
+
+var (
+	defaultCacheMethods = []string{"GET", "HEAD"}
+	cacheNoStoreTokens  = [][]byte{[]byte("no-store"), []byte("private"), []byte("no-cache")}
+)
+
+const (
+	defaultCacheMaxEntries = 10000
+	defaultCacheMaxBytes   = 64 << 20
 )
 
 type cacheEntry struct {
@@ -14,27 +27,20 @@ type cacheEntry struct {
 }
 
 type cacheStore struct {
-	mu      sync.RWMutex
-	entries map[string]*cacheEntry
+	mu        sync.RWMutex
+	entries   map[string]*cacheEntry
+	size      int
+	maxCount  int
+	maxBytes  int
+	nextSweep atomic.Int64
+	sweeping  atomic.Bool
 }
 
-func newCacheStore() *cacheStore {
-	s := &cacheStore{entries: make(map[string]*cacheEntry)}
-	go func() {
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		for range ticker.C {
-			s.evict()
-		}
-	}()
-	return s
-}
-
-func (s *cacheStore) get(key string) (*cacheEntry, bool) {
+func (s *cacheStore) get(key string, now time.Time) (*cacheEntry, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	e, ok := s.entries[key]
-	if !ok || time.Now().After(e.expiresAt) {
+	if !ok || now.After(e.expiresAt) {
 		return nil, false
 	}
 	return e, true
@@ -43,44 +49,88 @@ func (s *cacheStore) get(key string) (*cacheEntry, bool) {
 func (s *cacheStore) set(key string, e *cacheEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries[key] = e
-}
-
-func (s *cacheStore) evict() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	for k, e := range s.entries {
-		if now.After(e.expiresAt) {
-			delete(s.entries, k)
-		}
+	if old, ok := s.entries[key]; ok {
+		s.size -= len(old.body)
+		delete(s.entries, key)
 	}
+	if len(s.entries) >= s.maxCount || s.size+len(e.body) > s.maxBytes {
+		return
+	}
+	s.entries[key] = e
+	s.size += len(e.body)
 }
 
+func (s *cacheStore) maybeSweep(now time.Time) {
+	if now.UnixNano() < s.nextSweep.Load() || !s.sweeping.CompareAndSwap(false, true) {
+		return
+	}
+	s.nextSweep.Store(now.Add(time.Minute).UnixNano())
+	go func() {
+		defer s.sweeping.Store(false)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for k, e := range s.entries {
+			if now.After(e.expiresAt) {
+				s.size -= len(e.body)
+				delete(s.entries, k)
+			}
+		}
+	}()
+}
+
+// CacheConfig configures Cache.
 type CacheConfig struct {
-	TTL     time.Duration
+	// TTL is how long a response is served from the cache. Defaults to 30s.
+	TTL time.Duration
+	// KeyFunc names the cache slot of a request. Defaults to method, host, path
+	// and query string.
 	KeyFunc func(c *core.Context) string
+	// Methods are the request methods that may be cached. Defaults to GET and HEAD.
 	Methods []string
+	// MaxEntries caps the number of cached responses. Defaults to 10000.
+	MaxEntries int
+	// MaxBytes caps the total size of cached bodies. Defaults to 64 MiB.
+	MaxBytes int
 }
 
-var defaultCacheMethods = []string{"GET", "HEAD"}
-
+// Cache keeps successful responses in memory and serves them again until their
+// TTL ends. Only the status, Content-Type and body are kept.
+//
+// A request carrying Authorization or a Cookie is never served from or stored
+// in the cache, since its response may belong to one user. A response is not
+// stored when it sets a cookie, carries Cache-Control no-store, private or
+// no-cache, has a Content-Encoding, is streamed, or adds a Vary header; place
+// Compress and CORS outside Cache so they run on every response. Once
+// MaxEntries or MaxBytes is reached, new responses are not stored until
+// expired ones are removed.
 func Cache(cfg CacheConfig) core.Middleware {
-	if cfg.TTL == 0 {
+	if cfg.TTL <= 0 {
 		cfg.TTL = 30 * time.Second
 	}
 	if len(cfg.Methods) == 0 {
 		cfg.Methods = defaultCacheMethods
 	}
+	if cfg.MaxEntries <= 0 {
+		cfg.MaxEntries = defaultCacheMaxEntries
+	}
+	if cfg.MaxBytes <= 0 {
+		cfg.MaxBytes = defaultCacheMaxBytes
+	}
 	if cfg.KeyFunc == nil {
 		cfg.KeyFunc = func(c *core.Context) string {
 			return string(c.RequestCtx.Method()) + ":" +
+				string(c.RequestCtx.Host()) +
 				string(c.RequestCtx.Path()) + "?" +
 				string(c.RequestCtx.QueryArgs().QueryString())
 		}
 	}
 
-	store := newCacheStore()
+	store := &cacheStore{
+		entries:  make(map[string]*cacheEntry),
+		maxCount: cfg.MaxEntries,
+		maxBytes: cfg.MaxBytes,
+	}
+	store.nextSweep.Store(time.Now().Add(time.Minute).UnixNano())
 	allowed := make(map[string]bool, len(cfg.Methods))
 	for _, m := range cfg.Methods {
 		allowed[m] = true
@@ -88,43 +138,59 @@ func Cache(cfg CacheConfig) core.Middleware {
 
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
-			if !allowed[string(c.RequestCtx.Method())] {
+			req := &c.RequestCtx.Request.Header
+			if !allowed[string(c.RequestCtx.Method())] ||
+				len(req.Peek("Authorization")) > 0 || len(req.Peek("Cookie")) > 0 {
 				return next(c)
 			}
 
-			// Do not cache authenticated responses by default
-			if len(c.RequestCtx.Request.Header.Peek("Authorization")) > 0 {
-				return next(c)
-			}
-
+			now := time.Now()
+			store.maybeSweep(now)
 			key := cfg.KeyFunc(c)
+			res := &c.RequestCtx.Response
 
-			if entry, ok := store.get(key); ok {
-				c.RequestCtx.Response.SetStatusCode(entry.status)
-				c.RequestCtx.Response.Header.Set("Content-Type", entry.contentType)
-				c.RequestCtx.Response.Header.Set("X-Cache", "HIT")
-				c.RequestCtx.Response.SetBody(entry.body)
+			if entry, ok := store.get(key, now); ok {
+				res.SetStatusCode(entry.status)
+				res.Header.Set("Content-Type", entry.contentType)
+				res.Header.Set("X-Cache", "HIT")
+				res.SetBody(entry.body)
 				return nil
 			}
 
-			c.RequestCtx.Response.Header.Set("X-Cache", "MISS")
+			res.Header.Set("X-Cache", "MISS")
+			varyBefore := len(res.Header.Peek("Vary"))
 			if err := next(c); err != nil {
 				return err
 			}
 
-			status := c.RequestCtx.Response.StatusCode()
-			if status >= 200 && status < 300 {
-				body := make([]byte, len(c.RequestCtx.Response.Body()))
-				copy(body, c.RequestCtx.Response.Body())
-				store.set(key, &cacheEntry{
-					body:        body,
-					contentType: string(c.RequestCtx.Response.Header.ContentType()),
-					status:      status,
-					expiresAt:   time.Now().Add(cfg.TTL),
-				})
+			status := res.StatusCode()
+			if status < 200 || status >= 300 || res.IsBodyStream() ||
+				len(res.Header.Peek("Vary")) != varyBefore ||
+				len(res.Header.Peek("Content-Encoding")) > 0 ||
+				len(res.Header.Peek("Set-Cookie")) > 0 ||
+				noStore(res.Header.Peek("Cache-Control")) {
+				return nil
 			}
-
+			store.set(key, &cacheEntry{
+				body:        bytes.Clone(res.Body()),
+				contentType: string(res.Header.ContentType()),
+				status:      status,
+				expiresAt:   now.Add(cfg.TTL),
+			})
 			return nil
 		}
 	}
+}
+
+func noStore(cc []byte) bool {
+	if len(cc) == 0 {
+		return false
+	}
+	cc = bytes.ToLower(cc)
+	for _, t := range cacheNoStoreTokens {
+		if bytes.Contains(cc, t) {
+			return true
+		}
+	}
+	return false
 }

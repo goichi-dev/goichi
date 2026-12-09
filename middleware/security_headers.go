@@ -13,9 +13,9 @@ var (
 		{[]byte("Referrer-Policy"), []byte("no-referrer")},
 	}
 	hstsKey   = []byte("Strict-Transport-Security")
-	hstsValue = []byte("max-age=63072000; includeSubDomains; preload")
+	hstsValue = []byte("max-age=63072000; includeSubDomains")
 	cspKey    = []byte("Content-Security-Policy")
-	cspValue  = []byte("default-src 'self'; script-src 'self' cdn.jsdelivr.net; style-src 'self' cdn.jsdelivr.net 'unsafe-inline';")
+	cspValue  = []byte("default-src 'self'; style-src 'self' 'unsafe-inline';")
 	textHTML  = []byte("text/html")
 )
 

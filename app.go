@@ -741,8 +741,10 @@ func (a *App) registerSingleDoc(config DocsConfig) {
 
 	// Use the JSON endpoint instead of a data URL for Scalar
 	html := openapi.ScalarHTML(config.PageTitle, jsonPath, config.DarkMode, config.ScalarJSURL)
+	csp := openapi.ScalarCSP(config.ScalarJSURL)
 
 	a.Router.GET(config.Path, func(c *Context) error {
+		c.RequestCtx.Response.Header.Set("Content-Security-Policy", csp)
 		c.RequestCtx.SetContentType("text/html")
 		c.RequestCtx.SetBodyString(html)
 		return nil

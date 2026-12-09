@@ -88,8 +88,8 @@ group, or per route:
 ```go
 app.Use(middleware.Logger())
 
-api := app.Group("/api", middleware.RateLimit(100))
-api.GET("/users", listUsers, middleware.Cache(30*time.Second))
+api := app.Group("/api", middleware.RateLimit(100, time.Minute))
+api.GET("/users", listUsers, middleware.Cache(middleware.CacheConfig{TTL: 30 * time.Second}))
 ```
 
 The route table is compiled once before the first request, so `Use` still applies
