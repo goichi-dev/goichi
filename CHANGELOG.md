@@ -36,6 +36,22 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   that many requests) and `ReadBufferSize` (also the cap on request line plus
   headers; larger requests get `431`). Zero keeps fasthttp's defaults, so
   nothing changes unless you set them.
+- **`middleware.BasicAuth` and `middleware.KeyAuth`.** HTTP Basic credentials
+  checked against `Users` or a `Validator`, and an API key from a header
+  (`X-API-Key` by default, never the URL) checked against `Keys` or a
+  `Validator`. Secrets are compared as SHA-256 digests in constant time, also
+  for unknown users and across every key, so timing reveals neither names nor
+  keys; with nothing configured every request is rejected. BasicAuth puts the
+  user name under `BasicAuthUserKey` and refuses a realm that could inject
+  into `WWW-Authenticate`.
+- **`middleware.ETag`** adds a weak `ETag` (body length and CRC-32C) to `200`
+  GET and HEAD responses and answers `304` when `If-None-Match` holds it;
+  about 0.3 µs for a 1 KiB body.
+- **`middleware/pprof`** serves Go's runtime profiles. Only requests from a
+  loopback connection without forwarding headers are answered unless
+  `Config.Allow` says otherwise, so a reverse proxy on the same host does not
+  expose them; anyone else gets `404`. It is its own package because
+  importing it also registers the profiles on `http.DefaultServeMux`.
 - `RateLimit` and the HTTP proxy's IP-hash balancing now key on `ClientIP`, so
   behind a trusted proxy each client gets its own budget and target.
 
