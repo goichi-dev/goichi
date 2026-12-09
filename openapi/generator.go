@@ -2,9 +2,12 @@ package openapi
 
 import (
 	"fmt"
+	"net/url"
 	"reflect"
 	"strings"
 )
+
+const defaultScalarJSURL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@latest/dist/browser/standalone.js"
 
 type RouteInfo struct {
 	Method        string
@@ -160,7 +163,7 @@ func buildSecuritySchemes(s SecurityScheme) string {
 
 func ScalarHTML(pageTitle, specURL string, darkMode bool, jsURL string) string {
 	if jsURL == "" {
-		jsURL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@latest/dist/browser/standalone.js"
+		jsURL = defaultScalarJSURL
 	}
 	cssURL := strings.Replace(jsURL, ".js", ".css", 1)
 
@@ -182,6 +185,21 @@ func ScalarHTML(pageTitle, specURL string, darkMode bool, jsURL string) string {
     <script src="%s"></script>
   </body>
 </html>`, pageTitle, cssURL, specURL, darkConfig, jsURL)
+}
+
+// ScalarCSP returns the Content-Security-Policy for the page ScalarHTML builds
+// with the same jsURL: scripts and styles from the app and from the origin that
+// serves the Scalar bundle. An empty jsURL means the default CDN bundle.
+func ScalarCSP(jsURL string) string {
+	if jsURL == "" {
+		jsURL = defaultScalarJSURL
+	}
+	src := "'self'"
+	if u, err := url.Parse(jsURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" &&
+		!strings.ContainsAny(u.Host, " ;,'\"") {
+		src += " " + u.Scheme + "://" + u.Host
+	}
+	return "default-src 'self'; script-src " + src + "; style-src " + src + " 'unsafe-inline';"
 }
 
 func reflectHeaderParams(model any, skip map[string]bool) string {

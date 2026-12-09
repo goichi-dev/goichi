@@ -8,6 +8,57 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Security
+
+- **`Cache` no longer serves one user's response to another.** It skipped only
+  requests carrying `Authorization`, so a page behind a session cookie was
+  cached and handed to the next visitor. A request with a `Cookie` now bypasses
+  the cache too, and a response is not stored when it sets a cookie, carries
+  `Cache-Control` `no-store`, `private` or `no-cache`, has a
+  `Content-Encoding`, is streamed, or adds a `Vary` header. A streamed body
+  (`SSE`, `SendFile`) used to be read whole into memory, which never ends for
+  an event stream. The cache is now bounded by the new `CacheConfig.MaxEntries`
+  (default 10000) and `CacheConfig.MaxBytes` (default 64 MiB), where any query
+  string a client sent used to add an entry. Put `Compress` and `CORS` outside
+  `Cache`.
+- **`Compress` keeps the `Vary` headers already on the response.** It replaced
+  them with `Vary: Accept-Encoding`, dropping the `Vary: Origin` that `CORS`
+  sets, so a shared cache could serve one origin's CORS answer to another. It
+  also no longer compresses a body that already has a `Content-Encoding` (a
+  proxied gzip response came out gzipped twice), honours `q=0` in
+  `Accept-Encoding`, and skips types that are compressed already: images other
+  than SVG, video, audio, `font/woff*` and archives.
+- **`Logger` escapes control characters in the path.** The path it logs is
+  percent-decoded, so `%0a` in a URL started a forged log line. Control
+  characters and invalid UTF-8 are now written as Go escapes (`\n`), and the
+  status is coloured only when the log goes to a terminal.
+- **The default `Content-Security-Policy` no longer allows scripts from
+  `cdn.jsdelivr.net`.** The allowance was there for the Scalar docs page, but
+  it applied to every HTML page, and jsDelivr serves any npm package, which
+  made the policy easy to get around. The docs page now sends its own policy
+  for the origin of its `ScalarJSURL` (new `openapi.ScalarCSP`); every other
+  page gets `default-src 'self'; style-src 'self' 'unsafe-inline';`.
+- **`Strict-Transport-Security` no longer carries `preload`.** That token asks
+  browsers to hard-code HTTPS for the domain and every subdomain, a commitment
+  that takes months to undo; a framework should not make it for you.
+- **`RequestID` keeps an incoming `X-Request-ID` only when it is safe to log:**
+  at most 128 letters, digits and `-_.:`. Any other value is replaced with a
+  new random ID.
+
+### Fixed
+
+- **Every `RateLimit` keeps its own counters.** All of them shared one table
+  keyed by client address, so a strict limit on `/login` was spent by traffic
+  under a looser limit elsewhere. IPv6 clients are now counted per `/64`, a
+  `429` carries `Retry-After`, a window of zero or less means one minute instead
+  of a panic, and the limiter no longer starts a goroutine that runs forever.
+  Checking a request no longer allocates (3 allocations before).
+- `Cache` no longer starts a goroutine that runs forever.
+- `BodyLimit` documents that it runs after the body was read; the server-wide
+  `MaxRequestBodySize` is what keeps a large body out of memory.
+- The README middleware example called `RateLimit` and `Cache` with arguments
+  they do not take.
+
 ## [0.9.1] - 2026-12-08
 
 ### Security

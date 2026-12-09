@@ -1,52 +1,123 @@
 package middleware
 
 import (
+	"bytes"
+	"strconv"
+
 	"github.com/goichi-dev/goichi/core"
 	"github.com/valyala/fasthttp"
 )
 
+var (
+	compressSkipTypes = [][]byte{
+		[]byte("image/"), []byte("video/"), []byte("audio/"), []byte("font/woff"),
+		[]byte("application/zip"), []byte("application/gzip"), []byte("application/x-gzip"),
+		[]byte("application/zstd"), []byte("application/x-7z-compressed"), []byte("application/x-rar-compressed"),
+	}
+	imageSVG       = []byte("image/svg+xml")
+	acceptEncoding = []byte("Accept-Encoding")
+)
+
+// Compress gzips (or deflates) response bodies of 1 KiB and more when the
+// client accepts it. It leaves alone streamed bodies, bodies that already have
+// a Content-Encoding, and types that are compressed already, such as images
+// other than SVG, video, audio and archives. A coding the client lists with
+// q=0 is never used.
 func Compress() core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
 			if err := next(c); err != nil {
 				return err
 			}
-			if c.RequestCtx.Response.IsBodyStream() {
+			res := &c.RequestCtx.Response
+			if res.IsBodyStream() || len(res.Body()) < 1024 ||
+				len(res.Header.Peek("Content-Encoding")) > 0 ||
+				precompressed(res.Header.ContentType()) {
 				return nil
 			}
 
-			ae := string(c.RequestCtx.Request.Header.Peek("Accept-Encoding"))
-			body := c.RequestCtx.Response.Body()
-
-			if len(body) < 1024 {
+			ae := c.RequestCtx.Request.Header.Peek("Accept-Encoding")
+			var coding string
+			switch {
+			case acceptsCoding(ae, "gzip"):
+				coding = "gzip"
+				res.SetBody(fasthttp.AppendGzipBytes(nil, res.Body()))
+			case acceptsCoding(ae, "deflate"):
+				coding = "deflate"
+				res.SetBody(fasthttp.AppendDeflateBytes(nil, res.Body()))
+			default:
+				addVary(&res.Header)
 				return nil
 			}
-
-			if contains(ae, "gzip") {
-				compressed := fasthttp.AppendGzipBytes(nil, body)
-				c.RequestCtx.Response.Header.Set("Content-Encoding", "gzip")
-				c.RequestCtx.Response.Header.Set("Vary", "Accept-Encoding")
-				c.RequestCtx.Response.SetBody(compressed)
-			} else if contains(ae, "deflate") {
-				compressed := fasthttp.AppendDeflateBytes(nil, body)
-				c.RequestCtx.Response.Header.Set("Content-Encoding", "deflate")
-				c.RequestCtx.Response.Header.Set("Vary", "Accept-Encoding")
-				c.RequestCtx.Response.SetBody(compressed)
-			}
-
+			res.Header.Set("Content-Encoding", coding)
+			addVary(&res.Header)
 			return nil
 		}
 	}
 }
 
-func contains(s, sub string) bool {
-	return len(s) >= len(sub) && (s == sub ||
-		len(s) > 0 && findSubstr(s, sub))
+func precompressed(ct []byte) bool {
+	if len(ct) == 0 {
+		return false
+	}
+	if hasPrefixFold(ct, imageSVG) {
+		return false
+	}
+	for _, p := range compressSkipTypes {
+		if hasPrefixFold(ct, p) {
+			return true
+		}
+	}
+	return false
 }
 
-func findSubstr(s, sub string) bool {
-	for i := 0; i <= len(s)-len(sub); i++ {
-		if s[i:i+len(sub)] == sub {
+func hasPrefixFold(s, prefix []byte) bool {
+	return len(s) >= len(prefix) && bytes.EqualFold(s[:len(prefix)], prefix)
+}
+
+func addVary(h *fasthttp.ResponseHeader) {
+	for _, v := range h.PeekAll("Vary") {
+		for f := range bytes.SplitSeq(v, []byte(",")) {
+			f = bytes.TrimSpace(f)
+			if bytes.EqualFold(f, acceptEncoding) || bytes.Equal(f, []byte("*")) {
+				return
+			}
+		}
+	}
+	h.Add("Vary", "Accept-Encoding")
+}
+
+func acceptsCoding(header []byte, coding string) bool {
+	for part := range bytes.SplitSeq(header, []byte(",")) {
+		name, params, _ := bytes.Cut(part, []byte(";"))
+		name = bytes.TrimSpace(name)
+		if !bytes.EqualFold(name, []byte(coding)) && !bytes.Equal(name, []byte("*")) {
+			continue
+		}
+		q := 1.0
+		for p := range bytes.SplitSeq(params, []byte(";")) {
+			k, v, ok := bytes.Cut(bytes.TrimSpace(p), []byte("="))
+			if ok && bytes.EqualFold(bytes.TrimSpace(k), []byte("q")) {
+				if f, err := strconv.ParseFloat(string(bytes.TrimSpace(v)), 64); err == nil {
+					q = f
+				}
+			}
+		}
+		if bytes.Equal(name, []byte("*")) {
+			if q > 0 && !explicitlyListed(header, coding) {
+				return true
+			}
+			continue
+		}
+		return q > 0
+	}
+	return false
+}
+
+func explicitlyListed(header []byte, coding string) bool {
+	for part := range bytes.SplitSeq(header, []byte(",")) {
+		name, _, _ := bytes.Cut(part, []byte(";"))
+		if bytes.EqualFold(bytes.TrimSpace(name), []byte(coding)) {
 			return true
 		}
 	}
