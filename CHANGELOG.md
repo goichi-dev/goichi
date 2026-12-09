@@ -36,6 +36,14 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   that many requests) and `ReadBufferSize` (also the cap on request line plus
   headers; larger requests get `431`). Zero keeps fasthttp's defaults, so
   nothing changes unless you set them.
+- **`middleware.CSRF`** rejects cross-origin state-changing requests from
+  browsers with `403`, the same check as Go's `http.CrossOriginProtection`:
+  `Sec-Fetch-Site` must be `same-origin` or `none`, or, from browsers without
+  it, the `Origin` host must equal the `Host` header; requests with neither
+  header (clients that are not browsers) pass, and `CSRFConfig.TrustedOrigins`
+  lists other origins to allow. No tokens, no state, no change to forms, so
+  cookie sessions are covered as they are. GET, HEAD and OPTIONS always pass.
+  A POST costs about 48 ns with no allocation; GET about 3 ns.
 - `RateLimit` and the HTTP proxy's IP-hash balancing now key on `ClientIP`, so
   behind a trusted proxy each client gets its own budget and target.
 
