@@ -30,7 +30,7 @@ type WebSocketServer struct {
 	OnMessage    func(conn *WebSocketConn, messageType int, data []byte)
 	OnDisconnect func(conn *WebSocketConn, err error)
 
-	authSecret string
+	authVerify middleware.TokenVerifier
 	authLookup string
 }
 
@@ -43,7 +43,15 @@ type WebSocketConn struct {
 func (ws *WebSocketServer) SetAuthSecret(secret string) {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
-	ws.authSecret = secret
+	ws.authVerify = middleware.SecretVerifier(secret)
+}
+
+// SetAuthVerifier sets the check for tokens directly, as unified auth does for
+// public-key JWT configurations. Nil disables token checks.
+func (ws *WebSocketServer) SetAuthVerifier(v middleware.TokenVerifier) {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	ws.authVerify = v
 }
 
 func (ws *WebSocketServer) SetAuthLookup(lookup string) {
@@ -110,22 +118,22 @@ func originHost(origin string) string {
 // is configured (or RequireAuth is set). Returns true when the request may proceed.
 func (ws *WebSocketServer) checkAuth(ctx *fasthttp.RequestCtx) bool {
 	ws.mu.RLock()
-	secret := ws.authSecret
+	verify := ws.authVerify
 	lookup := ws.authLookup
 	required := ws.config.RequireAuth
 	ws.mu.RUnlock()
 
-	if secret == "" && !required {
+	if verify == nil && !required {
 		return true
 	}
-	if secret == "" && required {
+	if verify == nil && required {
 		log.Printf("[WebSocket] RequireAuth set but no auth secret configured")
 		return false
 	}
 
 	c := &core.Context{RequestCtx: ctx}
 	raw := middleware.ExtractToken(c, lookup)
-	_, errMsg := middleware.ValidateJWT(raw, secret)
+	_, errMsg := verify(raw)
 	return errMsg == ""
 }
 

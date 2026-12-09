@@ -147,6 +147,7 @@ type App struct {
 
 	// Unified JWT configuration
 	jwtConfig *middleware.JWTConfig
+	jwtVerify middleware.TokenVerifier
 	Registry  *protocol.ProtocolRegistry
 
 	prepareOnce sync.Once
@@ -158,7 +159,7 @@ type App struct {
 
 // New returns an App configured by config, with panic recovery and security
 // headers already installed. When config.JWT.Secret is set, unified JWT auth is
-// enabled for every protocol.
+// enabled for every protocol; so it is when config.JWT.PublicKey or Keys is set.
 func New(config Config) *App {
 	config.Server.SetDefaults()
 
@@ -206,7 +207,7 @@ func New(config Config) *App {
 	app.Use(middleware.Recover())
 	app.UseProtocol(MiddlewareAsProtocol(middleware.Recover()))
 	app.UseAll(middleware.SecurityHeaders())
-	if config.JWT.Secret != "" {
+	if config.JWT.Enabled() {
 		app.SetJWTAuth(config.JWT)
 	}
 
@@ -215,18 +216,30 @@ func New(config Config) *App {
 
 // SetJWTAuth installs one JWT configuration for every protocol. Routes marked
 // with Route.NoAuth are exempt; so are the built-in docs, favicon and health
-// endpoints.
+// endpoints. It panics when cfg holds an invalid key, mixes Secret with public
+// keys, or uses public keys with a registered protocol that cannot check them.
 func (a *App) SetJWTAuth(cfg middleware.JWTConfig) {
 	if cfg.TokenLookup == "" {
 		cfg.TokenLookup = "header:Authorization"
 	}
 	a.jwtConfig = &cfg
+	a.jwtVerify = nil
+	if v, err := middleware.NewJWTVerifier(cfg); err == nil {
+		a.jwtVerify = v.Verify
+	}
 
 	// Registered separately from the global chain so NoAuth routes can skip it.
 	a.Router.setAuthMiddleware(middleware.JWT(cfg))
 
-	// Apply to other protocols
-	a.GetProtocols().SetUnifiedAuth(cfg.Secret, cfg.TokenLookup)
+	for _, handler := range a.GetProtocols().GetAll() {
+		a.applyAuth(handler)
+	}
+}
+
+func (a *App) applyAuth(handler protocol.ProtocolHandler) {
+	if err := protocol.ApplyAuth(handler, a.jwtVerify, a.jwtConfig.Secret, a.jwtConfig.TokenLookup); err != nil {
+		panic(err)
+	}
 }
 
 // SetErrorHandler replaces the default handler for errors returned by routes.
@@ -241,10 +254,7 @@ func (a *App) RegisterProtocol(handler protocol.ProtocolHandler) {
 
 	// If unified auth is already set, apply it to the new handler
 	if a.jwtConfig != nil {
-		if aa, ok := handler.(protocol.AuthAware); ok {
-			aa.SetAuthSecret(a.jwtConfig.Secret)
-			aa.SetAuthLookup(a.jwtConfig.TokenLookup)
-		}
+		a.applyAuth(handler)
 	}
 
 	a.registerProtocolHooks(handler)

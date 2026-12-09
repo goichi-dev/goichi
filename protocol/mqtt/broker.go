@@ -75,15 +75,15 @@ func (h *authHook) Provides(b byte) bool {
 }
 
 func (h *authHook) OnConnectAuthenticate(cl *mqtt.Client, pk packets.Packet) bool {
-	secret, allowAnon := h.broker.authState()
+	verify, allowAnon := h.broker.authState()
 
-	if secret == "" {
+	if verify == nil {
 		return allowAnon
 	}
 
 	// The 'Password' field in the CONNECT packet carries the JWT.
 	token := string(pk.Connect.Password)
-	_, errMsg := middleware.ValidateJWT(token, secret)
+	_, errMsg := verify(token)
 	return errMsg == ""
 }
 
@@ -107,7 +107,7 @@ type MQTTBroker struct {
 	mu        sync.RWMutex
 	listener  net.Listener
 
-	authSecret string
+	authVerify middleware.TokenVerifier
 	authLookup string
 
 	// subs maps a topic filter to the inline subscription id held by the broker
@@ -127,7 +127,15 @@ func (mb *MQTTBroker) SetListener(ln net.Listener) {
 func (mb *MQTTBroker) SetAuthSecret(secret string) {
 	mb.mu.Lock()
 	defer mb.mu.Unlock()
-	mb.authSecret = secret
+	mb.authVerify = middleware.SecretVerifier(secret)
+}
+
+// SetAuthVerifier sets the check for tokens directly, as unified auth does for
+// public-key JWT configurations. Nil disables token checks.
+func (mb *MQTTBroker) SetAuthVerifier(v middleware.TokenVerifier) {
+	mb.mu.Lock()
+	defer mb.mu.Unlock()
+	mb.authVerify = v
 }
 
 func (mb *MQTTBroker) SetAuthLookup(lookup string) {
@@ -136,12 +144,12 @@ func (mb *MQTTBroker) SetAuthLookup(lookup string) {
 	mb.authLookup = lookup
 }
 
-// authState returns the current secret and whether anonymous connections are
+// authState returns the current token check and whether anonymous connections are
 // permitted, read under the broker lock.
-func (mb *MQTTBroker) authState() (secret string, allowAnonymous bool) {
+func (mb *MQTTBroker) authState() (verify middleware.TokenVerifier, allowAnonymous bool) {
 	mb.mu.RLock()
 	defer mb.mu.RUnlock()
-	return mb.authSecret, mb.config.AllowAnonymous && !mb.config.AuthEnabled
+	return mb.authVerify, mb.config.AllowAnonymous && !mb.config.AuthEnabled
 }
 
 func NewMQTTBroker(config MQTTConfig) *MQTTBroker {

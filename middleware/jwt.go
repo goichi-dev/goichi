@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto"
 	"errors"
 	"maps"
 	"strings"
@@ -13,10 +14,32 @@ import (
 // JWTClaims is the decoded payload of a JSON Web Token.
 type JWTClaims map[string]any
 
-// JWTConfig configures HS256 token verification.
+// JWTConfig configures token verification: HMAC with Secret, or a public key
+// for tokens signed by an identity provider. Set one or the other.
 type JWTConfig struct {
-	// Secret is the HMAC signing key. Verification is disabled while it is empty.
+	// Secret is the HMAC key; tokens must be signed with HS256, HS384 or HS512.
 	Secret string
+
+	// PublicKey verifies tokens signed with a private key: an *rsa.PublicKey
+	// of at least 2048 bits (RS256-512, PS256-512), an *ecdsa.PublicKey on
+	// P-256, P-384 or P-521 (ES256, ES384, ES512) or an ed25519.PublicKey
+	// (EdDSA). Only the algorithms of the key's type are accepted, so an HMAC
+	// token signed with the public key as its secret is rejected.
+	// ParsePublicKeyPEM reads a key from PEM.
+	PublicKey crypto.PublicKey
+
+	// Keys maps key IDs to public keys, for providers that rotate keys: a
+	// token's "kid" header picks its key, and a token naming an unknown kid is
+	// rejected. A token without a kid is checked against PublicKey.
+	Keys map[string]crypto.PublicKey
+
+	// Issuer, when set, must equal the token's "iss" claim.
+	Issuer string
+	// Audience, when set, must be one of the token's "aud" values.
+	Audience string
+	// Leeway tolerates clock skew between the token's issuer and this server
+	// when checking "exp", "nbf" and "iat".
+	Leeway time.Duration
 
 	// TokenLookup names where to read the token, as "source:key" — one of
 	// "header:Authorization", "query:token" or "cookie:session". Defaults to
@@ -25,8 +48,15 @@ type JWTConfig struct {
 	ErrorHandler func(c *core.Context, reason string) error
 }
 
+// Enabled reports whether cfg holds a key to verify tokens with.
+func (cfg JWTConfig) Enabled() bool {
+	return cfg.Secret != "" || cfg.PublicKey != nil || len(cfg.Keys) > 0
+}
+
 // JWT rejects requests without a valid token and stores the claims on the
-// context, where Context.JWT reads them.
+// context, where Context.JWT reads them. It panics when cfg holds an invalid
+// key or mixes Secret with public keys; with no key at all every request is
+// rejected.
 func JWT(cfg JWTConfig) core.Middleware {
 	if cfg.TokenLookup == "" {
 		cfg.TokenLookup = "header:Authorization"
@@ -38,12 +68,16 @@ func JWT(cfg JWTConfig) core.Middleware {
 		}
 	}
 
-	if cfg.Secret == "" {
+	verifier, err := NewJWTVerifier(cfg)
+	if errors.Is(err, errNoKey) {
 		return func(next core.Handler) core.Handler {
 			return func(c *core.Context) error {
-				return cfg.ErrorHandler(c, "server misconfiguration: missing JWT secret")
+				return cfg.ErrorHandler(c, errNoKey.Error())
 			}
 		}
+	}
+	if err != nil {
+		panic(err)
 	}
 
 	// A TokenLookup without a "source:key" separator is a configuration error;
@@ -60,7 +94,7 @@ func JWT(cfg JWTConfig) core.Middleware {
 				return cfg.ErrorHandler(c, "missing or empty token")
 			}
 
-			claimsMap, errMsg := ValidateJWT(raw, cfg.Secret)
+			claimsMap, errMsg := verifier.Verify(raw)
 			if errMsg != "" {
 				return cfg.ErrorHandler(c, errMsg)
 			}

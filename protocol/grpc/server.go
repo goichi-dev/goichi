@@ -29,7 +29,7 @@ type GRPCServer struct {
 	unarySrc  func() []grpc.UnaryServerInterceptor
 	streamSrc func() []grpc.StreamServerInterceptor
 
-	authSecret string
+	authVerify middleware.TokenVerifier
 	authLookup string
 }
 
@@ -42,7 +42,15 @@ func (gs *GRPCServer) SetListener(ln net.Listener) {
 func (gs *GRPCServer) SetAuthSecret(secret string) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
-	gs.authSecret = secret
+	gs.authVerify = middleware.SecretVerifier(secret)
+}
+
+// SetAuthVerifier sets the check for tokens directly, as unified auth does for
+// public-key JWT configurations. Nil disables token checks.
+func (gs *GRPCServer) SetAuthVerifier(v middleware.TokenVerifier) {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	gs.authVerify = v
 }
 
 func (gs *GRPCServer) SetAuthLookup(lookup string) {
@@ -119,15 +127,15 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 	var streamInterceptors []grpc.StreamServerInterceptor
 
 	gs.mu.RLock()
-	secret := gs.authSecret
+	verify := gs.authVerify
 	src := gs.unarySrc
 	streamSrc := gs.streamSrc
 	gs.mu.RUnlock()
 
 	// Add Unified Auth Interceptor if secret is provided
-	if secret != "" {
-		interceptors = append(interceptors, gs.unifiedAuthInterceptor(secret))
-		streamInterceptors = append(streamInterceptors, gs.unifiedAuthStreamInterceptor(secret))
+	if verify != nil {
+		interceptors = append(interceptors, gs.unifiedAuthInterceptor(verify))
+		streamInterceptors = append(streamInterceptors, gs.unifiedAuthStreamInterceptor(verify))
 	}
 
 	if src != nil {
@@ -219,7 +227,7 @@ func (gs *GRPCServer) GetServer() *grpc.Server {
 
 type jwtClaimsCtxKey struct{}
 
-func (gs *GRPCServer) unifiedAuthInterceptor(secret string) grpc.UnaryServerInterceptor {
+func (gs *GRPCServer) unifiedAuthInterceptor(verify middleware.TokenVerifier) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
 		md, ok := metadata.FromIncomingContext(ctx)
 		if !ok {
@@ -240,7 +248,7 @@ func (gs *GRPCServer) unifiedAuthInterceptor(secret string) grpc.UnaryServerInte
 			return nil, status.Error(codes.Unauthenticated, "missing or empty token")
 		}
 
-		claims, errMsg := middleware.DecodeJWT(raw, secret)
+		claims, errMsg := verify(raw)
 		if errMsg != "" {
 			return nil, status.Error(codes.Unauthenticated, errMsg)
 		}
@@ -261,7 +269,7 @@ func GetClaims(ctx context.Context) middleware.JWTClaims {
 	return c
 }
 
-func (gs *GRPCServer) unifiedAuthStreamInterceptor(secret string) grpc.StreamServerInterceptor {
+func (gs *GRPCServer) unifiedAuthStreamInterceptor(verify middleware.TokenVerifier) grpc.StreamServerInterceptor {
 	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 		ctx := ss.Context()
 		md, ok := metadata.FromIncomingContext(ctx)
@@ -283,7 +291,7 @@ func (gs *GRPCServer) unifiedAuthStreamInterceptor(secret string) grpc.StreamSer
 			return status.Error(codes.Unauthenticated, "missing or empty token")
 		}
 
-		claims, errMsg := middleware.DecodeJWT(raw, secret)
+		claims, errMsg := verify(raw)
 		if errMsg != "" {
 			return status.Error(codes.Unauthenticated, errMsg)
 		}
