@@ -38,7 +38,7 @@
 //
 // # Authentication
 //
-// Setting Config.JWT.Secret, or a public key in Config.JWT.PublicKey or Keys,
+// Setting Config.JWT.Secret, or public keys in Config.JWT.PublicKey, Keys or JWKSURL,
 // enables the same token verification for every protocol at once. Individual routes opt out with Route.NoAuth; the built-in
 // docs, favicon and health endpoints already do.
 //

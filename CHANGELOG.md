@@ -48,8 +48,17 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   protocol takes the same check: the built-in servers gain `SetAuthVerifier`,
   and registering a protocol that only implements `SetAuthSecret` while public
   keys are configured panics instead of leaving it unauthenticated.
-  `NewJWTVerifier` exposes the check for your own use. Fetching keys from a
-  JWKS URL is not included yet.
+  `NewJWTVerifier` exposes the check for your own use.
+- **`JWTConfig.JWKSURL`** takes an identity provider's JSON Web Key Set
+  (`https` only, or `http` on loopback). Nothing is fetched at startup; the
+  first token that needs a key fetches the set, it is fetched again in the
+  background after `JWKSRefresh` (default one hour), and at once when a token
+  names a `kid` the set lacks, so a key rotation needs no restart. Such forced
+  fetches happen at most once a minute and concurrent requests share one
+  fetch, so tokens with made-up `kid`s cannot make the server hammer the
+  provider. The response is capped at 1 MiB, redirects to `http` are refused,
+  and keys get the same checks as `PublicKey`, honouring the key's `use` and
+  `alg`. A failed fetch keeps the keys already held and is logged.
 
 ### Changed
 

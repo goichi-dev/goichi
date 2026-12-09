@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"errors"
 	"maps"
+	"net/http"
 	"strings"
 	"time"
 
@@ -33,6 +34,22 @@ type JWTConfig struct {
 	// rejected. A token without a kid is checked against PublicKey.
 	Keys map[string]crypto.PublicKey
 
+	// JWKSURL is the https address of an identity provider's JSON Web Key
+	// Set, such as https://auth.example.com/.well-known/jwks.json. Tokens are
+	// checked against its signing keys, picked by "kid". The set is fetched
+	// when the first token needs it, fetched again in the background after
+	// JWKSRefresh, and at once (at most once a minute) when a token names a kid
+	// it does not hold, so a key rotation is picked up without a restart.
+	// Keys are held to the same rules as PublicKey. A failed fetch keeps the
+	// keys already held and is logged.
+	JWKSURL string
+	// JWKSRefresh is how long a fetched key set is used before it is fetched
+	// again. Defaults to one hour.
+	JWKSRefresh time.Duration
+	// JWKSClient fetches JWKSURL. Defaults to a client with a 10-second
+	// timeout that follows only https redirects.
+	JWKSClient *http.Client
+
 	// Issuer, when set, must equal the token's "iss" claim.
 	Issuer string
 	// Audience, when set, must be one of the token's "aud" values.
@@ -50,7 +67,7 @@ type JWTConfig struct {
 
 // Enabled reports whether cfg holds a key to verify tokens with.
 func (cfg JWTConfig) Enabled() bool {
-	return cfg.Secret != "" || cfg.PublicKey != nil || len(cfg.Keys) > 0
+	return cfg.Secret != "" || cfg.PublicKey != nil || len(cfg.Keys) > 0 || cfg.JWKSURL != ""
 }
 
 // JWT rejects requests without a valid token and stores the claims on the

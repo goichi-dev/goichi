@@ -35,6 +35,7 @@ type JWTVerifier struct {
 	secret []byte
 	key    *verifyKey
 	keys   map[string]*verifyKey
+	jwks   *jwksSource
 	parser *jwt.Parser
 }
 
@@ -44,10 +45,11 @@ type verifyKey struct {
 }
 
 // NewJWTVerifier checks cfg and returns a verifier for it. It fails when cfg
-// has no key, mixes Secret with public keys, or holds a key of an unsupported
-// type or strength.
+// has no key, mixes Secret with public keys, holds a key of an unsupported
+// type or strength, or names a JWKSURL that is not https. It makes no network
+// request: a JWKS is fetched when the first token needs it.
 func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
-	hasPublic := cfg.PublicKey != nil || len(cfg.Keys) > 0
+	hasPublic := cfg.PublicKey != nil || len(cfg.Keys) > 0 || cfg.JWKSURL != ""
 	switch {
 	case cfg.Secret == "" && !hasPublic:
 		return nil, errNoKey
@@ -79,6 +81,14 @@ func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
 			v.keys[kid] = k
 			algs = append(algs, k.algs...)
 		}
+	}
+	if cfg.JWKSURL != "" {
+		src, err := newJWKSSource(cfg)
+		if err != nil {
+			return nil, err
+		}
+		v.jwks = src
+		algs = append(algs, asymmetricAlgs...)
 	}
 	slices.Sort(algs)
 
@@ -146,12 +156,16 @@ func (v *JWTVerifier) keyFor(t *jwt.Token) (any, error) {
 		return v.secret, nil
 	}
 	k := v.key
-	if kid, ok := t.Header["kid"]; ok && v.keys != nil {
+	if kid, ok := t.Header["kid"]; ok && (v.keys != nil || v.jwks != nil) {
 		s, isString := kid.(string)
-		if !isString {
+		if !isString || s == "" {
 			return nil, errors.New("malformed kid")
 		}
-		if k = v.keys[s]; k == nil {
+		k = v.keys[s]
+		if k == nil && v.jwks != nil {
+			k = v.jwks.key(s)
+		}
+		if k == nil {
 			return nil, errors.New("unknown kid")
 		}
 	}
