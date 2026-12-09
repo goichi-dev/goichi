@@ -102,14 +102,22 @@ type MCPServer struct {
 	mu        sync.RWMutex
 	done      chan struct{}
 
-	authSecret string
+	authVerify middleware.TokenVerifier
 	authLookup string
 }
 
 func (ms *MCPServer) SetAuthSecret(secret string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	ms.authSecret = secret
+	ms.authVerify = middleware.SecretVerifier(secret)
+}
+
+// SetAuthVerifier sets the check for tokens directly, as unified auth does for
+// public-key JWT configurations. Nil disables token checks.
+func (ms *MCPServer) SetAuthVerifier(v middleware.TokenVerifier) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	ms.authVerify = v
 }
 
 func (ms *MCPServer) SetAuthLookup(lookup string) {
@@ -324,10 +332,10 @@ func (ms *MCPServer) handleRequest(ctx context.Context, session *MCPSession, req
 	}
 
 	ms.mu.RLock()
-	secret := ms.authSecret
+	verify := ms.authVerify
 	required := ms.config.RequireAuth
 	ms.mu.RUnlock()
-	authNeeded := secret != "" || required
+	authNeeded := verify != nil || required
 
 	// "initialize" is the only method allowed before authentication; it carries
 	// the credential (params.token) when unified auth is enabled.
@@ -337,11 +345,11 @@ func (ms *MCPServer) handleRequest(ctx context.Context, session *MCPSession, req
 				Token string `json:"token"`
 			}
 			_ = json.Unmarshal(req.Params, &p)
-			if secret == "" {
+			if verify == nil {
 				resp.Error = map[string]any{"code": -32001, "message": "auth not configured"}
 				return resp
 			}
-			if _, errMsg := middleware.ValidateJWT(p.Token, secret); errMsg != "" {
+			if _, errMsg := verify(p.Token); errMsg != "" {
 				resp.Error = map[string]any{"code": -32001, "message": "unauthorized"}
 				return resp
 			}

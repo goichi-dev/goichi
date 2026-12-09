@@ -26,7 +26,7 @@ whichever protocol the caller speaks.
 
 - **One app, many protocols** — REST, WebSocket, GraphQL, gRPC, ConnectRPC, MQTT and MCP, optionally multiplexed onto a single port.
 - **Unified middleware** — the same middleware chain (auth, logging, rate limiting, recovery, CORS, …) applies across protocols.
-- **Unified JWT auth** — configure a signing secret once and every protocol enforces it. Built on `github.com/golang-jwt/jwt/v5`, pinned to HMAC and requiring an expiry.
+- **Unified JWT auth** — configure a signing secret or an identity provider's public key once and every protocol enforces it. Built on `github.com/golang-jwt/jwt/v5`, pinned to the algorithms of the configured key and requiring an expiry.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
 - **Reverse proxy, HTTP and TCP** — forward routes to upstream services, and proxy raw byte streams (Postgres, MySQL, Redis) with load balancing, health checks and stream inspection hooks.
@@ -109,6 +109,24 @@ app.GET("/public", handler).NoAuth() // opt out
 
 The generated docs, `/favicon.ico` and the health endpoint are exempt already, so
 enabling auth never locks you out of your own API reference.
+
+Tokens issued by an identity provider are checked with its public key (RSA,
+ECDSA or Ed25519) instead of a secret; `Keys` maps the provider's key IDs when it
+rotates keys:
+
+```go
+key, err := middleware.ParsePublicKeyPEM(pemBytes)
+if err != nil {
+	log.Fatal(err)
+}
+app := goichi.New(goichi.Config{
+	JWT: middleware.JWTConfig{
+		PublicKey: key,
+		Issuer:    "https://auth.example.com/",
+		Audience:  "orders-api",
+	},
+})
+```
 
 ## Reverse proxy
 

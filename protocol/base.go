@@ -2,7 +2,10 @@ package protocol
 
 import (
 	"context"
+	"fmt"
 	"net"
+
+	"github.com/goichi-dev/goichi/middleware"
 )
 
 type ProtocolHandler interface {
@@ -46,6 +49,35 @@ type AuthAware interface {
 	ProtocolHandler
 	SetAuthSecret(secret string)
 	SetAuthLookup(lookup string)
+}
+
+// VerifierAware is implemented by protocols that take any token check, which
+// unified auth with public keys needs. Every built-in protocol implements it.
+type VerifierAware interface {
+	AuthAware
+	SetAuthVerifier(v middleware.TokenVerifier)
+}
+
+// ApplyAuth hands unified auth to one protocol: verify checks tokens, and
+// secret is passed instead to a protocol that only implements AuthAware. Such
+// a protocol cannot check public-key tokens, so ApplyAuth returns an error
+// when secret is empty but verify is not.
+func ApplyAuth(handler ProtocolHandler, verify middleware.TokenVerifier, secret, lookup string) error {
+	if va, ok := handler.(VerifierAware); ok {
+		va.SetAuthVerifier(verify)
+		va.SetAuthLookup(lookup)
+		return nil
+	}
+	aa, ok := handler.(AuthAware)
+	if !ok {
+		return nil
+	}
+	if secret == "" && verify != nil {
+		return fmt.Errorf("protocol %s supports only HMAC JWT auth, not public keys", handler.GetName())
+	}
+	aa.SetAuthSecret(secret)
+	aa.SetAuthLookup(lookup)
+	return nil
 }
 
 type ProtocolRegistry struct {

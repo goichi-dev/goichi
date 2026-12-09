@@ -21,14 +21,22 @@ type ConnectServer struct {
 	mux       *http.ServeMux
 	server    *http.Server
 
-	authSecret string
+	authVerify middleware.TokenVerifier
 	authLookup string
 }
 
 func (cs *ConnectServer) SetAuthSecret(secret string) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	cs.authSecret = secret
+	cs.authVerify = middleware.SecretVerifier(secret)
+}
+
+// SetAuthVerifier sets the check for tokens directly, as unified auth does for
+// public-key JWT configurations. Nil disables token checks.
+func (cs *ConnectServer) SetAuthVerifier(v middleware.TokenVerifier) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.authVerify = v
 }
 
 func (cs *ConnectServer) SetAuthLookup(lookup string) {
@@ -42,12 +50,12 @@ func (cs *ConnectServer) SetAuthLookup(lookup string) {
 func (cs *ConnectServer) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cs.mu.RLock()
-		secret := cs.authSecret
+		verify := cs.authVerify
 		cs.mu.RUnlock()
 
-		if secret != "" {
+		if verify != nil {
 			raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-			if _, errMsg := middleware.ValidateJWT(raw, secret); errMsg != "" {
+			if _, errMsg := verify(raw); errMsg != "" {
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 				return
 			}

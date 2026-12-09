@@ -37,6 +37,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   logs as before.
 - **`Context.Route`** holds the pattern of the matched route (`/users/:id`),
   empty when no route matched. Setting it costs about 6 ns per request.
+- **JWT verification with public keys.** `JWTConfig.PublicKey` checks tokens
+  from an identity provider: RSA of 2048 bits or more (RS256-512, PS256-512),
+  ECDSA on P-256, P-384 or P-521 (the matching ES algorithm) or Ed25519
+  (EdDSA). Only the algorithms of the key's type are accepted, so an HMAC
+  token signed with the public key as its secret is rejected. `Keys` maps key
+  IDs for providers that rotate keys; a token naming an unknown `kid` is
+  rejected. `Issuer`, `Audience` and `Leeway` check `iss`, `aud` and clock
+  skew, also with `Secret`. `ParsePublicKeyPEM` reads a key from PEM. Every
+  protocol takes the same check: the built-in servers gain `SetAuthVerifier`,
+  and registering a protocol that only implements `SetAuthSecret` while public
+  keys are configured panics instead of leaving it unauthenticated.
+  `NewJWTVerifier` exposes the check for your own use. Fetching keys from a
+  JWKS URL is not included yet.
 
 ### Changed
 
@@ -49,6 +62,10 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 - A form, query or header value too large for its integer field (`300` for an
   `int8`) is an error instead of wrapping around.
 - Rules on unexported fields are no longer checked.
+- `JWT`, `SetJWTAuth` and `New` panic on an invalid JWT configuration (a key
+  of an unsupported type or strength, or `Secret` together with public keys).
+  The verifier is built once, which makes an HS256-protected request slightly
+  cheaper (8.8 → 8.2 µs, 49 → 43 allocations).
 - `Validate` parses the tags of a type once and no longer allocates when the
   value is valid: about 2.6 times faster (910 → 350 ns for a four-field
   struct), and `Bind` of a JSON body about 1.5 times (1.5 → 1.0 µs, 11 → 3

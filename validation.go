@@ -14,7 +14,7 @@ func (a *App) ValidateConfig() error {
 		errs = append(errs, errors.New("appName is required"))
 	}
 
-	if a.Config.JWT.Secret == "" && a.Config.JWT.TokenLookup != "" {
+	if !a.Config.JWT.Enabled() && a.Config.JWT.TokenLookup != "" {
 		errs = append(errs, errors.New("jwt secret is required when jwt auth is configured"))
 	}
 
