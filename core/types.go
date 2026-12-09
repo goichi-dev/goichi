@@ -108,6 +108,8 @@ type Context struct {
 	Locals     map[string]any
 	// Codec, when set, is used by JSON and Bind instead of go-json.
 	Codec *JSONCodec
+	// Proxies, when set, are the reverse proxies ClientIP believes.
+	Proxies *ProxyTrust
 }
 
 // Set stores a value for the lifetime of the request.

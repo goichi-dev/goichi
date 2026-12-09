@@ -39,6 +39,16 @@ type ServerConfig struct {
 	IdleTimeout            time.Duration
 	MaxRequestBodySize     int
 
+	// TrustedProxies lists the reverse proxies, as IP addresses or CIDR ranges,
+	// whose ProxyHeader Context.ClientIP believes. Empty trusts nobody, and
+	// ClientIP is the connection's address. New panics on an entry that does
+	// not parse.
+	TrustedProxies []string
+	// ProxyHeader is the header in which the trusted proxies pass on the client
+	// address. Defaults to X-Forwarded-For; set CF-Connecting-IP or X-Real-IP
+	// when the proxy in front sends that instead.
+	ProxyHeader string
+
 	// TLSCertFile and TLSKeyFile, when both set, serve the main HTTP listener
 	// over TLS (https). Leave empty when TLS is terminated upstream.
 	TLSCertFile string
@@ -155,6 +165,14 @@ func New(config Config) *App {
 		Router:   NewRouter(config.Routing.StrictSlash, config.Routing.CaseSensitive),
 		Config:   config,
 		Registry: protocol.NewProtocolRegistry(),
+	}
+
+	if len(config.Server.TrustedProxies) > 0 {
+		trust, err := core.NewProxyTrust(config.Server.TrustedProxies, config.Server.ProxyHeader)
+		if err != nil {
+			panic(err)
+		}
+		app.Router.Proxies = trust
 	}
 
 	if config.JSON.Marshal != nil || config.JSON.Unmarshal != nil {

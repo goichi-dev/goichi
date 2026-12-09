@@ -8,6 +8,23 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **`Context.ClientIP` and trusted proxies.** List the reverse proxies in front
+  of the app in the new `ServerConfig.TrustedProxies` (IP addresses or CIDR
+  ranges) and `ClientIP` returns the client's address from the header they
+  set: `X-Forwarded-For` by default, read from the right so that entries a
+  client forged on the left are skipped, or a single-address header such as
+  `CF-Connecting-IP` named in `ServerConfig.ProxyHeader`. The header is ignored
+  unless the connection comes from a trusted proxy, and with no proxies listed
+  `ClientIP` is the connection's address, which a client cannot forge. `New`
+  panics on an entry that does not parse. Also as `core.ClientIP` with a
+  `core.ProxyTrust` from `core.NewProxyTrust`. On the default path a request
+  costs one more field assignment; reading the address takes about 7 ns without
+  proxies and about 120 ns through a two-entry `X-Forwarded-For`.
+- `RateLimit` and the HTTP proxy's IP-hash balancing now key on `ClientIP`, so
+  behind a trusted proxy each client gets its own budget and target.
+
 ### Security
 
 - **`Cache` no longer serves one user's response to another.** It skipped only
