@@ -29,6 +29,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   replaces the context for later handlers; values set that way reach the
   handler under `Timeout`. `Timeout` costs about 3% more per request (two more
   allocations), and nothing else changes.
+- **Connection limits in `ServerConfig`:** `Concurrency` (connections served
+  at once; over it a connection gets `503`), `MaxConnsPerIP` (over it `429`;
+  counts the connection's address, so behind a proxy every client shares the
+  proxy's quota), `MaxRequestsPerConn` (closes a keep-alive connection after
+  that many requests) and `ReadBufferSize` (also the cap on request line plus
+  headers; larger requests get `431`). Zero keeps fasthttp's defaults, so
+  nothing changes unless you set them.
 - `RateLimit` and the HTTP proxy's IP-hash balancing now key on `ClientIP`, so
   behind a trusted proxy each client gets its own budget and target.
 
