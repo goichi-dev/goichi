@@ -110,6 +110,8 @@ type Context struct {
 	Codec *JSONCodec
 	// Proxies, when set, are the reverse proxies ClientIP believes.
 	Proxies *ProxyTrust
+
+	ctx context.Context
 }
 
 // Set stores a value for the lifetime of the request.
@@ -223,9 +225,21 @@ func (c *Context) SaveFile(file *multipart.FileHeader, path string) error {
 	return fasthttp.SaveMultipartFile(file, path)
 }
 
-// Context returns the request's context, for cancellation and deadlines.
+// Context returns the request's context, for cancellation and deadlines. It is
+// the one set by SetContext, or else the fasthttp request context. Under the
+// Timeout middleware it is cancelled when the timeout fires, so a handler can
+// pass it to database calls and stop work nobody will receive.
 func (c *Context) Context() context.Context {
+	if c.ctx != nil {
+		return c.ctx
+	}
 	return c.RequestCtx
+}
+
+// SetContext replaces the context Context returns for the rest of the request,
+// for example to add a deadline or values for later handlers.
+func (c *Context) SetContext(ctx context.Context) {
+	c.ctx = ctx
 }
 
 // Ok writes data as JSON with status 200.
