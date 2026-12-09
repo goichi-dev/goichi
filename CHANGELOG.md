@@ -52,6 +52,14 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   `Config.Allow` says otherwise, so a reverse proxy on the same host does not
   expose them; anyone else gets `404`. It is its own package because
   importing it also registers the profiles on `http.DefaultServeMux`.
+- **`middleware.CSRF`** rejects cross-origin state-changing requests from
+  browsers with `403`, the same check as Go's `http.CrossOriginProtection`:
+  `Sec-Fetch-Site` must be `same-origin` or `none`, or, from browsers without
+  it, the `Origin` host must equal the `Host` header; requests with neither
+  header (clients that are not browsers) pass, and `CSRFConfig.TrustedOrigins`
+  lists other origins to allow. No tokens, no state, no change to forms, so
+  cookie sessions are covered as they are. GET, HEAD and OPTIONS always pass.
+  A POST costs about 48 ns with no allocation; GET about 3 ns.
 - `RateLimit` and the HTTP proxy's IP-hash balancing now key on `ClientIP`, so
   behind a trusted proxy each client gets its own budget and target.
 
