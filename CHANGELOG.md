@@ -8,6 +8,18 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Security
+
+- **fasthttp v1.82.0 and grpc v1.85.1.** fasthttp hardens multipart and
+  request-line parsing, answers a request target that carries a fragment
+  (`GET /a#b`) with `400` as RFC 9112 requires, and no longer skips
+  compression when its compression workers are saturated: before, `Compress`
+  could send an empty body labelled `gzip` or `deflate` under very heavy load.
+  grpc fixes a server-side leak when an `InTapHandle` rejects an RPC (goichi
+  sets none). fasthttp v1.82.0 requires a pseudo-version of
+  `github.com/molecule-man/go-brrr`, its Brotli library, which every module
+  using goichi picks up.
+
 ## [0.11.0] - 2026-12-09
 
 ### Added
