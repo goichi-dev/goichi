@@ -8,6 +8,36 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **`Bind` reads forms.** A body sent as `application/x-www-form-urlencoded`
+  or `multipart/form-data` fills the fields tagged `form`, and a field of type
+  `*multipart.FileHeader` or `[]*multipart.FileHeader` receives the uploaded
+  files of that name; any other body is decoded as JSON, as before. A slice
+  field takes every value of a repeated form field, query parameter or header,
+  and a pointer field is set only when its value is present.
+- **More validation rules:** `omitempty`, `alphanum`, `url` (http and https
+  only, so `javascript:` links fail), `uuid`, `len`, `gt`, `gte`, `lt`, `lte`
+  and `oneof` (space-separated values). Nested structs, pointers to structs and
+  slices of structs are validated too, reported as `address.city` or
+  `items[0].name`.
+
+### Changed
+
+- **An unknown `validate` rule panics** on the first use of the type, naming
+  the rule and the field; it used to be ignored, so a typo such as
+  `requried` switched the check off without a word.
+- `min`, `max` and `len` count characters on strings, not bytes, so
+  `min=3` accepts a three-letter Thai name. Their argument may be negative or
+  fractional: `min=0.5` used to be read as `5` and `min=-1` as `1`.
+- A form, query or header value too large for its integer field (`300` for an
+  `int8`) is an error instead of wrapping around.
+- Rules on unexported fields are no longer checked.
+- `Validate` parses the tags of a type once and no longer allocates when the
+  value is valid: about 2.6 times faster (910 → 350 ns for a four-field
+  struct), and `Bind` of a JSON body about 1.5 times (1.5 → 1.0 µs, 11 → 3
+  allocations).
+
 ## [0.10.0] - 2026-12-09
 
 ### Added
