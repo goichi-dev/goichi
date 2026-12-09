@@ -39,6 +39,21 @@ type ServerConfig struct {
 	IdleTimeout            time.Duration
 	MaxRequestBodySize     int
 
+	// Concurrency caps the connections served at once; zero means fasthttp's
+	// default (256 * 1024). A connection over the cap gets 503 and is closed.
+	Concurrency int
+	// MaxConnsPerIP caps the open connections from one address; zero means no
+	// cap. A connection over the cap gets 429 and is closed. It counts the connection's address, so behind a reverse proxy every
+	// client shares the proxy's quota.
+	MaxConnsPerIP int
+	// MaxRequestsPerConn closes a keep-alive connection after that many
+	// requests; zero means no limit.
+	MaxRequestsPerConn int
+	// ReadBufferSize is the per-connection read buffer, which also caps the
+	// size of the request line and headers; zero means fasthttp's default
+	// (4096). Requests with larger headers get 431.
+	ReadBufferSize int
+
 	// TrustedProxies lists the reverse proxies, as IP addresses or CIDR ranges,
 	// whose ProxyHeader Context.ClientIP believes. Empty trusts nobody, and
 	// ClientIP is the connection's address. New panics on an entry that does
@@ -641,6 +656,10 @@ func (a *App) newServer() *fasthttp.Server {
 	return &fasthttp.Server{
 		Handler:            panicGuard(a.Router.HandleRequest),
 		MaxRequestBodySize: a.Config.Server.MaxRequestBodySize,
+		Concurrency:        a.Config.Server.Concurrency,
+		MaxConnsPerIP:      a.Config.Server.MaxConnsPerIP,
+		MaxRequestsPerConn: a.Config.Server.MaxRequestsPerConn,
+		ReadBufferSize:     a.Config.Server.ReadBufferSize,
 	}
 }
 

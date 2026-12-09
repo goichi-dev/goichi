@@ -22,6 +22,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   `core.ProxyTrust` from `core.NewProxyTrust`. On the default path a request
   costs one more field assignment; reading the address takes about 7 ns without
   proxies and about 120 ns through a two-entry `X-Forwarded-For`.
+- **Connection limits in `ServerConfig`:** `Concurrency` (connections served
+  at once; over it a connection gets `503`), `MaxConnsPerIP` (over it `429`;
+  counts the connection's address, so behind a proxy every client shares the
+  proxy's quota), `MaxRequestsPerConn` (closes a keep-alive connection after
+  that many requests) and `ReadBufferSize` (also the cap on request line plus
+  headers; larger requests get `431`). Zero keeps fasthttp's defaults, so
+  nothing changes unless you set them.
 - `RateLimit` and the HTTP proxy's IP-hash balancing now key on `ClientIP`, so
   behind a trusted proxy each client gets its own budget and target.
 
