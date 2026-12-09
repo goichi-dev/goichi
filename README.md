@@ -110,9 +110,21 @@ app.GET("/public", handler).NoAuth() // opt out
 The generated docs, `/favicon.ico` and the health endpoint are exempt already, so
 enabling auth never locks you out of your own API reference.
 
-Tokens issued by an identity provider are checked with its public key (RSA,
-ECDSA or Ed25519) instead of a secret; `Keys` maps the provider's key IDs when it
-rotates keys:
+Tokens issued by an identity provider are checked with its public keys (RSA,
+ECDSA or Ed25519) instead of a secret. Point `JWKSURL` at the provider's key set
+and rotated keys are picked up on their own:
+
+```go
+app := goichi.New(goichi.Config{
+	JWT: middleware.JWTConfig{
+		JWKSURL:  "https://auth.example.com/.well-known/jwks.json",
+		Issuer:   "https://auth.example.com/",
+		Audience: "orders-api",
+	},
+})
+```
+
+Or give the key yourself (`Keys` maps key IDs to several):
 
 ```go
 key, err := middleware.ParsePublicKeyPEM(pemBytes)
@@ -120,11 +132,7 @@ if err != nil {
 	log.Fatal(err)
 }
 app := goichi.New(goichi.Config{
-	JWT: middleware.JWTConfig{
-		PublicKey: key,
-		Issuer:    "https://auth.example.com/",
-		Audience:  "orders-api",
-	},
+	JWT: middleware.JWTConfig{PublicKey: key, Audience: "orders-api"},
 })
 ```
 
