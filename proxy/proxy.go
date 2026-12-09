@@ -234,7 +234,7 @@ func (p *Proxy) Do(c *core.Context) error {
 // pick chooses a healthy target that has not been tried for this request.
 func (p *Proxy) pick(c *core.Context, tried map[*Target]bool) *Target {
 	pool := p.bal.Targets()
-	key := c.RequestCtx.RemoteIP().String()
+	key := c.ClientIP().String()
 
 	// Round robin advances on every Pick, so ask repeatedly until an untried
 	// target comes up, bounded by the pool size.
