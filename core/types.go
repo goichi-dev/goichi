@@ -103,6 +103,10 @@ type Context struct {
 	Codec *JSONCodec
 	// Proxies, when set, are the reverse proxies ClientIP believes.
 	Proxies *ProxyTrust
+	// Route is the pattern of the matched route as it was registered, such as
+	// "/users/:id", for logs and metrics without one series per user. It is
+	// empty for a request no route matched.
+	Route string
 
 	ctx context.Context
 }
