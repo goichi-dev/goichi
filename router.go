@@ -203,6 +203,7 @@ func (r *Router) build() {
 		for i := len(chain) - 1; i >= 0; i-- {
 			handler = chain[i](handler)
 		}
+		handler = withRoute(e.path, handler)
 
 		if r.trees[e.method] == nil {
 			r.trees[e.method] = &node{path: "", nType: static}
@@ -348,6 +349,13 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 	}
 
 	r.run(pc, ctx, r.fallback.notFound, nil, nil)
+}
+
+func withRoute(route string, next Handler) Handler {
+	return func(c *Context) error {
+		c.Route = route
+		return next(c)
+	}
 }
 
 func releaseContext(pc *pooledContext) {

@@ -4,25 +4,63 @@ import (
 	"fmt"
 	"github.com/goichi-dev/goichi/core"
 	"log"
+	"log/slog"
 	"os"
 	"strconv"
 	"time"
 	"unicode/utf8"
 )
 
+// LoggerConfig configures Logger.
+type LoggerConfig struct {
+	// Logger, when set, receives one record per request instead of the
+	// standard log line: message "request" with method, path, route, status,
+	// duration, ip and, when present, request_id. The level is Info, Warn for
+	// 4xx and Error for 5xx. slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// writes JSON lines.
+	Logger *slog.Logger
+	// SkipPaths are request paths left out of the log, such as "/healthz".
+	SkipPaths []string
+	// Skip, when it returns true, leaves the request out of the log.
+	Skip func(c *core.Context) bool
+}
+
 // Logger logs one line per request through the standard log package: method,
 // path, status and duration. Control characters and invalid UTF-8 in the path
 // are escaped, so a request cannot forge extra log lines. The status is
-// coloured only when the log output is a terminal.
-func Logger() core.Middleware {
-	colors := isTerminal(log.Writer())
+// coloured only when the log output is a terminal. LoggerConfig sends the
+// records to a slog.Logger instead and leaves chosen requests out.
+func Logger(cfg ...LoggerConfig) core.Middleware {
+	var conf LoggerConfig
+	if len(cfg) > 0 {
+		conf = cfg[0]
+	}
+	skipPaths := make(map[string]struct{}, len(conf.SkipPaths))
+	for _, p := range conf.SkipPaths {
+		skipPaths[p] = struct{}{}
+	}
+	colors := conf.Logger == nil && isTerminal(log.Writer())
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
 			start := time.Now()
 			err := next(c)
 			dur := time.Since(start)
 
+			if len(skipPaths) > 0 {
+				if _, ok := skipPaths[string(c.RequestCtx.Path())]; ok {
+					return err
+				}
+			}
+			if conf.Skip != nil && conf.Skip(c) {
+				return err
+			}
+
 			status := c.RequestCtx.Response.StatusCode()
+			if conf.Logger != nil {
+				logRecord(conf.Logger, c, status, dur)
+				return err
+			}
+
 			method := string(c.RequestCtx.Method())
 			path := logSafe(c.RequestCtx.Path())
 
@@ -37,6 +75,33 @@ func Logger() core.Middleware {
 			return err
 		}
 	}
+}
+
+func logRecord(l *slog.Logger, c *core.Context, status int, dur time.Duration) {
+	level := slog.LevelInfo
+	switch {
+	case status >= 500:
+		level = slog.LevelError
+	case status >= 400:
+		level = slog.LevelWarn
+	}
+	ctx := c.Context()
+	if !l.Enabled(ctx, level) {
+		return
+	}
+	attrs := make([]slog.Attr, 0, 7)
+	attrs = append(attrs,
+		slog.String("method", string(c.RequestCtx.Method())),
+		slog.String("path", string(c.RequestCtx.Path())),
+		slog.String("route", c.Route),
+		slog.Int("status", status),
+		slog.Duration("duration", dur),
+		slog.String("ip", c.ClientIP().String()),
+	)
+	if id := c.RequestCtx.Response.Header.Peek("X-Request-ID"); len(id) > 0 {
+		attrs = append(attrs, slog.String("request_id", string(id)))
+	}
+	l.LogAttrs(ctx, level, "request", attrs...)
 }
 
 func statusColor(code int) string {

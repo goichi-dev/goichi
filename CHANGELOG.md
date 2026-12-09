@@ -21,6 +21,22 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   and `oneof` (space-separated values). Nested structs, pointers to structs and
   slices of structs are validated too, reported as `address.city` or
   `items[0].name`.
+- **`middleware.NewPrometheus`** exports request metrics in the Prometheus text
+  format with no new dependency: `http_requests_total` by method, route and
+  status, the `http_request_duration_seconds` histogram by method and route
+  (buckets in `PrometheusConfig.Buckets`), and `http_requests_in_flight`.
+  Install `Middleware()` with `app.Use` and mount `Handler()` on a path such
+  as `/metrics`, kept off the public internet. Labels use the registered
+  route, unknown methods are counted as `OTHER` and unmatched paths as route
+  `unmatched`, so clients cannot add series. About 30 ns per request with no
+  allocation.
+- **`Logger` takes a `LoggerConfig`:** `Logger` sends one `slog` record per
+  request (method, path, route, status, duration, ip, request_id; Warn for 4xx,
+  Error for 5xx), so `slog.NewJSONHandler` gives JSON lines; `SkipPaths` and
+  `Skip` leave requests such as health checks out. `Logger()` without a config
+  logs as before.
+- **`Context.Route`** holds the pattern of the matched route (`/users/:id`),
+  empty when no route matched. Setting it costs about 6 ns per request.
 
 ### Changed
 
