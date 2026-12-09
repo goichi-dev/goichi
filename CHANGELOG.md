@@ -71,6 +71,10 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Fixed
 
+- **`StatsLogger` can be stopped.** It returns a function that ends its
+  goroutine, which used to run for the life of the process with a ticker that
+  was never stopped; an interval of zero or less means one minute instead of a
+  panic.
 - **Every `RateLimit` keeps its own counters.** All of them shared one table
   keyed by client address, so a strict limit on `/login` was spent by traffic
   under a looser limit elsewhere. IPv6 clients are now counted per `/64`, a
