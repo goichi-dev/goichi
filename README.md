@@ -322,7 +322,7 @@ app := goichi.New(goichi.Config{
 })
 ```
 
-Without auth, the MQTT broker and the MCP server answer only clients on the same
+Without auth, the MQTT broker and the MCP servers answer only clients on the same
 machine, since anyone who reaches them could otherwise publish to every topic or
 call every tool. Set `AllowAnonymous` in their config to serve other machines
 without a token, on a network you trust.
@@ -527,6 +527,46 @@ Multi-line data is split safely, so text from users cannot inject fields. A
 comment line every 15 seconds keeps proxies from closing the connection; when
 the client leaves, `Send` fails and `Done` closes. Each stream holds a
 connection, so limit how many a client can open.
+
+## MCP for AI agents
+
+`mcp.HTTPServer` serves tools, resources and prompts over MCP's Streamable HTTP
+transport, so Claude Code, Claude Desktop and other MCP clients connect to the
+app by URL. With port multiplexing it shares the main port and its middleware
+and JWT auth:
+
+```go
+app := goichi.New(goichi.Config{Server: goichi.ServerConfig{EnablePortMultiplexing: true}})
+
+tools := mcp.NewMCPServer(mcp.MCPConfig{})
+_ = tools.RegisterTool(&mcp.Tool{
+	Name:        "order_status",
+	Description: "Look up the status of an order",
+	InputSchema: map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"id": map[string]any{"type": "string"}},
+		"required":   []string{"id"},
+	},
+	Handler: func(ctx context.Context, args map[string]any) (any, error) {
+		claims := mcp.GetClaims(ctx) // the caller's JWT claims, when auth is on
+		return orders.Status(ctx, claims, args["id"].(string))
+	},
+})
+app.RegisterProtocol(mcp.NewHTTPServer(tools, mcp.HTTPConfig{Enabled: true, Path: "/mcp"}))
+```
+
+```bash
+claude mcp add --transport http orders http://localhost:8080/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+A string result is sent as text; any other value as JSON text, plus structured
+content when it is an object; an error is reported to the model as a failed
+tool call. Requests are checked one by one, with no session kept on the server:
+the body must be `application/json` (a cross-site form cannot post one), and a
+request from a browser page is refused unless its `Origin` is on this machine or
+listed in `AllowedOrigins`, which stops DNS-rebinding attacks on a local server.
+Each call gets `Timeout` seconds (default 30) and a panicking tool is answered
+as a failed call. Server-to-client streams (GET) are not offered.
 
 ## Testing
 
