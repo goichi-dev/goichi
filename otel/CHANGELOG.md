@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: gRPC tracing moved to the `grpctrace` package.**
+  `goichiotel` imported `google.golang.org/grpc` for its interceptors, so an
+  app that traced only HTTP linked gRPC and protobuf: the README quick start
+  with `Middleware` built to 19.6 MB (linux/amd64, stripped, goichi `master`)
+  and is now 11.1 MB. `goichiotel.UnaryServerInterceptor` and
+  `goichiotel.StreamServerInterceptor` are now
+  `grpctrace.UnaryServerInterceptor` and `grpctrace.StreamServerInterceptor`
+  in `github.com/goichi-dev/goichi/otel/grpctrace`. They take the same
+  `goichiotel.Config` and record the same spans, under the same
+  instrumentation scope.
+
 ## [0.1.0] - 2026-12-10
 
 First release. Requires goichi v0.14.0 or later.
