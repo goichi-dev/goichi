@@ -129,6 +129,7 @@ func (c *Context) sendFS(fsys fs.FS, name, disposition string) error {
 	ctx := c.RequestCtx
 	h := &ctx.Response.Header
 	noRange := len(ctx.Request.Header.Peek(headerRange)) == 0
+	var tagBuf [32]byte
 	modified := info.ModTime().UTC().Truncate(time.Second)
 	if !modified.IsZero() && modified.Unix() > 0 {
 		h.SetLastModified(modified)
@@ -137,7 +138,7 @@ func (c *Context) sendFS(fsys fs.FS, name, disposition string) error {
 			ctx.NotModified()
 			return nil
 		}
-	} else if tag := contentTag(f, info.Size()); tag != nil {
+	} else if tag := contentTag(tagBuf[:0], f, info.Size()); tag != nil {
 		modified = time.Time{}
 		h.SetBytesV(headerETag, tag)
 		if noRange && etagMatch(ctx.Request.Header.Peek(headerIfNoneMatch), tag) {
@@ -184,23 +185,31 @@ func (c *Context) sendFS(fsys fs.FS, name, disposition string) error {
 	return nil
 }
 
-func contentTag(f fs.File, size int64) []byte {
+func contentTag(dst []byte, f fs.File, size int64) []byte {
 	ra, ok := f.(io.ReaderAt)
 	if !ok || size > maxTaggedSize {
 		return nil
 	}
 	bp := hashBufPool.Get().(*[]byte)
 	defer hashBufPool.Put(bp)
-	sum := crc32.New(crc32cTable)
-	n, err := io.CopyBuffer(sum, io.NewSectionReader(ra, 0, size), *bp)
-	if err != nil || n != size {
-		return nil
+	buf := *bp
+	var crc uint32
+	for off := int64(0); off < size; {
+		n, err := ra.ReadAt(buf[:min(int64(len(buf)), size-off)], off)
+		crc = crc32.Update(crc, crc32cTable, buf[:n])
+		off += int64(n)
+		if err != nil && (!errors.Is(err, io.EOF) || off != size) {
+			return nil
+		}
+		if n == 0 {
+			return nil
+		}
 	}
-	tag := append(make([]byte, 0, 32), `W/"`...)
-	tag = strconv.AppendInt(tag, size, 36)
-	tag = append(tag, '-')
-	tag = strconv.AppendUint(tag, uint64(sum.Sum32()), 36)
-	return append(tag, '"')
+	dst = append(dst, `W/"`...)
+	dst = strconv.AppendInt(dst, size, 36)
+	dst = append(dst, '-')
+	dst = strconv.AppendUint(dst, uint64(crc), 36)
+	return append(dst, '"')
 }
 
 func etagMatch(header, tag []byte) bool {
