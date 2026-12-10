@@ -95,14 +95,12 @@ func ClientIP(ctx *fasthttp.RequestCtx, t *ProxyTrust) netip.Addr {
 	lines := ctx.Request.Header.PeekAll(t.headerStr)
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
-		for len(line) > 0 {
-			var part []byte
-			if j := bytes.LastIndexByte(line, ','); j >= 0 {
-				part, line = line[j+1:], line[:j]
-			} else {
-				part, line = line, nil
-			}
-			addr, ok := parseAddr(part)
+		if len(line) == 0 {
+			continue
+		}
+		for {
+			j := bytes.LastIndexByte(line, ',')
+			addr, ok := parseAddr(line[j+1:])
 			if !ok {
 				return client
 			}
@@ -110,6 +108,10 @@ func ClientIP(ctx *fasthttp.RequestCtx, t *ProxyTrust) netip.Addr {
 				return addr
 			}
 			client = addr
+			if j < 0 {
+				break
+			}
+			line = line[:j]
 		}
 	}
 	return client
