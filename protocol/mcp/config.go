@@ -4,9 +4,9 @@ import "github.com/goichi-dev/goichi/protocol"
 
 // MCPConfig configures the Model Context Protocol server.
 //
-// MCP speaks JSON-RPC over a raw TCP connection, not HTTP, so the server always
-// opens its own listener and is never mounted on the shared HTTP router — there
-// is no URL path to configure.
+// MCPServer speaks JSON-RPC over a raw TCP connection, not HTTP, so it always
+// opens its own listener and is never mounted on the shared HTTP router. To
+// serve the same tools to clients that connect by URL, wrap it in an HTTPServer.
 type MCPConfig struct {
 	protocol.ProtocolConfig
 

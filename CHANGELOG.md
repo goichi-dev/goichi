@@ -8,6 +8,25 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **MCP over Streamable HTTP.** `mcp.NewHTTPServer` serves the tools,
+  resources and prompts of an `MCPServer` at one URL (default `/mcp`), so
+  Claude Code, Claude Desktop and other MCP clients connect with
+  `claude mcp add --transport http`. With port multiplexing it is mounted on
+  the main router behind the app's middleware and unified JWT auth; otherwise
+  it listens on its own port. It speaks protocol versions 2025-11-25,
+  2025-06-18 and 2025-03-26 and implements `initialize`, `ping`, `tools/list`,
+  `tools/call`, `resources/list`, `resources/read`, `prompts/list` and
+  `prompts/get`. Requests are stateless and each is authenticated; a body
+  must be `application/json`, a browser `Origin` must be on this machine or in
+  `AllowedOrigins` (DNS-rebinding defence), and without auth only direct,
+  unproxied clients on this machine are served unless `AllowAnonymous` is set.
+  Tool calls run under `Timeout`, a panic becomes a failed call, and
+  `mcp.GetClaims` gives a tool the caller's JWT claims. `CallToolResult`,
+  `Content` and `TextContent` let a tool shape its result. The raw-TCP
+  `MCPServer` transport is unchanged.
+
 ## [0.13.1] - 2026-12-10
 
 ### Changed
