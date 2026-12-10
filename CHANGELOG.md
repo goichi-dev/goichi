@@ -11,6 +11,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Fixed
+
+- **A route parameter could come back empty.** Routes that share a parameter
+  position shared its name too, and the first route registered won: with
+  `/u/:id` and `/u/:name/posts`, a request for `/u/alice/posts` reached the
+  second route with `c.Param("name")` empty and the value under `id`. Each route
+  now binds its own parameter names.
+- **A catch-all that is not the last segment, such as `/f/*rest/x`, is refused
+  with a panic when the route is registered.** It was accepted and took over the
+  catch-all at the same position, so `/f/*path` registered before it was never
+  reached again. The README and package docs already said a catch-all must end
+  the route.
+
 ## [0.15.0] - 2026-12-10
 
 ### Changed
