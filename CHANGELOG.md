@@ -8,6 +8,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-10
+
 ### Added
 
 - **`SendFS` and `DownloadFS` tag files that have no modification time**,
@@ -648,7 +650,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.12.0
 [0.11.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.11.0
 [0.10.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.10.0
 [0.9.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.9.1
