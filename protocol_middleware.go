@@ -5,37 +5,13 @@ import (
 	"github.com/goichi-dev/goichi/protocol"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
-	"google.golang.org/grpc"
 	"log"
 )
-
-// UnifiedMiddleware defines a middleware that can be applied to both HTTP and gRPC protocols.
-type UnifiedMiddleware interface {
-	ToHTTP() ProtocolFastHTTPMiddleware
-	ToGRPCUnary() grpc.UnaryServerInterceptor
-	ToGRPCStream() grpc.StreamServerInterceptor
-}
 
 type ProtocolFastHTTPMiddleware func(next fasthttp.RequestHandler) fasthttp.RequestHandler
 
 func (a *App) UseProtocol(m ...ProtocolFastHTTPMiddleware) {
 	a.protocolMiddlewares = append(a.protocolMiddlewares, m...)
-}
-
-func (a *App) UseUnified(m ...UnifiedMiddleware) {
-	for _, um := range m {
-		a.UseProtocol(um.ToHTTP())
-		a.UseGRPCUnary(um.ToGRPCUnary())
-		a.UseGRPCStream(um.ToGRPCStream())
-	}
-}
-
-func (a *App) UseGRPCUnary(i ...grpc.UnaryServerInterceptor) {
-	a.grpcUnary = append(a.grpcUnary, i...)
-}
-
-func (a *App) UseGRPCStream(i ...grpc.StreamServerInterceptor) {
-	a.grpcStream = append(a.grpcStream, i...)
 }
 
 func chainProtocolFastHTTP(mws []ProtocolFastHTTPMiddleware, next fasthttp.RequestHandler) fasthttp.RequestHandler {
@@ -107,20 +83,6 @@ func (a *App) registerProtocolHooks(handler protocol.ProtocolHandler) {
 	if fa, ok := handler.(protocol.FastHTTPAware); ok {
 		fa.SetFastHTTPOuterMiddleware(func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
 			return a.wrapProtocolFastHTTP(next)
-		})
-	}
-	if gp, ok := handler.(protocol.GRPCUnaryInterceptable); ok {
-		gp.SetUnaryInterceptorSource(func() []grpc.UnaryServerInterceptor {
-			out := make([]grpc.UnaryServerInterceptor, len(a.grpcUnary))
-			copy(out, a.grpcUnary)
-			return out
-		})
-	}
-	if gp, ok := handler.(protocol.GRPCStreamInterceptable); ok {
-		gp.SetStreamInterceptorSource(func() []grpc.StreamServerInterceptor {
-			out := make([]grpc.StreamServerInterceptor, len(a.grpcStream))
-			copy(out, a.grpcStream)
-			return out
 		})
 	}
 }

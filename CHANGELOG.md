@@ -11,6 +11,48 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Changed
+
+- **Breaking: apps that do not use gRPC no longer link it.** The root package,
+  `middleware` and `protocol` imported `google.golang.org/grpc`, so every goichi
+  binary carried gRPC and protobuf, about 8 MB, even a REST-only one. The README
+  quick start built to 18.9 MB (linux/amd64, stripped) against 9.4 MB for the
+  same app on fiber v3, and the root package pulled in 379 packages. gRPC now
+  lives only in `protocol/grpc`: the quick start is 10.7 MB and the root package
+  pulls in 270. Moved:
+
+  - `App.UseGRPCUnary` and `App.UseGRPCStream` are now `GRPCServer.UseUnary`
+    and `GRPCServer.UseStream`, on the server they apply to.
+  - `middleware.GRPCLogger` and `middleware.GRPCStreamLogger` are now
+    `Logger` and `StreamLogger` in `protocol/grpc`.
+  - `middleware.GRPCRecover` and `middleware.GRPCStreamRecover` are removed:
+    the gRPC server recovers panics itself (see Security).
+  - `UnifiedMiddleware` and `App.UseUnified` are removed; pass the HTTP half
+    to `App.UseProtocol` and the interceptors to `UseUnary` / `UseStream`.
+  - `protocol.GRPCUnaryInterceptable`, `protocol.GRPCStreamInterceptable`,
+    `GRPCServer.SetUnaryInterceptorSource` and
+    `GRPCServer.SetStreamInterceptorSource`, which only linked the app to the
+    server, are removed.
+
+  **Upgrading:** register interceptors on the server you create:
+
+  ```go
+  srv := grpc.NewGRPCServer(cfg)
+  srv.UseUnary(grpc.Logger(), goichiotel.UnaryServerInterceptor())
+  srv.UseStream(grpc.StreamLogger())
+  app.RegisterProtocol(srv)
+  ```
+
+### Security
+
+- **A panic in a gRPC call no longer stops the server or reaches the client.**
+  grpc-go does not recover panics, so without `middleware.GRPCRecover` one call
+  that panicked ended the whole process; with it, the client received
+  `internal server error: ` followed by the panic value, which can hold
+  internal details. The gRPC server now always recovers panics in handlers and
+  interceptors, ends the call with `INTERNAL` "internal server error", and logs
+  the method, the panic value and the stack.
+
 ## [0.14.0] - 2026-12-10
 
 ### Added

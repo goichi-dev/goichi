@@ -18,8 +18,8 @@ otel.SetTextMapPropagator(propagation.TraceContext{})
 
 app := goichi.New(goichi.Config{})
 app.Use(goichiotel.Middleware())                          // HTTP: "GET /users/:id"
-app.UseGRPCUnary(goichiotel.UnaryServerInterceptor())     // gRPC: "pkg.Service/Method"
-app.UseGRPCStream(goichiotel.StreamServerInterceptor())
+grpcSrv.UseUnary(goichiotel.UnaryServerInterceptor())     // gRPC: "pkg.Service/Method"
+grpcSrv.UseStream(goichiotel.StreamServerInterceptor())   // grpcSrv from grpc.NewGRPCServer
 
 app.ANY("/orders/*", nil, proxy.New(proxy.Config{
 	Target:        "http://orders:8080",

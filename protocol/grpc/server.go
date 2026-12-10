@@ -27,8 +27,8 @@ type GRPCServer struct {
 
 	RegisterFunc func(*grpc.Server)
 
-	unarySrc  func() []grpc.UnaryServerInterceptor
-	streamSrc func() []grpc.StreamServerInterceptor
+	unary  []grpc.UnaryServerInterceptor
+	stream []grpc.StreamServerInterceptor
 
 	authVerify middleware.TokenVerifier
 	authLookup string
@@ -67,16 +67,21 @@ func NewGRPCServer(config GRPCConfig) *GRPCServer {
 	}
 }
 
-func (gs *GRPCServer) SetUnaryInterceptorSource(src func() []grpc.UnaryServerInterceptor) {
+// UseUnary adds interceptors for unary calls, run in the order given after the
+// server's panic recovery and unified JWT check. They apply from the next Start.
+func (gs *GRPCServer) UseUnary(i ...grpc.UnaryServerInterceptor) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
-	gs.unarySrc = src
+	gs.unary = append(gs.unary, i...)
 }
 
-func (gs *GRPCServer) SetStreamInterceptorSource(src func() []grpc.StreamServerInterceptor) {
+// UseStream adds interceptors for streaming calls, run in the order given after
+// the server's panic recovery and unified JWT check. They apply from the next
+// Start.
+func (gs *GRPCServer) UseStream(i ...grpc.StreamServerInterceptor) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
-	gs.streamSrc = src
+	gs.stream = append(gs.stream, i...)
 }
 
 func (gs *GRPCServer) GetInfo() string {
@@ -124,13 +129,13 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		opts = append(opts, grpc.Creds(creds))
 	}
 
-	var interceptors []grpc.UnaryServerInterceptor
-	var streamInterceptors []grpc.StreamServerInterceptor
+	interceptors := []grpc.UnaryServerInterceptor{recoverUnary}
+	streamInterceptors := []grpc.StreamServerInterceptor{recoverStream}
 
 	gs.mu.RLock()
 	verify := gs.authVerify
-	src := gs.unarySrc
-	streamSrc := gs.streamSrc
+	unary := gs.unary
+	stream := gs.stream
 	gs.mu.RUnlock()
 
 	// Add Unified Auth Interceptor if secret is provided
@@ -139,25 +144,13 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		streamInterceptors = append(streamInterceptors, gs.unifiedAuthStreamInterceptor(verify))
 	}
 
-	if src != nil {
-		if ints := src(); len(ints) > 0 {
-			interceptors = append(interceptors, ints...)
-		}
-	}
+	interceptors = append(interceptors, unary...)
+	streamInterceptors = append(streamInterceptors, stream...)
 
-	if streamSrc != nil {
-		if ints := streamSrc(); len(ints) > 0 {
-			streamInterceptors = append(streamInterceptors, ints...)
-		}
-	}
-
-	if len(interceptors) > 0 {
-		opts = append(opts, grpc.ChainUnaryInterceptor(interceptors...))
-	}
-
-	if len(streamInterceptors) > 0 {
-		opts = append(opts, grpc.ChainStreamInterceptor(streamInterceptors...))
-	}
+	opts = append(opts,
+		grpc.ChainUnaryInterceptor(interceptors...),
+		grpc.ChainStreamInterceptor(streamInterceptors...),
+	)
 
 	gs.mu.Lock()
 	gs.server = grpc.NewServer(opts...)

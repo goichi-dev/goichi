@@ -25,6 +25,7 @@ whichever protocol the caller speaks.
 ## Features
 
 - **One app, many protocols** — REST, WebSocket, GraphQL, gRPC, ConnectRPC, MQTT and MCP, optionally multiplexed onto a single port.
+- **Pay for what you use** — each protocol lives in its own package, so a REST-only binary links none of gRPC, GraphQL or MQTT.
 - **Unified middleware** — the same middleware chain (auth, logging, rate limiting, recovery, CORS, …) applies across protocols.
 - **Unified JWT auth** — configure a signing secret or an identity provider's public key once and every protocol enforces it. Built on `github.com/golang-jwt/jwt/v5`, pinned to the algorithms of the configured key and requiring an expiry.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
@@ -195,7 +196,7 @@ for routes and gRPC calls and passes the trace on through the reverse proxy:
 
 ```go
 app.Use(goichiotel.Middleware())
-app.UseGRPCUnary(goichiotel.UnaryServerInterceptor())
+grpcSrv.UseUnary(goichiotel.UnaryServerInterceptor())
 ```
 
 See [otel/README.md](otel/README.md).
