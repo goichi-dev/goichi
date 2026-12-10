@@ -1,8 +1,10 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"log"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/valyala/fasthttp"
@@ -23,8 +26,16 @@ const (
 	headerAcceptRange = "Accept-Ranges"
 	headerContentDisp = "Content-Disposition"
 	headerContentRng  = "Content-Range"
+	headerETag        = "ETag"
+	headerIfNoneMatch = "If-None-Match"
+	maxTaggedSize     = 8 << 20
 	octetStream       = "application/octet-stream"
 	upperHex          = "0123456789ABCDEF"
+)
+
+var (
+	crc32cTable = crc32.MakeTable(crc32.Castagnoli)
+	hashBufPool = sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}
 )
 
 // SendFile responds with the file name inside the directory root. name is a
@@ -62,6 +73,10 @@ func (c *Context) Download(root, name, filename string) error {
 // SendFile does. fsys decides what name can reach: an os.DirFS follows
 // symbolic links out of its directory, so prefer SendFile for directories on
 // disk.
+//
+// Files without a modification time, as in an embed.FS, get a weak ETag from
+// their length and CRC-32C instead of Last-Modified, up to 8 MiB, and a request
+// whose If-None-Match holds it is answered 304.
 func (c *Context) SendFS(fsys fs.FS, name string) error {
 	return c.sendFS(fsys, name, "")
 }
@@ -113,10 +128,19 @@ func (c *Context) sendFS(fsys fs.FS, name, disposition string) error {
 
 	ctx := c.RequestCtx
 	h := &ctx.Response.Header
+	noRange := len(ctx.Request.Header.Peek(headerRange)) == 0
 	modified := info.ModTime().UTC().Truncate(time.Second)
 	if !modified.IsZero() && modified.Unix() > 0 {
 		h.SetLastModified(modified)
-		if len(ctx.Request.Header.Peek(headerRange)) == 0 && !ctx.IfModifiedSince(modified) {
+		if noRange && !ctx.IfModifiedSince(modified) {
+			f.Close()
+			ctx.NotModified()
+			return nil
+		}
+	} else if tag := contentTag(f, info.Size()); tag != nil {
+		modified = time.Time{}
+		h.SetBytesV(headerETag, tag)
+		if noRange && etagMatch(ctx.Request.Header.Peek(headerIfNoneMatch), tag) {
 			f.Close()
 			ctx.NotModified()
 			return nil
@@ -160,6 +184,39 @@ func (c *Context) sendFS(fsys fs.FS, name, disposition string) error {
 	return nil
 }
 
+func contentTag(f fs.File, size int64) []byte {
+	ra, ok := f.(io.ReaderAt)
+	if !ok || size > maxTaggedSize {
+		return nil
+	}
+	bp := hashBufPool.Get().(*[]byte)
+	defer hashBufPool.Put(bp)
+	sum := crc32.New(crc32cTable)
+	n, err := io.CopyBuffer(sum, io.NewSectionReader(ra, 0, size), *bp)
+	if err != nil || n != size {
+		return nil
+	}
+	tag := append(make([]byte, 0, 32), `W/"`...)
+	tag = strconv.AppendInt(tag, size, 36)
+	tag = append(tag, '-')
+	tag = strconv.AppendUint(tag, uint64(sum.Sum32()), 36)
+	return append(tag, '"')
+}
+
+func etagMatch(header, tag []byte) bool {
+	if len(header) == 0 {
+		return false
+	}
+	tag = bytes.TrimPrefix(tag, []byte("W/"))
+	for part := range bytes.SplitSeq(header, []byte(",")) {
+		part = bytes.TrimSpace(part)
+		if bytes.Equal(part, []byte("*")) || bytes.Equal(bytes.TrimPrefix(part, []byte("W/")), tag) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Context) fileNotFound() error {
 	c.RequestCtx.Response.Header.Del(headerContentDisp)
 	return c.NotFound("not found")
@@ -172,7 +229,7 @@ type sectionCloser struct {
 
 // ifRangeMatches reports whether a Range request may be honoured: there is no
 // If-Range, or it names the file's current Last-Modified date. An entity tag
-// never matches, as SendFile sends none.
+// never matches: the ones SendFS sends are weak, and If-Range needs a strong one.
 func ifRangeMatches(ifRange string, modified time.Time) bool {
 	if ifRange == "" {
 		return true
