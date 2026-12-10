@@ -17,7 +17,7 @@ import (
 
 // UnaryServerInterceptor records a server span for each unary gRPC call,
 // named after the full method ("pkg.Service/Method"). Register it with
-// App.UseGRPCUnary. Metadata and messages are not recorded.
+// GRPCServer.UseUnary. Metadata and messages are not recorded.
 func UnaryServerInterceptor(cfg ...Config) grpc.UnaryServerInterceptor {
 	t := newTracer(cfg)
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
@@ -30,7 +30,7 @@ func UnaryServerInterceptor(cfg ...Config) grpc.UnaryServerInterceptor {
 }
 
 // StreamServerInterceptor records a server span for each streaming gRPC call.
-// Register it with App.UseGRPCStream.
+// Register it with GRPCServer.UseStream.
 func StreamServerInterceptor(cfg ...Config) grpc.StreamServerInterceptor {
 	t := newTracer(cfg)
 	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {

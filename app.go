@@ -23,7 +23,6 @@ import (
 	"github.com/soheilhy/cmux"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttputil"
-	"google.golang.org/grpc"
 )
 
 // ServerConfig controls the HTTP listener and process model.
@@ -142,8 +141,6 @@ type App struct {
 	onShutdown  []func()
 
 	protocolMiddlewares []ProtocolFastHTTPMiddleware
-	grpcUnary           []grpc.UnaryServerInterceptor
-	grpcStream          []grpc.StreamServerInterceptor
 
 	// Unified JWT configuration
 	jwtConfig *middleware.JWTConfig

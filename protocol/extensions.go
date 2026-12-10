@@ -2,7 +2,6 @@ package protocol
 
 import (
 	"github.com/valyala/fasthttp"
-	"google.golang.org/grpc"
 	"net/http"
 )
 
@@ -19,14 +18,4 @@ type FastHTTPHandlerAware interface {
 type HTTPHandlerAware interface {
 	ProtocolHandler
 	HTTPHandler() http.Handler
-}
-
-type GRPCUnaryInterceptable interface {
-	ProtocolHandler
-	SetUnaryInterceptorSource(func() []grpc.UnaryServerInterceptor)
-}
-
-type GRPCStreamInterceptable interface {
-	ProtocolHandler
-	SetStreamInterceptorSource(func() []grpc.StreamServerInterceptor)
 }
