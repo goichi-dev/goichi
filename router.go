@@ -167,6 +167,10 @@ func (r *Router) addRoute(method, path string, h Handler, m ...Middleware) *Rout
 		path = "/" + path
 	}
 
+	if _, err := routeKeys(r.matchPath(path)); err != nil {
+		panic(err)
+	}
+
 	info := &RouteInfo{Method: method, Path: path}
 	r.Routes = append(r.Routes, info)
 
@@ -213,7 +217,8 @@ func (r *Router) build() {
 		if path == "/" {
 			r.trees[e.method].handler = handler
 		} else {
-			r.trees[e.method].insert(path[1:], handler, r.foldCase())
+			keys, _ := routeKeys(path)
+			r.trees[e.method].insert(path[1:], handler, keys, r.foldCase())
 		}
 	}
 

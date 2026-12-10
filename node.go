@@ -1,6 +1,7 @@
 package goichi
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/goichi-dev/goichi/core"
@@ -24,55 +25,49 @@ type node struct {
 	nType    nodeType
 	children []*node
 	handler  Handler
-	paramKey string
+	keys     []string
 }
 
-// insert adds handler at path. When ci is true, literal segments are matched
-// case-insensitively, so "/Users" and "/users" collapse into one node.
-func (n *node) insert(path string, handler Handler, ci bool) {
+// insert adds handler at path. keys names the route's parameters in order.
+// When ci is true, literal segments are matched case-insensitively, so
+// "/Users" and "/users" collapse into one node.
+func (n *node) insert(path string, handler Handler, keys []string, ci bool) {
 	if path == "" {
-		n.handler = handler
+		n.handler, n.keys = handler, keys
 		return
 	}
 
 	if path[0] == ':' {
-		end := strings.IndexByte(path[1:], '/')
-		var key, rest string
-		if end == -1 {
-			key = path[1:]
-			rest = ""
-		} else {
-			key = path[1 : end+1]
+		rest := ""
+		if end := strings.IndexByte(path[1:], '/'); end != -1 {
 			rest = path[end+1:]
 		}
 
 		for _, c := range n.children {
 			if c.nType == param {
-				c.insert(rest, handler, ci)
+				c.insert(rest, handler, keys, ci)
 				return
 			}
 		}
 
-		child := &node{nType: param, paramKey: key}
+		child := &node{nType: param}
 		n.children = append(n.children, child)
-		child.insert(rest, handler, ci)
+		child.insert(rest, handler, keys, ci)
 		return
 	}
 
 	if path[0] == '*' {
-		key := path[1:]
 		for _, c := range n.children {
 			if c.nType == catchAll {
 				// Last registration wins rather than being silently dropped.
-				c.paramKey = key
-				c.handler = handler
+				c.handler, c.keys = handler, keys
 				return
 			}
 		}
 		n.children = append(n.children, &node{
-			nType:    catchAll,
-			paramKey: key,
-			handler:  handler,
+			nType:   catchAll,
+			handler: handler,
+			keys:    keys,
 		})
 		return
 	}
@@ -95,7 +90,7 @@ func (n *node) insert(path string, handler Handler, ci bool) {
 		}
 
 		if lcp == len(c.path) {
-			c.insert(staticPart[lcp:]+rest, handler, ci)
+			c.insert(staticPart[lcp:]+rest, handler, keys, ci)
 			return
 		}
 
@@ -104,21 +99,22 @@ func (n *node) insert(path string, handler Handler, ci bool) {
 			nType:    static,
 			children: c.children,
 			handler:  c.handler,
+			keys:     c.keys,
 		}
 		c.path = c.path[:lcp]
 		c.children = []*node{split}
-		c.handler = nil
-		c.insert(staticPart[lcp:]+rest, handler, ci)
+		c.handler, c.keys = nil, nil
+		c.insert(staticPart[lcp:]+rest, handler, keys, ci)
 		return
 	}
 
 	child := &node{path: staticPart, nType: static}
 	n.children = append(n.children, child)
 	if rest == "" {
-		child.handler = handler
+		child.handler, child.keys = handler, keys
 		return
 	}
-	child.insert(rest, handler, ci)
+	child.insert(rest, handler, keys, ci)
 }
 
 // capture is one parameter value bound during a walk.
@@ -160,20 +156,20 @@ func (n *node) match(path string, caps []capture, ci bool) (Handler, []capture) 
 		if value == "" {
 			return nil, caps
 		}
-		caps = append(caps, capture{Key: n.paramKey, Value: value})
+		caps = append(caps, capture{Value: value})
 
 	case catchAll:
-		return n.handler, append(caps, capture{Key: n.paramKey, Value: path})
+		return n.handler, n.name(append(caps, capture{Value: path}))
 	}
 
 	if path == "" {
 		if n.handler != nil {
-			return n.handler, caps
+			return n.handler, n.name(caps)
 		}
 		// A bare catch-all child still matches an empty remainder.
 		for _, child := range n.children {
 			if child.nType == catchAll && child.handler != nil {
-				return child.handler, append(caps, capture{Key: child.paramKey, Value: ""})
+				return child.handler, child.name(append(caps, capture{}))
 			}
 		}
 		return nil, caps
@@ -192,6 +188,34 @@ func (n *node) match(path string, caps []capture, ci bool) (Handler, []capture) 
 	}
 
 	return nil, caps
+}
+
+func (n *node) name(caps []capture) []capture {
+	for i := range min(len(caps), len(n.keys)) {
+		caps[i].Key = n.keys[i]
+	}
+	return caps
+}
+
+func routeKeys(path string) ([]string, error) {
+	var keys []string
+	for i := 0; i < len(path); i++ {
+		switch path[i] {
+		case ':':
+			end := strings.IndexByte(path[i:], '/')
+			if end == -1 {
+				end = len(path) - i
+			}
+			keys = append(keys, path[i+1:i+end])
+			i += end - 1
+		case '*':
+			if strings.IndexByte(path[i:], '/') != -1 {
+				return nil, fmt.Errorf("goichi: the catch-all in route %q must be its last segment", path)
+			}
+			return append(keys, path[i+1:]), nil
+		}
+	}
+	return keys, nil
 }
 
 // hasPrefix reports whether s starts with prefix, folding ASCII case when ci.
