@@ -8,6 +8,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Indirect dependencies updated.** `golang.org/x/net` moves to v0.65.0,
+  `golang.org/x/text` to v0.45.0, `github.com/coder/websocket` to v1.8.16 and
+  `google.golang.org/genproto/googleapis/rpc` to its 2026-12-08 revision. No
+  goichi behaviour changes.
+
 ### Fixed
 
 - **An IPv6 `Address` works for the protocol servers.** The GraphQL, gRPC,
