@@ -8,6 +8,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-10
+
 ### Added
 
 - **MCP over Streamable HTTP.** `mcp.NewHTTPServer` serves the tools,
@@ -735,7 +737,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.14.0
 [0.13.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.13.1
 [0.13.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.13.0
 [0.12.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.12.0
