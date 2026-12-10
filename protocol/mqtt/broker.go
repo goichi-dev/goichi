@@ -12,6 +12,7 @@ import (
 	"log"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sync"
 )
 
@@ -54,7 +55,8 @@ func (l *injectedListener) Close(onClose listeners.CloseFn) {
 // authHook is the single source of truth for MQTT connection authentication.
 // It reads the broker's live auth state so that precedence is unambiguous:
 //   - if a JWT secret is configured, the CONNECT password MUST be a valid JWT;
-//   - otherwise anonymous connections are allowed only when AllowAnonymous is set.
+//   - otherwise AuthEnabled refuses every client, AllowAnonymous accepts any,
+//     and without either only clients on this machine may connect.
 //
 // This replaces the previous design where a permissive AllowHook could win over
 // the JWT hook and silently bypass authentication.
@@ -75,10 +77,10 @@ func (h *authHook) Provides(b byte) bool {
 }
 
 func (h *authHook) OnConnectAuthenticate(cl *mqtt.Client, pk packets.Packet) bool {
-	verify, allowAnon := h.broker.authState()
+	verify, anyone, local := h.broker.authState()
 
 	if verify == nil {
-		return allowAnon
+		return anyone || local && isLoopback(cl.Net.Remote)
 	}
 
 	// The 'Password' field in the CONNECT packet carries the JWT.
@@ -144,12 +146,21 @@ func (mb *MQTTBroker) SetAuthLookup(lookup string) {
 	mb.authLookup = lookup
 }
 
-// authState returns the current token check and whether anonymous connections are
-// permitted, read under the broker lock.
-func (mb *MQTTBroker) authState() (verify middleware.TokenVerifier, allowAnonymous bool) {
+// authState returns the current token check and, for when there is none,
+// whether any client or only one on this machine may connect anonymously, read
+// under the broker lock.
+func (mb *MQTTBroker) authState() (verify middleware.TokenVerifier, anyone, local bool) {
 	mb.mu.RLock()
 	defer mb.mu.RUnlock()
-	return mb.authVerify, mb.config.AllowAnonymous && !mb.config.AuthEnabled
+	if mb.config.AuthEnabled {
+		return mb.authVerify, false, false
+	}
+	return mb.authVerify, mb.config.AllowAnonymous, true
+}
+
+func isLoopback(remote string) bool {
+	addr, err := netip.ParseAddrPort(remote)
+	return err == nil && addr.Addr().Unmap().IsLoopback()
 }
 
 func NewMQTTBroker(config MQTTConfig) *MQTTBroker {
@@ -254,6 +265,16 @@ func (mb *MQTTBroker) Start(ctx context.Context) error {
 	mb.mu.Unlock()
 
 	log.Printf("[MQTT] Broker started on %s", addr)
+	if verify, anyone, local := mb.authState(); verify == nil {
+		switch {
+		case anyone:
+			log.Printf("[MQTT] No auth configured and AllowAnonymous set: any client may connect")
+		case local:
+			log.Printf("[MQTT] No auth configured: only clients on this machine may connect (set AllowAnonymous to accept others)")
+		default:
+			log.Printf("[MQTT] AuthEnabled without a token check: every client is refused")
+		}
+	}
 	return nil
 }
 

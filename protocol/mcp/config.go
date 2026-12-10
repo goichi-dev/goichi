@@ -26,6 +26,11 @@ type MCPConfig struct {
 	// RequireAuth rejects all requests until the client authenticates. Implied
 	// automatically when a unified auth secret is configured.
 	RequireAuth bool
+
+	// AllowAnonymous serves clients on other machines when no auth is
+	// configured. Without it such a server answers only clients on this
+	// machine.
+	AllowAnonymous bool
 }
 
 func (c *MCPConfig) SetDefaults() {

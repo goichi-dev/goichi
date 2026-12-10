@@ -10,6 +10,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Added
 
+- **`MCPConfig.AllowAnonymous`** lets an MCP server with no auth configured
+  serve clients on other machines; see Security.
 - **`Context.FromTrustedProxy`** reports whether the connection comes from one
   of `ServerConfig.TrustedProxies`, for code that has to decide whether to
   believe a header such a proxy sets.
@@ -35,6 +37,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   **Upgrading:** a goichi proxy behind a load balancer or CDN must list it in
   `ServerConfig.TrustedProxies`; otherwise the upstream sees the balancer's
   address, and `http` when the balancer reaches the proxy over plain HTTP.
+- **Without auth, the MQTT broker and the MCP server serve only clients on the
+  same machine.** Both listen on `0.0.0.0`, and with no JWT configured anyone
+  who could reach the port could connect: `MQTTConfig.SetDefaults` turned
+  `AllowAnonymous` on whenever `AuthEnabled` was off, so any client could
+  publish to and read every topic, and the MCP server ran any tool for anyone.
+  Now a client whose address is not loopback is refused (MQTT CONNACK "bad
+  username or password", MCP `-32001 unauthorized`) until auth is configured
+  or `AllowAnonymous` is set; `MQTTConfig.AllowAnonymous` no longer defaults
+  to on. The server logs which mode it started in.
+
+  **Upgrading:** a broker or MCP server that serves other machines without a
+  token needs `AllowAnonymous: true`. Clients reaching it through a proxy on the
+  same host look local, so configure auth there.
 
 ## [0.12.0] - 2026-12-10
 
