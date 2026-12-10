@@ -664,12 +664,13 @@ func (a *App) prepare() error {
 // newServer builds the fasthttp server for the main listener.
 func (a *App) newServer() *fasthttp.Server {
 	return &fasthttp.Server{
-		Handler:            panicGuard(a.Router.HandleRequest),
-		MaxRequestBodySize: a.Config.Server.MaxRequestBodySize,
-		Concurrency:        a.Config.Server.Concurrency,
-		MaxConnsPerIP:      a.Config.Server.MaxConnsPerIP,
-		MaxRequestsPerConn: a.Config.Server.MaxRequestsPerConn,
-		ReadBufferSize:     a.Config.Server.ReadBufferSize,
+		Handler:               panicGuard(a.Router.HandleRequest),
+		SecureErrorLogMessage: true,
+		MaxRequestBodySize:    a.Config.Server.MaxRequestBodySize,
+		Concurrency:           a.Config.Server.Concurrency,
+		MaxConnsPerIP:         a.Config.Server.MaxConnsPerIP,
+		MaxRequestsPerConn:    a.Config.Server.MaxRequestsPerConn,
+		ReadBufferSize:        a.Config.Server.ReadBufferSize,
 	}
 }
 

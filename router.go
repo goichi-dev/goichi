@@ -2,6 +2,7 @@ package goichi
 
 import (
 	"encoding/base64"
+	"errors"
 	"io/fs"
 	"log"
 	"os"
@@ -382,9 +383,18 @@ func (r *Router) handleError(c *Context, err error) {
 	ctx := c.RequestCtx
 	// Never leak the raw error to clients; log it server-side and return a
 	// generic message (validation errors are safe to show).
-	if ve, ok := err.(*core.ValidationError); ok {
+	if ve, ok := errors.AsType[*core.ValidationError](err); ok {
 		ctx.SetStatusCode(core.StatusUnprocessableEntity)
 		_ = core.WriteJSONError(ctx, ve.Error())
+		return
+	}
+	if be, ok := errors.AsType[*core.BindError](err); ok {
+		ctx.SetStatusCode(core.StatusBadRequest)
+		if be.Field != "" {
+			_ = core.WriteJSONError(ctx, "invalid value for field "+be.Field)
+		} else {
+			_ = core.WriteJSONError(ctx, "invalid request body")
+		}
 		return
 	}
 	log.Printf("[ERROR] %s %s: %v", ctx.Method(), ctx.Path(), err)

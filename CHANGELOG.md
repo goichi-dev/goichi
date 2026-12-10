@@ -8,8 +8,25 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Changed
+
+- **A request `Bind` cannot read is answered with `400`.** A malformed JSON or
+  multipart body, or a value that does not fit its field (`?n=300` for an
+  `int8`, `?page=abc` for an `int`), is now a `*BindError` (also
+  `goichi.BindError`); returned from a handler it becomes `400` with
+  `invalid request body` or `invalid value for field <name>`, where the name
+  is the one in the field's `form`, `query`, `param` or `header` tag, never
+  the parser's message. It used to be a plain error, so `return err` answered
+  `500`. A `*ValidationError` or `*BindError` wrapped with `%w` is recognised
+  too; a wrapped validation error used to become `500`.
+
 ### Security
 
+- **Malformed requests no longer copy request bytes into the log.** fasthttp's
+  `SecureErrorLogMessage` is now on for the main server and the standalone
+  GraphQL and WebSocket servers. Without it, a request that failed to parse
+  was logged with its whole header block, so a bad request line or header
+  wrote `Authorization`, cookies or a `?token=` into the log.
 - **fasthttp v1.82.0 and grpc v1.85.1.** fasthttp hardens multipart and
   request-line parsing, answers a request target that carries a fragment
   (`GET /a#b`) with `400` as RFC 9112 requires, and no longer skips
