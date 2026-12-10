@@ -121,6 +121,14 @@ func (c *Context) ClientIP() netip.Addr {
 	return ClientIP(c.RequestCtx, c.Proxies)
 }
 
+// FromTrustedProxy reports whether the connection comes from one of the
+// proxies in ServerConfig.TrustedProxies. Only then can forwarding headers such
+// as X-Forwarded-Proto be believed, and only as far as that proxy replaces what
+// the client sent.
+func (c *Context) FromTrustedProxy() bool {
+	return c.Proxies.trusted(peerAddr(c.RequestCtx.RemoteAddr()))
+}
+
 func peerAddr(addr net.Addr) netip.Addr {
 	var ip netip.Addr
 	switch a := addr.(type) {

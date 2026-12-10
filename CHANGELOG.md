@@ -8,6 +8,34 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **`Context.FromTrustedProxy`** reports whether the connection comes from one
+  of `ServerConfig.TrustedProxies`, for code that has to decide whether to
+  believe a header such a proxy sets.
+
+### Security
+
+- **The reverse proxy no longer passes on forwarding headers a client sent.**
+  Unless a request comes from one of `ServerConfig.TrustedProxies`,
+  `proxy.New` and `proxy.Balance` drop every `X-Forwarded-*` header,
+  `Forwarded`, `X-Real-IP`, `CF-Connecting-IP` and `True-Client-IP` before
+  setting `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and
+  `X-Real-IP` themselves, on plain requests and WebSocket handshakes alike. A
+  client could send `X-Forwarded-Proto: https` over plain HTTP, put any address
+  at the start of `X-Forwarded-For`, or set `X-Forwarded-User` or
+  `CF-Connecting-IP`, and the upstream, which trusts the proxy, believed it.
+  Spellings with `_`, such as `X_Forwarded_For`, are dropped even from a
+  trusted proxy, since some servers read them as the `-` header.
+- **From a trusted proxy, every `X-Forwarded-For` line is kept.** Only the
+  first was, so a proxy that added its own line lost it and the upstream saw
+  the line the client wrote. `X-Real-IP` is now the address `ClientIP`
+  resolves rather than the trusted proxy's own.
+
+  **Upgrading:** a goichi proxy behind a load balancer or CDN must list it in
+  `ServerConfig.TrustedProxies`; otherwise the upstream sees the balancer's
+  address, and `http` when the balancer reaches the proxy over plain HTTP.
+
 ## [0.12.0] - 2026-12-10
 
 ### Added

@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"bytes"
 	"crypto/tls"
 	"errors"
 	"strings"
@@ -14,21 +15,31 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-// ErrNoTarget is returned when every target is unhealthy.
-var ErrNoTarget = errors.New("proxy: no healthy target available")
+var (
+	// ErrNoTarget is returned when every target is unhealthy.
+	ErrNoTarget = errors.New("proxy: no healthy target available")
 
-// hopByHopHeaders are connection-scoped and must not be forwarded upstream or
-// back to the client (RFC 9110 7.6.1). Connection itself is handled separately
-// because it also names further headers to drop.
-var hopByHopHeaders = []string{
-	"Keep-Alive",
-	"Proxy-Authenticate",
-	"Proxy-Authorization",
-	"TE",
-	"Trailer",
-	"Transfer-Encoding",
-	"Upgrade",
-}
+	// hopByHopHeaders are connection-scoped and must not be forwarded upstream or
+	// back to the client (RFC 9110 7.6.1). Connection itself is handled separately
+	// because it also names further headers to drop.
+	hopByHopHeaders = []string{
+		"Keep-Alive",
+		"Proxy-Authenticate",
+		"Proxy-Authorization",
+		"TE",
+		"Trailer",
+		"Transfer-Encoding",
+		"Upgrade",
+	}
+
+	forwardedPrefix = []byte("x-forwarded-")
+	clientHeaders   = [][]byte{
+		[]byte("forwarded"),
+		[]byte("x-real-ip"),
+		[]byte("cf-connecting-ip"),
+		[]byte("true-client-ip"),
+	}
+)
 
 // Config configures an HTTP reverse proxy.
 type Config struct {
@@ -273,30 +284,76 @@ func (p *Proxy) rewritePath(path string) string {
 	return path
 }
 
-// setForwardHeaders adds the standard forwarding headers. X-Forwarded-For is
-// appended to so a chain of proxies is preserved rather than overwritten, and
-// X-Forwarded-Proto reflects the scheme the client actually used.
+// setForwardHeaders adds the standard forwarding headers. The upstream believes
+// this proxy, so what a client claims must not reach it as if the proxy had
+// said it: the forwarding headers a request carries are kept only when it comes
+// from one of ServerConfig.TrustedProxies, which also has X-Forwarded-For
+// appended to rather than replaced. X-Forwarded-Proto reflects the scheme the
+// client actually used, X-Forwarded-Host is the Host this proxy received and
+// X-Real-IP is Context.ClientIP.
 func (p *Proxy) setForwardHeaders(c *core.Context, req *fasthttp.Request) {
 	ctx := c.RequestCtx
 	ip := ctx.RemoteIP().String()
+	trusted := c.FromTrustedProxy()
 
-	if prior := string(ctx.Request.Header.Peek("X-Forwarded-For")); prior != "" {
-		req.Header.Set("X-Forwarded-For", prior+", "+ip)
-	} else {
-		req.Header.Set("X-Forwarded-For", ip)
+	chain := ip
+	if prior := ctx.Request.Header.PeekAll("X-Forwarded-For"); trusted && len(prior) > 0 {
+		chain = string(bytes.Join(prior, []byte(", "))) + ", " + ip
 	}
-
+	dropClientHeaders(&req.Header, trusted)
+	req.Header.Set("X-Forwarded-For", chain)
 	req.Header.Set("X-Forwarded-Host", string(ctx.Host()))
-	req.Header.Set("X-Real-IP", ip)
 
-	scheme := "http"
-	if ctx.IsTLS() {
-		scheme = "https"
+	realIP := ip
+	if addr := c.ClientIP(); addr.IsValid() {
+		realIP = addr.String()
 	}
-	if h := string(ctx.Request.Header.Peek("X-Forwarded-Proto")); h != "" {
-		scheme = h
+	req.Header.Set("X-Real-IP", realIP)
+
+	if len(req.Header.Peek("X-Forwarded-Proto")) == 0 {
+		scheme := "http"
+		if ctx.IsTLS() {
+			scheme = "https"
+		}
+		req.Header.Set("X-Forwarded-Proto", scheme)
 	}
-	req.Header.Set("X-Forwarded-Proto", scheme)
+}
+
+func dropClientHeaders(h *fasthttp.RequestHeader, trusted bool) {
+	var names []string
+	for name := range h.All() {
+		if isClientHeader(name) && (!trusted || bytes.IndexByte(name, '_') >= 0) {
+			names = append(names, string(name))
+		}
+	}
+	for _, name := range names {
+		h.Del(name)
+	}
+}
+
+func isClientHeader(name []byte) bool {
+	var buf [16]byte
+	key := buf[:copy(buf[:], name)]
+	for i, b := range key {
+		switch {
+		case b >= 'A' && b <= 'Z':
+			key[i] = b + 'a' - 'A'
+		case b == '_':
+			key[i] = '-'
+		}
+	}
+	if len(name) > len(forwardedPrefix) && bytes.HasPrefix(key, forwardedPrefix) {
+		return true
+	}
+	if len(name) > len(buf) {
+		return false
+	}
+	for _, h := range clientHeaders {
+		if bytes.Equal(key, h) {
+			return true
+		}
+	}
+	return false
 }
 
 // connectionTokens returns the header names listed by a Connection header.
