@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 )
@@ -63,6 +64,7 @@ type MCPSession struct {
 	cancel        context.CancelFunc
 	metadata      map[string]any
 	authenticated bool
+	local         bool
 }
 
 // errRequestTooLarge is returned when a single JSON-RPC request exceeds the
@@ -90,6 +92,11 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 }
 
 func (l *limitedReader) reset() { l.n = 0 }
+
+func isLoopback(remote string) bool {
+	addr, err := netip.ParseAddrPort(remote)
+	return err == nil && addr.Addr().Unmap().IsLoopback()
+}
 
 type MCPServer struct {
 	config    MCPConfig
@@ -223,6 +230,16 @@ func (ms *MCPServer) Start(ctx context.Context) error {
 	go ms.acceptConnections()
 
 	log.Printf("[MCP] Server started on %s", addr)
+	ms.mu.RLock()
+	open := ms.authVerify == nil && !ms.config.RequireAuth
+	anyone := ms.config.AllowAnonymous
+	ms.mu.RUnlock()
+	switch {
+	case open && anyone:
+		log.Printf("[MCP] No auth configured and AllowAnonymous set: any client may call tools")
+	case open:
+		log.Printf("[MCP] No auth configured: only clients on this machine are served (set AllowAnonymous to serve others)")
+	}
 	return nil
 }
 
@@ -283,6 +300,7 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 		ctx:      ctx,
 		cancel:   cancel,
 		metadata: make(map[string]any),
+		local:    isLoopback(conn.RemoteAddr().String()),
 	}
 
 	ms.mu.Lock()
@@ -334,8 +352,14 @@ func (ms *MCPServer) handleRequest(ctx context.Context, session *MCPSession, req
 	ms.mu.RLock()
 	verify := ms.authVerify
 	required := ms.config.RequireAuth
+	anyone := ms.config.AllowAnonymous
 	ms.mu.RUnlock()
 	authNeeded := verify != nil || required
+
+	if !authNeeded && !anyone && !session.local {
+		resp.Error = map[string]any{"code": -32001, "message": "unauthorized"}
+		return resp
+	}
 
 	// "initialize" is the only method allowed before authentication; it carries
 	// the credential (params.token) when unified auth is enabled.

@@ -51,8 +51,10 @@ Configure a JWT secret once via `SetJWTAuth` / `Config.JWT`, and every protocol 
 - **WebSocket** — the JWT is validated on the upgrade request (per `TokenLookup`; use `query:token` for browsers). `AllowedOrigins` defends against Cross-Site WebSocket Hijacking (same-origin by default), and `MaxConnections` is enforced.
 - **GraphQL** — queries require a valid JWT. The playground and schema introspection are **disabled by default** (`EnablePlayground` / `EnableIntrospection`). `MaxComplexity` limits expensive/nested queries.
 - **gRPC / ConnectRPC** — validated via interceptor / HTTP middleware. `MaxConcurrentStreams` and keepalive are applied.
-- **MQTT** — a single auth hook governs CONNECT: with a secret set, the CONNECT password must be a valid JWT. Anonymous connections are allowed only when `AllowAnonymous` is set and `AuthEnabled` is false.
-- **MCP** — clients must authenticate in the `initialize` call (`params.token`); all other methods are rejected until then. Requests are size-capped (`MaxRequestBytes`) and idle-timeout bounded.
+- **MQTT** — a single auth hook governs CONNECT: with a secret set, the CONNECT password must be a valid JWT. Without one the broker accepts anonymous clients only from the same machine; `AllowAnonymous` accepts them from anywhere, and `AuthEnabled` refuses every client.
+- **MCP** — clients must authenticate in the `initialize` call (`params.token`); all other methods are rejected until then. Without a secret or `RequireAuth` only clients on the same machine are served, unless `AllowAnonymous` is set. Requests are size-capped (`MaxRequestBytes`) and idle-timeout bounded.
+
+"Same machine" means a loopback peer address (`127.0.0.0/8`, `::1`). A proxy or port forwarder on the host makes every client look local, so behind one, configure auth rather than rely on this.
 - **TCP proxy** — not covered by unified auth: it is a byte pipe, and the upstream service (Postgres, Redis, …) performs its own authentication. Use `OnConnect` to reject a connection before an upstream is dialled.
 
 ### Built-in TLS

@@ -33,7 +33,8 @@ are always in scope:
 
 Out of scope: findings that require an insecure configuration the documentation
 explicitly warns against, such as setting `AllowOrigins: []string{"*"}` together
-with credentials, or running with `AllowAnonymous` enabled on a public MQTT port.
+with credentials, or running with `AllowAnonymous` enabled on a public MQTT or
+MCP port.
 
 ## Defaults worth knowing
 
@@ -41,5 +42,7 @@ with credentials, or running with `AllowAnonymous` enabled on a public MQTT port
 - JWT signing is pinned to HMAC (HS256/384/512); `alg: none` and asymmetric-key
   confusion are rejected, and a valid `exp` claim is required.
 - CORS allows no origin until you configure one.
+- Without auth, the MQTT broker and the MCP server answer only clients on the
+  same machine until `AllowAnonymous` is set.
 - Handler errors are logged server-side and returned to the client as a generic
   message.

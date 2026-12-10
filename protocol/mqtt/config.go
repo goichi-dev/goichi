@@ -10,8 +10,11 @@ type MQTTConfig struct {
 	MaxQueuedMessages int    // default 1000
 	PersistencePath   string // path for persistence storage
 	AuthEnabled       bool
-	AllowAnonymous    bool // default true
-	MaxConnections    int  // default 5000
+	// AllowAnonymous lets clients on other machines connect without a token
+	// when no token check is configured. Without it such a broker accepts
+	// anonymous clients only from this machine. AuthEnabled overrides it.
+	AllowAnonymous bool
+	MaxConnections int // default 5000
 }
 
 func (c *MQTTConfig) SetDefaults() {
@@ -35,8 +38,5 @@ func (c *MQTTConfig) SetDefaults() {
 	}
 	if c.MaxConnections == 0 {
 		c.MaxConnections = 5000
-	}
-	if !c.AuthEnabled {
-		c.AllowAnonymous = true
 	}
 }

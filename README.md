@@ -322,6 +322,11 @@ app := goichi.New(goichi.Config{
 })
 ```
 
+Without auth, the MQTT broker and the MCP server answer only clients on the same
+machine, since anyone who reaches them could otherwise publish to every topic or
+call every tool. Set `AllowAnonymous` in their config to serve other machines
+without a token, on a network you trust.
+
 ## Reverse proxy
 
 Forward a route to an upstream service. The proxy strips hop-by-hop headers and
