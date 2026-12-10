@@ -10,6 +10,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -182,7 +183,7 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 		return nil
 	}
 
-	addr := fmt.Sprintf("%s:%d", ws.config.Address, ws.config.Port)
+	addr := net.JoinHostPort(ws.config.Address, strconv.Itoa(ws.config.Port))
 
 	handler := fasthttp.RequestHandler(ws.handleRequest)
 	ws.mu.RLock()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -227,7 +228,7 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 		SecureErrorLogMessage: true,
 	}
 
-	addr := fmt.Sprintf("%s:%d", gs.config.Address, gs.config.Port)
+	addr := net.JoinHostPort(gs.config.Address, strconv.Itoa(gs.config.Port))
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -175,7 +176,7 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 	gs.mu.RUnlock()
 
 	if listener == nil {
-		addr = fmt.Sprintf("%s:%d", gs.config.Address, gs.config.Port)
+		addr = net.JoinHostPort(gs.config.Address, strconv.Itoa(gs.config.Port))
 		listener, err = net.Listen("tcp", addr)
 		if err != nil {
 			return err
