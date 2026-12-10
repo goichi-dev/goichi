@@ -271,7 +271,9 @@ The header is read only on connections from a listed proxy, and
 `X-Forwarded-For` is read from the right, so a client cannot claim another
 address by sending the header itself. With no proxies listed, `ClientIP` is the
 connection's address. `RateLimit` keys on it, so each client behind the proxy
-gets its own budget.
+gets its own budget. `c.FromTrustedProxy()` reports whether the connection
+comes from a listed proxy, for code that has to decide whether to believe some
+other header such a proxy sets.
 
 `ServerConfig` also caps what one server accepts: `Concurrency` (connections
 served at once, `503` over it), `MaxConnsPerIP` (`429` over it; behind a proxy
@@ -322,8 +324,9 @@ app := goichi.New(goichi.Config{
 
 ## Reverse proxy
 
-Forward a route to an upstream service. The proxy strips hop-by-hop headers,
-chains `X-Forwarded-For` and reports the scheme the client actually used:
+Forward a route to an upstream service. The proxy strips hop-by-hop headers and
+tells the upstream who the client is in `X-Forwarded-For`, `X-Forwarded-Proto`,
+`X-Forwarded-Host` and `X-Real-IP`:
 
 ```go
 import "github.com/goichi-dev/goichi/proxy"
@@ -351,6 +354,15 @@ app.ANY("/api/*", nil, proxy.Balance(
 
 Set `WebSocket: true` to pass `Upgrade` requests straight through to the
 upstream, connection and all.
+
+The upstream believes those headers because the proxy sent them, so a client
+must not be able to set them. Unless a request comes from one of
+`ServerConfig.TrustedProxies`, the proxy drops every `X-Forwarded-*` header,
+`Forwarded`, `X-Real-IP`, `CF-Connecting-IP` and `True-Client-IP` it carries
+before adding its own. A request from a trusted proxy keeps them and has the
+proxy's hop appended to `X-Forwarded-For`, so a goichi proxy behind a load
+balancer or CDN must list it in `TrustedProxies` for the upstream to see the
+real client and scheme.
 
 ### TCP and database proxying
 
