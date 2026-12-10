@@ -23,6 +23,20 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   catch-all at the same position, so `/f/*path` registered before it was never
   reached again. The README and package docs already said a catch-all must end
   the route.
+- **`SetCookie` let an encoded control character into the `Set-Cookie`
+  header.** It checked `Path` for control characters before fasthttp
+  percent-decodes it, so `Path: "/x%00y"` reached the header as a raw NUL, which
+  HTTP forbids in a header and a browser may answer by dropping the cookie. A
+  path that holds a control character or a semicolon once decoded is now refused
+  with an error, and nothing is set. Encoded CR, LF and semicolons were already
+  turned into spaces, so no header or attribute could be injected.
+- **`ClientIP` read past an empty entry at the start of an `X-Forwarded-For`
+  line.** An empty entry anywhere else, as in `a,,b`, ends the walk at the
+  nearest trusted proxy, but in a line such as `,10.0.0.1` the empty first
+  entry was skipped and the walk went on into the line before it, which is
+  further from the trusted proxies. It now ends there too. A trusted proxy does
+  not write such a line, so this was not a way to spoof the address through a
+  proxy that appends correctly.
 
 ## [0.15.0] - 2026-12-10
 

@@ -90,9 +90,11 @@ func (c *Context) Cookie(name string) string {
 // SetCookie adds a Set-Cookie header to the response. It returns an error, and
 // sets nothing, when the name is not a valid cookie name, when the value holds
 // a character a cookie value cannot carry (such as a space, a quote, a comma,
-// a semicolon or a backslash: encode such values first), or when SameSite is
-// not one of the SameSite constants. A response carries one cookie per name:
-// setting a name again replaces the earlier one.
+// a semicolon or a backslash: encode such values first), when Path or Domain
+// holds a control character or a semicolon, or when SameSite is not one of the
+// SameSite constants. Path is percent-decoded before it is sent, so a control
+// character encoded in it ("%00") is refused too. A response carries one
+// cookie per name: setting a name again replaces the earlier one.
 func (c *Context) SetCookie(ck Cookie) error {
 	if err := checkCookie(ck); err != nil {
 		return err
@@ -106,6 +108,9 @@ func (c *Context) SetCookie(ck Cookie) error {
 		fc.SetPath("/")
 	} else {
 		fc.SetPath(ck.Path)
+		if p := string(fc.Path()); hasControl(p) || strings.Contains(p, ";") {
+			return fmt.Errorf("goichi: path of cookie %q has an invalid character once decoded", ck.Name)
+		}
 	}
 	if ck.Domain != "" {
 		fc.SetDomain(ck.Domain)
