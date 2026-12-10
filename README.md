@@ -80,6 +80,62 @@ app := goichi.New(goichi.Config{
 })
 ```
 
+## Binding and validation
+
+`Bind` fills a struct from the request and then checks its `validate` tags. The
+body is read by its `Content-Type`: a form (`application/x-www-form-urlencoded`
+or `multipart/form-data`) fills the fields tagged `form`, anything else is
+decoded as JSON. Fields tagged `query`, `param` and `header` come from the URL
+and the headers:
+
+```go
+type CreateOrder struct {
+	Customer string   `json:"customer" validate:"required,min=2,max=100"`
+	Email    string   `json:"email" validate:"required,email"`
+	Channel  string   `json:"channel" validate:"required,oneof=web app kiosk"`
+	Items    []Item   `json:"items" validate:"required,min=1"`
+	Coupon   *string  `json:"coupon" validate:"omitempty,alphanum,len=8"`
+	DryRun   bool     `query:"dry_run"`
+}
+
+type Item struct {
+	SKU      string `json:"sku" validate:"required"`
+	Quantity int    `json:"quantity" validate:"gt=0,lte=99"`
+}
+
+app.POST("/orders", func(c *goichi.Context) error {
+	var req CreateOrder
+	if err := c.Bind(&req); err != nil {
+		var ve *goichi.ValidationError
+		if errors.As(err, &ve) {
+			return err // 422 listing every failed field, such as items[0].quantity
+		}
+		return c.BadRequest("invalid request body")
+	}
+	// ...
+	return c.Created(order)
+})
+```
+
+The rules are `required`, `omitempty`, `email`, `numeric`, `alpha`, `alphanum`,
+`url` (http and https only), `uuid`, `min`, `max`, `len`, `gt`, `gte`, `lt`,
+`lte` and `oneof`. `min`, `max` and `len` count characters on strings, so
+`min=3` accepts a three-letter Thai name, and items on slices. Nested structs and
+slices of structs are checked too. A rule goichi does not know panics on the
+first use of the type, so a typo such as `requried` cannot switch a check off.
+
+For an upload, give the struct a `*multipart.FileHeader` (or a slice of them)
+tagged `form`:
+
+```go
+type Upload struct {
+	Title string                `form:"title" validate:"required"`
+	File  *multipart.FileHeader `form:"file" validate:"required"`
+}
+```
+
+`Validate` runs the same checks on a struct you filled yourself.
+
 ## Middleware
 
 Middleware is a `func(goichi.Handler) goichi.Handler`. Register it globally, per
@@ -94,6 +150,133 @@ api.GET("/users", listUsers, middleware.Cache(middleware.CacheConfig{TTL: 30 * t
 
 The route table is compiled once before the first request, so `Use` still applies
 to routes that were declared before it.
+
+`Recover` and `SecurityHeaders` are installed for you. The package
+[`middleware`](https://pkg.go.dev/github.com/goichi-dev/goichi/middleware) also
+has `Logger`, `RateLimit`, `Cache`, `Compress`, `CORS`, `CSRF`, `ETag`,
+`Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth` and `JWT`.
+
+### Logging
+
+`Logger()` writes one line per request through the standard `log` package. Give
+it a `slog.Logger` for structured records (method, path, route, status,
+duration, ip and request ID; Warn for 4xx, Error for 5xx), and leave health
+checks out:
+
+```go
+app.Use(middleware.Logger(middleware.LoggerConfig{
+	Logger:    slog.New(slog.NewJSONHandler(os.Stdout, nil)),
+	SkipPaths: []string{"/healthz"},
+}))
+```
+
+### Metrics
+
+`NewPrometheus` counts requests by method, route and status, with a duration
+histogram and the requests in flight, in the Prometheus text format and without
+a client library. Labels use the registered route (`/users/:id`), not the path,
+so clients cannot create new series. The metrics show every route and its
+traffic: keep them off the public internet.
+
+```go
+prom := middleware.NewPrometheus()
+app.Use(prom.Middleware())
+app.GET("/metrics", prom.Handler(), middleware.KeyAuth(middleware.KeyAuthConfig{
+	Keys: []string{os.Getenv("METRICS_KEY")},
+}))
+```
+
+### Cross-site requests
+
+`CSRF` rejects state-changing requests that a browser sends from another site,
+the same check as Go's `http.CrossOriginProtection`. It needs no tokens and no
+change to your forms, so a cookie session is protected as it is:
+
+```go
+app.Use(middleware.CSRF())
+```
+
+GET, HEAD and OPTIONS always pass, so they must not change anything. Clients
+that are not browsers send neither `Sec-Fetch-Site` nor `Origin` and pass too.
+List other origins of your own in `CSRFConfig.TrustedOrigins`.
+
+### API keys and Basic auth
+
+For machine clients and internal tools that do not use JWT:
+
+```go
+admin := app.Group("/admin", middleware.BasicAuth(middleware.BasicAuthConfig{
+	Users: map[string]string{"ops": os.Getenv("ADMIN_PASSWORD")},
+}))
+
+partners := app.Group("/partner", middleware.KeyAuth(middleware.KeyAuthConfig{
+	Keys: strings.Split(os.Getenv("PARTNER_KEYS"), ","),
+}))
+```
+
+Secrets are compared in constant time, also for unknown users, so timing reveals
+neither user names nor keys. `KeyAuth` reads the key from the `X-API-Key`
+header (or the one in `Header`), never from the URL, where it would end up in
+logs. With no users or keys configured, every request is rejected. Basic
+credentials travel in clear text, so serve them over HTTPS only.
+
+### Timeouts
+
+`Timeout` answers `503` when a handler runs too long, and cancels the handler's
+`c.Context()` at that moment, so a query given that context stops instead of
+running on for nobody:
+
+```go
+api.GET("/report", func(c *goichi.Context) error {
+	rows, err := db.QueryContext(c.Context(), reportSQL)
+	// ...
+}, middleware.Timeout(5*time.Second))
+```
+
+### Profiling
+
+`middleware/pprof` serves Go's runtime profiles. By default it answers only
+requests from the same machine and returns `404` to everyone else:
+
+```go
+h := pprof.Handler()
+app.GET("/debug/pprof", h)
+app.GET("/debug/pprof/*", h)
+```
+
+It is a package of its own because importing it also registers the profiles on
+`http.DefaultServeMux`, as `net/http/pprof` does.
+
+## Client IP and server limits
+
+Behind a reverse proxy, the connection comes from the proxy. List the proxies in
+`TrustedProxies` and `c.ClientIP()` returns the client's address from the header
+they set:
+
+```go
+app := goichi.New(goichi.Config{
+	Server: goichi.ServerConfig{
+		TrustedProxies: []string{"10.0.0.0/8"},
+		ProxyHeader:    "CF-Connecting-IP", // default X-Forwarded-For
+	},
+})
+
+app.GET("/whoami", func(c *goichi.Context) error {
+	return c.Ok(map[string]string{"ip": c.ClientIP().String()})
+})
+```
+
+The header is read only on connections from a listed proxy, and
+`X-Forwarded-For` is read from the right, so a client cannot claim another
+address by sending the header itself. With no proxies listed, `ClientIP` is the
+connection's address. `RateLimit` keys on it, so each client behind the proxy
+gets its own budget.
+
+`ServerConfig` also caps what one server accepts: `Concurrency` (connections
+served at once, `503` over it), `MaxConnsPerIP` (`429` over it; behind a proxy
+every client shares the proxy's address), `MaxRequestsPerConn`,
+`ReadBufferSize` (also the limit on the request line and headers, `431` over
+it) and `MaxRequestBodySize` (30 MB by default). Zero keeps the defaults.
 
 ## Authentication
 
