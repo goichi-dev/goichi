@@ -456,7 +456,8 @@ app.GET("/files/:id", func(c *goichi.Context) error {
 
 The download name may hold any characters, Thai included. Both answer
 `If-Modified-Since`, `Range` and `HEAD` requests. `SendFS` and `DownloadFS` do
-the same from an `fs.FS`, such as an `embed.FS`.
+the same from an `fs.FS`, such as an `embed.FS`; its files have no modification
+time, so they get an `ETag` instead and answer `If-None-Match`.
 
 ## Redirects
 

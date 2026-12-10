@@ -8,6 +8,17 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **`SendFS` and `DownloadFS` tag files that have no modification time**,
+  such as those in an `embed.FS`, with a weak `ETag` from their length and
+  CRC-32C, and answer `304` when `If-None-Match` holds it. Such files used to
+  carry neither `ETag` nor `Last-Modified`, so browsers fetched embedded pages
+  and assets again on every visit, and the `ETag` middleware passes over a
+  streamed file. The tag is computed on each request from the file's
+  contents, so a file that changes gets a new tag; files over 8 MiB get none.
+  Files with a modification time keep using `Last-Modified`.
+
 ### Changed
 
 - **A request `Bind` cannot read is answered with `400`.** A malformed JSON or
