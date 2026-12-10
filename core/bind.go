@@ -15,6 +15,23 @@ var (
 	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
 )
 
+// BindError reports a request Bind could not read: a malformed body, or a
+// value that does not fit its field. The router answers it with 400 and a
+// message that names the field but not the parser's error.
+type BindError struct {
+	Field string
+	Err   error
+}
+
+func (e *BindError) Error() string {
+	if e.Field != "" {
+		return "bind: field " + e.Field + ": " + e.Err.Error()
+	}
+	return "bind: " + e.Err.Error()
+}
+
+func (e *BindError) Unwrap() error { return e.Err }
+
 type formValues struct {
 	args *fasthttp.Args
 	mf   *multipart.Form
@@ -54,6 +71,9 @@ func (f *formValues) files(key string) []*multipart.FileHeader {
 // field of type *multipart.FileHeader or []*multipart.FileHeader tagged form
 // receives the uploaded files of that name. If v implements SetDefaults() it is
 // called next, and the result is validated against the struct's validate tags.
+//
+// A body or value that cannot be read is a *BindError and a failed check a
+// *ValidationError; returned from a handler they become 400 and 422.
 func (c *Context) Bind(v any) error {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Ptr || rv.IsNil() {
@@ -76,7 +96,7 @@ func (c *Context) Bind(v any) error {
 	case hasMediaType(ct, "multipart/form-data"):
 		mf, err := c.RequestCtx.MultipartForm()
 		if err != nil {
-			return fmt.Errorf("invalid multipart form: %w", err)
+			return &BindError{Err: fmt.Errorf("invalid multipart form: %w", err)}
 		}
 		form = &formValues{mf: mf}
 	case len(body) > 0:
@@ -85,7 +105,7 @@ func (c *Context) Bind(v any) error {
 			unmarshal = c.Codec.Unmarshal
 		}
 		if err := unmarshal(body, v); err != nil {
-			return fmt.Errorf("invalid JSON: %w", err)
+			return &BindError{Err: fmt.Errorf("invalid JSON: %w", err)}
 		}
 	}
 
@@ -175,14 +195,19 @@ func (c *Context) bindRecursive(rv reflect.Value, form *formValues) error {
 			err = setField(fv, raw)
 		}
 		if err != nil {
-			name := field.Tag.Get("json")
-			if name == "" {
-				name = field.Name
-			}
-			return fmt.Errorf("field %s: %w", name, err)
+			return &BindError{Field: bindKey(field), Err: err}
 		}
 	}
 	return nil
+}
+
+func bindKey(field reflect.StructField) string {
+	for _, tag := range [...]string{"form", "query", "param", "header"} {
+		if key := field.Tag.Get(tag); key != "" {
+			return key
+		}
+	}
+	return field.Name
 }
 
 func setField(fv reflect.Value, raw string) error {

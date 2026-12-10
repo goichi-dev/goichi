@@ -223,7 +223,8 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 	}
 
 	gs.server = &fasthttp.Server{
-		Handler: handler,
+		Handler:               handler,
+		SecureErrorLogMessage: true,
 	}
 
 	addr := fmt.Sprintf("%s:%d", gs.config.Address, gs.config.Port)

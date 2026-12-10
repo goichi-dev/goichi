@@ -106,11 +106,7 @@ type Item struct {
 app.POST("/orders", func(c *goichi.Context) error {
 	var req CreateOrder
 	if err := c.Bind(&req); err != nil {
-		var ve *goichi.ValidationError
-		if errors.As(err, &ve) {
-			return err // 422 listing every failed field, such as items[0].quantity
-		}
-		return c.BadRequest("invalid request body")
+		return err
 	}
 	// ...
 	return c.Created(order)
@@ -134,6 +130,11 @@ type Upload struct {
 }
 ```
 
+Returned from the handler, a failed check becomes `422` listing every failed
+field (`items[0].quantity must be > 0`), and a body that does not parse or a
+value that does not fit its field (`?page=abc` for an `int`) becomes `400`
+without the parser's message. Both are typed, `*goichi.ValidationError` and
+`*goichi.BindError`, for an `ErrorHandler` that answers in its own format.
 `Validate` runs the same checks on a struct you filled yourself.
 
 ## Middleware

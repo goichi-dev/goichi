@@ -193,7 +193,8 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 	}
 
 	ws.server = &fasthttp.Server{
-		Handler: handler,
+		Handler:               handler,
+		SecureErrorLogMessage: true,
 	}
 
 	ln, err := net.Listen("tcp", addr)
