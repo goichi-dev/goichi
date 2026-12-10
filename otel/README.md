@@ -3,14 +3,18 @@
 OpenTelemetry tracing for [goichi](https://github.com/goichi-dev/goichi):
 server spans for HTTP routes and gRPC calls, and the trace context passed on to
 proxied upstreams. It is a separate module, so the OpenTelemetry dependencies
-reach only the apps that import it.
+reach only the apps that import it, and gRPC tracing is its own package,
+`grpctrace`, so an app that does not serve gRPC does not link gRPC.
 
 ```bash
 go get github.com/goichi-dev/goichi/otel
 ```
 
 ```go
-import goichiotel "github.com/goichi-dev/goichi/otel"
+import (
+	goichiotel "github.com/goichi-dev/goichi/otel"
+	"github.com/goichi-dev/goichi/otel/grpctrace"
+)
 
 // Spans go to the global TracerProvider and propagators unless Config names others.
 otel.SetTracerProvider(tp)
@@ -18,8 +22,8 @@ otel.SetTextMapPropagator(propagation.TraceContext{})
 
 app := goichi.New(goichi.Config{})
 app.Use(goichiotel.Middleware())                          // HTTP: "GET /users/:id"
-grpcSrv.UseUnary(goichiotel.UnaryServerInterceptor())     // gRPC: "pkg.Service/Method"
-grpcSrv.UseStream(goichiotel.StreamServerInterceptor())   // grpcSrv from grpc.NewGRPCServer
+grpcSrv.UseUnary(grpctrace.UnaryServerInterceptor())      // gRPC: "pkg.Service/Method"
+grpcSrv.UseStream(grpctrace.StreamServerInterceptor())    // grpcSrv from grpc.NewGRPCServer
 
 app.ANY("/orders/*", nil, proxy.New(proxy.Config{
 	Target:        "http://orders:8080",

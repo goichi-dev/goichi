@@ -38,7 +38,7 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
   ```go
   srv := grpc.NewGRPCServer(cfg)
-  srv.UseUnary(grpc.Logger(), goichiotel.UnaryServerInterceptor())
+  srv.UseUnary(grpc.Logger())
   srv.UseStream(grpc.StreamLogger())
   app.RegisterProtocol(srv)
   ```

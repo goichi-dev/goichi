@@ -1,5 +1,7 @@
 // Package goichiotel traces goichi apps with OpenTelemetry: server spans for
-// HTTP routes and gRPC calls, and trace context passed on to proxied upstreams.
+// HTTP routes, and trace context passed on to proxied upstreams. gRPC calls
+// are traced by the grpctrace package, so an app that does not use gRPC does
+// not link it.
 //
 // It is a separate module so the OpenTelemetry dependencies reach only the
 // apps that import it. Spans go to the TracerProvider and propagators you
@@ -14,8 +16,8 @@ import (
 	"strings"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/otel/internal/tracing"
 	"github.com/valyala/fasthttp"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -23,10 +25,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const (
-	instrumentationName = "github.com/goichi-dev/goichi/otel"
-	maxUserAgent        = 256
-)
+const maxUserAgent = 256
 
 // Config configures tracing. The zero value uses the global TracerProvider
 // and propagators.
@@ -49,8 +48,8 @@ type Config struct {
 }
 
 type tracer struct {
-	cfg    Config
-	tracer trace.Tracer
+	cfg Config
+	*tracing.Tracer
 }
 
 func newTracer(cfg []Config) *tracer {
@@ -58,29 +57,7 @@ func newTracer(cfg []Config) *tracer {
 	if len(cfg) > 0 {
 		c = cfg[0]
 	}
-	if c.TracerProvider == nil {
-		c.TracerProvider = otel.GetTracerProvider()
-	}
-	if c.Propagators == nil {
-		c.Propagators = otel.GetTextMapPropagator()
-	}
-	return &tracer{
-		cfg:    c,
-		tracer: c.TracerProvider.Tracer(instrumentationName, trace.WithSchemaURL(semconv.SchemaURL)),
-	}
-}
-
-func (t *tracer) start(parent context.Context, carrier propagation.TextMapCarrier, name string, attrs []attribute.KeyValue) (context.Context, trace.Span) {
-	opts := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attrs...)}
-	remote := t.cfg.Propagators.Extract(parent, carrier)
-	if t.cfg.PublicEndpoint {
-		if sc := trace.SpanContextFromContext(remote); sc.IsValid() {
-			opts = append(opts, trace.WithLinks(trace.Link{SpanContext: sc}))
-		}
-		opts = append(opts, trace.WithNewRoot())
-		return t.tracer.Start(parent, name, opts...)
-	}
-	return t.tracer.Start(remote, name, opts...)
+	return &tracer{cfg: c, Tracer: tracing.New(c.TracerProvider, c.Propagators, c.PublicEndpoint)}
 }
 
 // Middleware returns goichi middleware that records a server span for each
@@ -106,7 +83,7 @@ func Middleware(cfg ...Config) core.Middleware {
 			}
 
 			parent := c.Context()
-			ctx, span := t.start(parent, headerCarrier{&req.Header}, spanName(method, c.Route), attrs)
+			ctx, span := t.Start(parent, headerCarrier{&req.Header}, spanName(method, c.Route), attrs)
 			defer span.End()
 			recording := span.IsRecording()
 			if recording {
@@ -150,7 +127,7 @@ func Middleware(cfg ...Config) core.Middleware {
 func ProxyRequest(cfg ...Config) func(c *core.Context, req *fasthttp.Request) {
 	t := newTracer(cfg)
 	return func(c *core.Context, req *fasthttp.Request) {
-		t.cfg.Propagators.Inject(c.Context(), headerCarrier{&req.Header})
+		t.Propagators.Inject(c.Context(), headerCarrier{&req.Header})
 	}
 }
 

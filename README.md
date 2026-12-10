@@ -196,7 +196,7 @@ for routes and gRPC calls and passes the trace on through the reverse proxy:
 
 ```go
 app.Use(goichiotel.Middleware())
-grpcSrv.UseUnary(goichiotel.UnaryServerInterceptor())
+grpcSrv.UseUnary(grpctrace.UnaryServerInterceptor())
 ```
 
 See [otel/README.md](otel/README.md).
