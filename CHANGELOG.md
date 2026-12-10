@@ -8,17 +8,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
-### Added
-
-- **OpenTelemetry tracing, as the separate module
-  `github.com/goichi-dev/goichi/otel`** (tagged `otel/vX.Y.Z`), so its
-  dependencies reach only apps that import it. `Middleware` records a server
-  span per request named after the route pattern, with the caller's W3C trace
-  context; `UnaryServerInterceptor` and `StreamServerInterceptor` do the same
-  for gRPC; `ProxyRequest` passes the trace to proxied upstreams. The query
-  string, headers and bodies are never recorded, the client address comes from
-  `Context.ClientIP`, `PublicEndpoint` keeps untrusted callers out of your
-  traces, and attributes are built only for sampled spans.
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.14.0] - 2026-12-10
 
