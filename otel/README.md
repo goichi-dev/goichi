@@ -1,0 +1,43 @@
+# goichi/otel
+
+OpenTelemetry tracing for [goichi](https://github.com/goichi-dev/goichi):
+server spans for HTTP routes and gRPC calls, and the trace context passed on to
+proxied upstreams. It is a separate module, so the OpenTelemetry dependencies
+reach only the apps that import it.
+
+```bash
+go get github.com/goichi-dev/goichi/otel
+```
+
+```go
+import goichiotel "github.com/goichi-dev/goichi/otel"
+
+// Spans go to the global TracerProvider and propagators unless Config names others.
+otel.SetTracerProvider(tp)
+otel.SetTextMapPropagator(propagation.TraceContext{})
+
+app := goichi.New(goichi.Config{})
+app.Use(goichiotel.Middleware())                          // HTTP: "GET /users/:id"
+app.UseGRPCUnary(goichiotel.UnaryServerInterceptor())     // gRPC: "pkg.Service/Method"
+app.UseGRPCStream(goichiotel.StreamServerInterceptor())
+
+app.ANY("/orders/*", nil, proxy.New(proxy.Config{
+	Target:        "http://orders:8080",
+	ModifyRequest: goichiotel.ProxyRequest(),            // upstream joins the trace
+}))
+```
+
+The request span is in `Context.Context()`, so handlers add child spans with
+`tracer.Start(c.Context(), "...")`.
+
+- Spans are named after the route pattern, not the path, so names stay few.
+- Recorded: method, route, path, scheme, client IP (`Context.ClientIP`, so only
+  trusted proxies are believed), user agent (first 256 bytes) and status.
+  Never the query string, headers or body, which may hold tokens or personal data.
+- A returned error is recorded with the status goichi's default error handler
+  gives it (422, 400 or 500); 5xx marks the span as failed.
+- `PublicEndpoint: true` starts a new trace per request and only links the
+  caller's, for servers that face untrusted clients.
+- `Filter` skips requests, such as health checks.
+- With nothing sampled the middleware costs well under a microsecond a request;
+  attributes are built only for spans that are recorded.

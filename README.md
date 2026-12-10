@@ -187,6 +187,19 @@ app.GET("/metrics", prom.Handler(), middleware.KeyAuth(middleware.KeyAuthConfig{
 }))
 ```
 
+### Tracing
+
+OpenTelemetry tracing lives in its own module, `github.com/goichi-dev/goichi/otel`,
+so apps that do not trace carry none of its dependencies. It adds server spans
+for routes and gRPC calls and passes the trace on through the reverse proxy:
+
+```go
+app.Use(goichiotel.Middleware())
+app.UseGRPCUnary(goichiotel.UnaryServerInterceptor())
+```
+
+See [otel/README.md](otel/README.md).
+
 ### Cross-site requests
 
 `CSRF` rejects state-changing requests that a browser sends from another site,
