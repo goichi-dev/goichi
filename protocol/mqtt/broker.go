@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 )
 
@@ -229,7 +230,7 @@ func (mb *MQTTBroker) Start(ctx context.Context) error {
 	}
 
 	if listener == nil {
-		addr = fmt.Sprintf("%s:%d", mb.config.Address, mb.config.Port)
+		addr = net.JoinHostPort(mb.config.Address, strconv.Itoa(mb.config.Port))
 		tcp := listeners.NewTCP(listeners.Config{
 			ID:        "t1",
 			Address:   addr,

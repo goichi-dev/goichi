@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -206,7 +207,7 @@ func (ms *MCPServer) Start(ctx context.Context) error {
 		return nil
 	}
 
-	addr := fmt.Sprintf("%s:%d", ms.config.Address, ms.config.Port)
+	addr := net.JoinHostPort(ms.config.Address, strconv.Itoa(ms.config.Port))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err

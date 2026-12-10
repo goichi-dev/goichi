@@ -6,6 +6,7 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"log"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -21,7 +22,7 @@ func NewMQTTServer(config MQTTConfig) *MQTTServer {
 	config.SetDefaults()
 
 	opts := mqtt.NewClientOptions()
-	brokerAddr := fmt.Sprintf("tcp://%s:%d", config.Address, config.Port)
+	brokerAddr := "tcp://" + net.JoinHostPort(config.Address, strconv.Itoa(config.Port))
 	opts.AddBroker(brokerAddr)
 	opts.SetClientID(fmt.Sprintf("goichi-server-%d", time.Now().UnixNano()))
 	opts.SetKeepAlive(time.Duration(config.KeepAlive) * time.Second)

@@ -8,6 +8,18 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An IPv6 `Address` works for the protocol servers.** The GraphQL, gRPC,
+  ConnectRPC, WebSocket, MQTT and MCP servers and the TCP proxy joined
+  `Address` and `Port` with `"%s:%d"`, so `::1` became `::1:8083`, which does
+  not parse, and the server failed to start; the MQTT client could not reach a
+  broker at an IPv6 address either. They now use `net.JoinHostPort`.
+- **`IPHash` keeps a WebSocket client on the backend its requests reach.**
+  Upgrade requests were hashed by the connection's address instead of
+  `Context.ClientIP`, so behind a trusted load balancer every WebSocket went
+  to one backend, not to the one serving the same client's HTTP requests.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added

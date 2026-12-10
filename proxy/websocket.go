@@ -33,7 +33,7 @@ func isUpgrade(req *fasthttp.Request) bool {
 func (p *Proxy) doUpgrade(c *core.Context) error {
 	ctx := c.RequestCtx
 
-	target := p.bal.Pick(ctx.RemoteIP().String())
+	target := p.bal.Pick(c.ClientIP().String())
 	if target == nil {
 		return p.fail(c, ErrNoTarget)
 	}

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -100,7 +101,7 @@ func (cs *ConnectServer) Start(ctx context.Context) error {
 		return nil
 	}
 
-	addr := fmt.Sprintf("%s:%d", cs.config.Address, cs.config.Port)
+	addr := net.JoinHostPort(cs.config.Address, strconv.Itoa(cs.config.Port))
 	cs.server = &http.Server{
 		Addr:    addr,
 		Handler: cs.authMiddleware(cs.mux),

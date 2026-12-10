@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -206,7 +207,7 @@ func (p *TCPProxy) Start(ctx context.Context) error {
 	}
 
 	if p.listener == nil {
-		addr := fmt.Sprintf("%s:%d", p.config.Address, p.config.Port)
+		addr := net.JoinHostPort(p.config.Address, strconv.Itoa(p.config.Port))
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			p.mu.Unlock()
