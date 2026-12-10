@@ -51,7 +51,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `internal server error: ` followed by the panic value, which can hold
   internal details. The gRPC server now always recovers panics in handlers and
   interceptors, ends the call with `INTERNAL` "internal server error", and logs
-  the method, the panic value and the stack.
+  the method, the panic value and the stack. Interceptors added with
+  `UseUnary` / `UseStream` see a handler's panic as that error, so
+  `grpc.Logger` and tracing record the failed call.
 
 ## [0.14.0] - 2026-12-10
 
