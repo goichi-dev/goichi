@@ -68,7 +68,8 @@ func NewGRPCServer(config GRPCConfig) *GRPCServer {
 }
 
 // UseUnary adds interceptors for unary calls, run in the order given after the
-// server's panic recovery and unified JWT check. They apply from the next Start.
+// server's panic recovery and unified JWT check. A panic in the handler reaches
+// them as an INTERNAL error. They apply from the next Start.
 func (gs *GRPCServer) UseUnary(i ...grpc.UnaryServerInterceptor) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
@@ -76,8 +77,8 @@ func (gs *GRPCServer) UseUnary(i ...grpc.UnaryServerInterceptor) {
 }
 
 // UseStream adds interceptors for streaming calls, run in the order given after
-// the server's panic recovery and unified JWT check. They apply from the next
-// Start.
+// the server's panic recovery and unified JWT check. A panic in the handler
+// reaches them as an INTERNAL error. They apply from the next Start.
 func (gs *GRPCServer) UseStream(i ...grpc.StreamServerInterceptor) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
@@ -144,8 +145,8 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		streamInterceptors = append(streamInterceptors, gs.unifiedAuthStreamInterceptor(verify))
 	}
 
-	interceptors = append(interceptors, unary...)
-	streamInterceptors = append(streamInterceptors, stream...)
+	interceptors = append(append(interceptors, unary...), recoverUnary)
+	streamInterceptors = append(append(streamInterceptors, stream...), recoverStream)
 
 	opts = append(opts,
 		grpc.ChainUnaryInterceptor(interceptors...),
