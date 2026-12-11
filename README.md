@@ -28,6 +28,7 @@ whichever protocol the caller speaks.
 - **Pay for what you use** — each protocol lives in its own package, so a REST-only binary links none of gRPC, GraphQL or MQTT.
 - **Unified middleware** — the same middleware chain (auth, logging, rate limiting, recovery, CORS, …) applies across protocols.
 - **Unified JWT auth** — configure a signing secret or an identity provider's public key once and every protocol enforces it. Built on `github.com/golang-jwt/jwt/v5`, pinned to the algorithms of the configured key and requiring an expiry.
+- **Safe uploads** — random names, type judged from content, size enforced on the bytes read, never written outside the directory.
 - **Server-side sessions** — lazy creation, server-made 256-bit IDs that cannot be planted, ID rotation on login, idle and absolute timeouts.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
@@ -539,6 +540,42 @@ Any other shared database works by implementing `session.Store` (three methods:
 500 rather than continuing without the session. Keep CSRF
 protection on state-changing routes, since a cookie session is sent with
 cross-site requests too.
+
+## Uploads
+
+`SaveUpload` stores a file from a user without trusting anything the user said
+about it:
+
+```go
+app.POST("/avatar", func(c *goichi.Context) error {
+	file, err := c.FormFile("avatar")
+	if err != nil {
+		return c.BadRequest("no file")
+	}
+	name, err := c.SaveUpload(file, "uploads", goichi.UploadRules{
+		MaxSize: 2 << 20,
+		Types:   []string{"image/png", "image/jpeg", "image/webp"},
+	})
+	switch {
+	case errors.Is(err, goichi.ErrUploadTooLarge):
+		return c.Status(goichi.StatusRequestEntityTooLarge).JSON(map[string]string{"error": "file too large"})
+	case errors.Is(err, goichi.ErrUploadType):
+		return c.Status(goichi.StatusUnsupportedMediaType).JSON(map[string]string{"error": "file type not allowed"})
+	case err != nil:
+		return err
+	}
+	return c.Ok(map[string]string{"file": name})
+})
+```
+
+The stored name is random, with the extension of the type detected from the
+file's content, so a file named `../../shell.php` or labelled `image/png` while
+holding a script is either refused or stored harmlessly. Nothing is accepted
+until `Types` lists something, `MaxSize` (10 MiB by default) is checked on the
+bytes actually read, and the file is created only inside the directory (mode
+0600, never over an existing file, not through a symbolic link). Keep the
+original name in your database if you need to show it. The whole request body
+is still limited by `Server.MaxRequestBodySize`.
 
 ## Files
 
