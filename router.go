@@ -21,8 +21,9 @@ var (
 )
 
 const (
-	allowLocalsKey = "goichi.allow"
-	staticIndex    = "index.html"
+	allowLocalsKey   = "goichi.allow"
+	handledLocalsKey = "goichi.handledError"
+	staticIndex      = "index.html"
 )
 
 // Router matches incoming requests against a radix tree per HTTP method and
@@ -204,7 +205,7 @@ func (r *Router) build() {
 		}
 		chain = append(chain, e.mws...)
 
-		handler := e.handler
+		handler := r.answerErrors(e.handler)
 		for i := len(chain) - 1; i >= 0; i-- {
 			handler = chain[i](handler)
 		}
@@ -376,7 +377,21 @@ func (r *Router) run(pc *pooledContext, ctx *fasthttp.RequestCtx, handler Handle
 		c.Set(allowLocalsKey, strings.Join(allowed, ", "))
 	}
 	if err := handler(c); err != nil {
+		if handled, ok := c.Get(handledLocalsKey).(error); ok && errors.Is(err, handled) {
+			return
+		}
 		r.handleError(c, err)
+	}
+}
+
+func (r *Router) answerErrors(h Handler) Handler {
+	return func(c *Context) error {
+		err := h(c)
+		if err != nil {
+			r.handleError(c, err)
+			c.Set(handledLocalsKey, err)
+		}
+		return err
 	}
 }
 
