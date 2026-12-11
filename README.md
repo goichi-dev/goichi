@@ -524,8 +524,19 @@ after it was created (24 hours). The cookie uses the `SetCookie` defaults above;
 
 Values are stored as JSON, so read them back into the type you stored.
 `MemoryStore` lives in one process: sessions are lost on restart and not shared
-between instances. For more than one instance, implement `session.Store` over a
-shared database (three methods: `Get`, `Set` with a TTL, `Delete`). Keep CSRF
+between instances. For more than one instance, use the Redis store, its own
+module so that apps without sessions do not depend on a Redis client:
+
+```go
+import "github.com/goichi-dev/goichi/session/redisstore"
+
+rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
+app.Use(session.New(session.Config{Store: redisstore.New(rdb)}))
+```
+
+Any other shared database works by implementing `session.Store` (three methods:
+`Get`, `Set` with a TTL, `Delete`). If the store fails, the request fails with
+500 rather than continuing without the session. Keep CSRF
 protection on state-changing routes, since a cookie session is sent with
 cross-site requests too.
 

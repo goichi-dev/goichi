@@ -56,6 +56,15 @@ jobs:
           go build ./...
           go vet ./...
 
+      - name: session/redisstore module
+        working-directory: session/redisstore
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          go mod verify
+          go build ./...
+          go vet ./...
+
   staticcheck:
     runs-on: ubuntu-latest
     steps:
@@ -68,6 +77,9 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: staticcheck (otel)
         working-directory: otel
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: staticcheck (session/redisstore)
+        working-directory: session/redisstore
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
   alloc-gate:

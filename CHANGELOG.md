@@ -20,6 +20,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `Regenerate` gives a new ID on login, `Destroy` deletes the session and clears
   the cookie. Idle (30 min) and absolute (24 h) timeouts by default; the cookie
   is HttpOnly and SameSite=Lax, and Secure on HTTPS.
+- Module `github.com/goichi-dev/goichi/session/redisstore`: a `session.Store`
+  on Redis (`*redis.Client`, cluster or ring from go-redis v9), so instances
+  share sessions and they survive a restart. Redis expires each key by itself;
+  `WithPrefix` separates apps sharing a database. It is its own module, tagged
+  `session/redisstore/vX.Y.Z`, so goichi itself does not depend on a Redis
+  client.
 
 ## [0.16.0] - 2026-12-11
 
