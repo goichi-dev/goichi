@@ -172,6 +172,23 @@ app.Use(middleware.Logger(middleware.LoggerConfig{
 }))
 ```
 
+An error returned by a handler is normally turned into a response after every
+middleware has returned. `Logger` and the metrics below answer it as soon as it
+reaches them, with `c.AnswerError(err)`, so they record the status the client
+gets. Register them before middleware that turns errors into responses of its
+own, and call `c.AnswerError(err)` in your own middleware that reports status:
+
+```go
+func audit(next goichi.Handler) goichi.Handler {
+	return func(c *goichi.Context) error {
+		err := next(c)
+		c.AnswerError(err)
+		record(c.Route, c.RequestCtx.Response.StatusCode())
+		return err
+	}
+}
+```
+
 ### Metrics
 
 `NewPrometheus` counts requests by method, route and status, with a duration

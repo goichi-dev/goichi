@@ -21,9 +21,8 @@ var (
 )
 
 const (
-	allowLocalsKey   = "goichi.allow"
-	handledLocalsKey = "goichi.handledError"
-	staticIndex      = "index.html"
+	allowLocalsKey = "goichi.allow"
+	staticIndex    = "index.html"
 )
 
 // Router matches incoming requests against a radix tree per HTTP method and
@@ -67,6 +66,7 @@ type Router struct {
 
 	buildOnce sync.Once
 	fallback  *fallbackHandlers
+	answer    core.ErrorHandler
 }
 
 type pooledContext struct {
@@ -196,6 +196,7 @@ func (r *Router) Build() {
 
 func (r *Router) build() {
 	r.trees = make(map[string]*node, len(r.trees))
+	r.answer = r.answerError
 
 	for _, e := range r.entries {
 		chain := make([]Middleware, 0, len(r.middlewares)+len(e.mws)+1)
@@ -205,7 +206,7 @@ func (r *Router) build() {
 		}
 		chain = append(chain, e.mws...)
 
-		handler := r.answerErrors(e.handler)
+		handler := e.handler
 		for i := len(chain) - 1; i >= 0; i-- {
 			handler = chain[i](handler)
 		}
@@ -376,23 +377,15 @@ func (r *Router) run(pc *pooledContext, ctx *fasthttp.RequestCtx, handler Handle
 	if len(allowed) > 0 {
 		c.Set(allowLocalsKey, strings.Join(allowed, ", "))
 	}
+	c.ErrorHandler = r.answer
 	if err := handler(c); err != nil {
-		if handled, ok := c.Get(handledLocalsKey).(error); ok && errors.Is(err, handled) {
-			return
-		}
-		r.handleError(c, err)
+		c.AnswerError(err)
 	}
 }
 
-func (r *Router) answerErrors(h Handler) Handler {
-	return func(c *Context) error {
-		err := h(c)
-		if err != nil {
-			r.handleError(c, err)
-			c.Set(handledLocalsKey, err)
-		}
-		return err
-	}
+func (r *Router) answerError(c *Context, err error) error {
+	r.handleError(c, err)
+	return nil
 }
 
 func (r *Router) handleError(c *Context, err error) {
