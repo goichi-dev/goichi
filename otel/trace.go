@@ -99,7 +99,20 @@ func Middleware(cfg ...Config) core.Middleware {
 			c.SetContext(ctx)
 			defer c.SetContext(parent)
 
+			done := false
+			if recording {
+				defer func() {
+					if !done {
+						span.SetAttributes(
+							semconv.HTTPResponseStatusCode(fasthttp.StatusInternalServerError),
+							semconv.ErrorTypeKey.String("panic"),
+						)
+						span.SetStatus(codes.Error, "panic")
+					}
+				}()
+			}
 			err := next(c)
+			done = true
 			if !recording {
 				return err
 			}
