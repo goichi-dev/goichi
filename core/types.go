@@ -242,7 +242,8 @@ func (c *Context) FormFile(key string) (*multipart.FileHeader, error) {
 	return c.RequestCtx.FormFile(key)
 }
 
-// SaveFile writes an uploaded file to path.
+// SaveFile writes an uploaded file to path. The path must not come from the
+// request, file.Filename included; for files from users prefer SaveUpload.
 func (c *Context) SaveFile(file *multipart.FileHeader, path string) error {
 	return fasthttp.SaveMultipartFile(file, path)
 }
