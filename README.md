@@ -28,6 +28,7 @@ whichever protocol the caller speaks.
 - **Pay for what you use** — each protocol lives in its own package, so a REST-only binary links none of gRPC, GraphQL or MQTT.
 - **Unified middleware** — the same middleware chain (auth, logging, rate limiting, recovery, CORS, …) applies across protocols.
 - **Unified JWT auth** — configure a signing secret or an identity provider's public key once and every protocol enforces it. Built on `github.com/golang-jwt/jwt/v5`, pinned to the algorithms of the configured key and requiring an expiry.
+- **Server-side sessions** — lazy creation, server-made 256-bit IDs that cannot be planted, ID rotation on login, idle and absolute timeouts.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
 - **Reverse proxy, HTTP and TCP** — forward routes to upstream services, and proxy raw byte streams (Postgres, MySQL, Redis) with load balancing, health checks and stream inspection hooks.
@@ -478,6 +479,55 @@ browsers then refuse the cookie unless it is `Secure`, has `Path=/` and no
 `Domain`, so a subdomain cannot set or overwrite it. goichi adds `Secure` for
 the prefix and refuses a `Domain` or another `Path`. It needs HTTPS: over plain
 HTTP during development, use a name without the prefix.
+
+## Sessions
+
+Package `session` keeps per-visitor state on the server and puts only a random
+ID in the cookie:
+
+```go
+app.Use(session.New(session.Config{Store: session.NewMemoryStore()}))
+
+app.POST("/login", func(c *goichi.Context) error {
+	// ... check the credentials
+	s := session.Get(c)
+	s.Regenerate() // new ID on every login
+	if err := s.Set("user_id", userID); err != nil {
+		return err
+	}
+	return c.NoContent()
+})
+
+app.GET("/me", func(c *goichi.Context) error {
+	var userID int64
+	if ok, err := session.Get(c).Get("user_id", &userID); err != nil || !ok {
+		return c.Unauthorized("not signed in")
+	}
+	// ...
+	return c.NoContent()
+})
+
+app.POST("/logout", func(c *goichi.Context) error {
+	session.Get(c).Destroy()
+	return c.NoContent()
+})
+```
+
+A session is created only when a handler stores something, so anonymous
+requests set no cookie and cost the store nothing. IDs are 256 random bits made
+by the server; a cookie holding an ID the store does not know is ignored, never
+adopted, so an attacker cannot plant a session ID on a victim. Call
+`Regenerate` whenever the privilege of the session changes, as on login. A
+session ends after `IdleTimeout` without use (30 minutes) and `AbsoluteTimeout`
+after it was created (24 hours). The cookie uses the `SetCookie` defaults above;
+`CookieName: "__Host-session"` is the strongest choice over HTTPS.
+
+Values are stored as JSON, so read them back into the type you stored.
+`MemoryStore` lives in one process: sessions are lost on restart and not shared
+between instances. For more than one instance, implement `session.Store` over a
+shared database (three methods: `Get`, `Set` with a TTL, `Delete`). Keep CSRF
+protection on state-changing routes, since a cookie session is sent with
+cross-site requests too.
 
 ## Files
 
