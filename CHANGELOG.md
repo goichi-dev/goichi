@@ -11,6 +11,16 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- Package `session`: server-side sessions in a cookie, with a `Store` interface
+  and an in-process `MemoryStore`. A session is created only when a handler
+  stores something; IDs are 256 random bits made by the server, and an ID the
+  store does not know is ignored rather than adopted (no session fixation).
+  `Regenerate` gives a new ID on login, `Destroy` deletes the session and clears
+  the cookie. Idle (30 min) and absolute (24 h) timeouts by default; the cookie
+  is HttpOnly and SameSite=Lax, and Secure on HTTPS.
+
 ## [0.16.0] - 2026-12-11
 
 Build with Go 1.27.5 or 1.26.12 or later: they fix six standard library
