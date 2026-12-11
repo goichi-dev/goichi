@@ -113,6 +113,7 @@ func Middleware(cfg ...Config) core.Middleware {
 			}
 			err := next(c)
 			done = true
+			c.AnswerError(err)
 			if !recording {
 				return err
 			}
