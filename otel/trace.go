@@ -119,7 +119,9 @@ func Middleware(cfg ...Config) core.Middleware {
 
 			status := c.RequestCtx.Response.StatusCode()
 			if err != nil {
-				status = errorStatus(err)
+				if status < 400 {
+					status = errorStatus(err)
+				}
 				span.SetAttributes(semconv.ErrorTypeKey.String(errorType(err)))
 				span.RecordError(err)
 			}

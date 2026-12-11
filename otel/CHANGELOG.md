@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A span could carry a different status code from the response.** When the
+  handler returned an error, the span took 500, 422 or 400 from the error's type,
+  even if the app's `ErrorHandler` answered something else. With goichi v0.15.2
+  or later the span takes the status the client got; with older goichi it keeps
+  guessing from the error.
 - **A request whose handler panicked ended its span without an error.** The
   panic passed through `Middleware` on its way to goichi's `Recover`, so the
   span had no status code and an unset status. It now gets

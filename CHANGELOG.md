@@ -11,8 +11,24 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Changed
+
+- **An error returned by a route's handler is answered right away**, inside the
+  route's middleware rather than after all of it. The error still travels up the
+  chain unchanged, so middleware that checks `err` keeps working, and the router
+  does not answer it a second time; `ErrorHandler` still runs once. An error that
+  a middleware creates itself (not one it passes on or wraps with `%w`) is still
+  answered last, as before.
+
 ### Fixed
 
+- **`Logger` and `Prometheus` recorded 200 for a request whose handler returned
+  an error.** The router turned the error into its 500 (or 422, 400, or whatever
+  `ErrorHandler` chose) only after every middleware had finished, so both read
+  the status before it was set: the client got a 500, the log said 200 at INFO,
+  and `http_requests_total` counted a 200.
+- **`Timeout` dropped values a handler stored with `Set`** when the request had
+  no locals before it, because the handler ran on a copy of the context.
 - **`Logger` and `Prometheus` missed requests whose handler panicked.** The
   default `Recover` sits outside every middleware added with `Use`, so the
   panic passed straight through them: `Logger` wrote no line for the request,

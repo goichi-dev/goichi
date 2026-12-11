@@ -54,6 +54,9 @@ func Timeout(d time.Duration) core.Middleware {
 			case r := <-done:
 				// Handler won: publish its response to the real context.
 				r.sub.Response.CopyTo(&c.RequestCtx.Response)
+				if c.Locals == nil {
+					c.Locals = subCtx.Locals
+				}
 				return r.err
 			case <-ctx.Done():
 				return c.Status(core.StatusServiceUnavailable).
