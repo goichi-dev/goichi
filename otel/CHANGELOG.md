@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A request whose handler panicked ended its span without an error.** The
+  panic passed through `Middleware` on its way to goichi's `Recover`, so the
+  span had no status code and an unset status. It now gets
+  `http.response.status_code` 500, `error.type` `panic` and an error status.
+
 ## [0.2.0] - 2026-12-10
 
 Requires goichi v0.15.0 or later.

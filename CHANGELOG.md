@@ -11,6 +11,15 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Fixed
+
+- **`Logger` and `Prometheus` missed requests whose handler panicked.** The
+  default `Recover` sits outside every middleware added with `Use`, so the
+  panic passed straight through them: `Logger` wrote no line for the request,
+  `Prometheus` counted no request and no 500, and `http_requests_in_flight`
+  stayed one higher for good. Both now record such a request as a 500 and let
+  the panic go on to `Recover`, which still writes the response.
+
 ## [0.15.1] - 2026-12-10
 
 ### Fixed

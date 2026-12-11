@@ -41,40 +41,46 @@ func Logger(cfg ...LoggerConfig) core.Middleware {
 	}
 	colors := conf.Logger == nil && isTerminal(log.Writer())
 	return func(next core.Handler) core.Handler {
-		return func(c *core.Context) error {
+		return func(c *core.Context) (err error) {
 			start := time.Now()
-			err := next(c)
-			dur := time.Since(start)
-
-			if len(skipPaths) > 0 {
-				if _, ok := skipPaths[string(c.RequestCtx.Path())]; ok {
-					return err
+			done := false
+			defer func() {
+				if !done {
+					logRequest(c, conf, skipPaths, colors, core.StatusInternalServerError, time.Since(start))
 				}
-			}
-			if conf.Skip != nil && conf.Skip(c) {
-				return err
-			}
-
-			status := c.RequestCtx.Response.StatusCode()
-			if conf.Logger != nil {
-				logRecord(conf.Logger, c, status, dur)
-				return err
-			}
-
-			method := string(c.RequestCtx.Method())
-			path := logSafe(c.RequestCtx.Path())
-
-			color, reset := "", ""
-			if colors {
-				color, reset = statusColor(status), "\033[0m"
-			}
-
-			log.Printf("[GoICHI] %-6s %-30s %s%d%s  %s",
-				method, path, color, status, reset, formatDur(dur))
-
+			}()
+			err = next(c)
+			done = true
+			logRequest(c, conf, skipPaths, colors, c.RequestCtx.Response.StatusCode(), time.Since(start))
 			return err
 		}
 	}
+}
+
+func logRequest(c *core.Context, conf LoggerConfig, skipPaths map[string]struct{}, colors bool, status int, dur time.Duration) {
+	if len(skipPaths) > 0 {
+		if _, ok := skipPaths[string(c.RequestCtx.Path())]; ok {
+			return
+		}
+	}
+	if conf.Skip != nil && conf.Skip(c) {
+		return
+	}
+	if conf.Logger != nil {
+		logRecord(conf.Logger, c, status, dur)
+		return
+	}
+
+	method := string(c.RequestCtx.Method())
+	path := logSafe(c.RequestCtx.Path())
+
+	color, reset := "", ""
+	if colors {
+		color, reset = statusColor(status), "\033[0m"
+	}
+
+	log.Printf("[GoICHI] %-6s %-30s %s%d%s  %s",
+		method, path, color, status, reset, formatDur(dur))
 }
 
 func logRecord(l *slog.Logger, c *core.Context, status int, dur time.Duration) {

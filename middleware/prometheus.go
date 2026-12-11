@@ -71,35 +71,44 @@ func NewPrometheus(cfg ...PrometheusConfig) *Prometheus {
 // Middleware records every request that passes through it.
 func (p *Prometheus) Middleware() core.Middleware {
 	return func(next core.Handler) core.Handler {
-		return func(c *core.Context) error {
+		return func(c *core.Context) (err error) {
 			p.inFlight.Add(1)
 			start := time.Now()
-			err := next(c)
-			dur := time.Since(start)
-			p.inFlight.Add(-1)
-
-			route := c.Route
-			if route == "" {
-				route = unmatchedRoute
-			}
-			s := p.get(seriesKey{method: methodLabel(c.RequestCtx.Method()), route: route})
-			s.count.Add(1)
-			s.sumNs.Add(int64(dur))
-			secs := dur.Seconds()
-			for i, b := range p.buckets {
-				if secs <= b {
-					s.buckets[i].Add(1)
-					break
+			done := false
+			defer func() {
+				p.inFlight.Add(-1)
+				code := core.StatusInternalServerError
+				if done {
+					code = c.RequestCtx.Response.StatusCode()
 				}
-			}
-			code := c.RequestCtx.Response.StatusCode()
-			if code < 0 || code >= len(s.codes) {
-				code = 0
-			}
-			s.codes[code].Add(1)
+				p.observe(c, code, time.Since(start))
+			}()
+			err = next(c)
+			done = true
 			return err
 		}
 	}
+}
+
+func (p *Prometheus) observe(c *core.Context, code int, dur time.Duration) {
+	route := c.Route
+	if route == "" {
+		route = unmatchedRoute
+	}
+	s := p.get(seriesKey{method: methodLabel(c.RequestCtx.Method()), route: route})
+	s.count.Add(1)
+	s.sumNs.Add(int64(dur))
+	secs := dur.Seconds()
+	for i, b := range p.buckets {
+		if secs <= b {
+			s.buckets[i].Add(1)
+			break
+		}
+	}
+	if code < 0 || code >= len(s.codes) {
+		code = 0
+	}
+	s.codes[code].Add(1)
 }
 
 func (p *Prometheus) get(k seriesKey) *promSeries {
