@@ -69,3 +69,42 @@ jobs:
       - name: staticcheck (otel)
         working-directory: otel
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+
+  alloc-gate:
+    name: alloc gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: goichi-dev/goichi-bench
+          path: bench
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          check-latest: true
+          cache-dependency-path: bench/go.sum
+      - name: measure base and PR in process
+        run: |
+          for side in base pr; do
+            cp -r bench "bench-$side"
+            (
+              cd "bench-$side"
+              go mod edit -replace "github.com/goichi-dev/goichi=../$side"
+              go mod tidy
+              go run ./cmd/goichi-bench -phase micro -frameworks goichi -out "../$side.json"
+            )
+          done
+      - name: allocations must not grow
+        working-directory: bench
+        run: go run ./cmd/compare -base ../base.json -new ../pr.json -tolerance 100

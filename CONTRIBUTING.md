@@ -25,6 +25,23 @@ go vet ./...
 staticcheck ./...
 ```
 
+## Allocation gate
+
+On every pull request CI also runs the in-process benchmark of
+[goichi-bench](https://github.com/goichi-dev/goichi-bench) against the base
+branch and against your branch, and fails if any scenario allocates more
+(allocations or bytes per request). Timings are printed but not judged: they
+vary too much on shared runners. To see the numbers before pushing, run the same
+two commands from a goichi-bench checkout, once with your tree and once without:
+
+```bash
+go mod edit -replace github.com/goichi-dev/goichi=../goichi
+go run ./cmd/goichi-bench -phase micro -frameworks goichi -out new.json
+go run ./cmd/compare -base base.json -new new.json -tolerance 100
+```
+
+A new allocation on the request path needs a reason in the pull request.
+
 ## A green build is not a passing test
 
 This matters more here than in most projects. A routing bug once survived
