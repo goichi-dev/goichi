@@ -11,6 +11,12 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.16.0] - 2026-12-11
+
+Build with Go 1.27.5 or 1.26.12 or later: they fix six standard library
+vulnerabilities that a goichi server reaches (GO-2026-7037, GO-2026-7038,
+GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+
 ### Added
 
 - **`Context.AnswerError(err)`** writes the response for an error now, through
@@ -849,7 +855,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.16.0
 [0.15.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.15.1
 [0.15.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.15.0
 [0.14.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.14.0
