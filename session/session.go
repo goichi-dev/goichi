@@ -195,7 +195,7 @@ func load(c *core.Context, cfg *Config) (*Session, error) {
 	if !validID(id) {
 		return s, nil
 	}
-	data, err := cfg.Store.Get(c.RequestCtx, id)
+	data, err := cfg.Store.Get(c.Context(), id)
 	if err != nil || data == nil {
 		return s, err
 	}
@@ -205,7 +205,7 @@ func load(c *core.Context, cfg *Config) (*Session, error) {
 	}
 	now := time.Now()
 	if now.Sub(time.Unix(rec.Created, 0)) >= cfg.AbsoluteTimeout || now.Sub(time.Unix(rec.Touched, 0)) >= cfg.IdleTimeout {
-		_ = cfg.Store.Delete(c.RequestCtx, id)
+		_ = cfg.Store.Delete(c.Context(), id)
 		return s, nil
 	}
 	s.id = id
@@ -214,7 +214,7 @@ func load(c *core.Context, cfg *Config) (*Session, error) {
 }
 
 func save(c *core.Context, cfg *Config, s *Session) error {
-	ctx := c.RequestCtx
+	ctx := c.Context()
 	if s.oldID != "" {
 		if err := cfg.Store.Delete(ctx, s.oldID); err != nil {
 			return err

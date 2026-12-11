@@ -26,6 +26,17 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `WithPrefix` separates apps sharing a database. It is its own module, tagged
   `session/redisstore/vX.Y.Z`, so goichi itself does not depend on a Redis
   client.
+- `Context.SaveUpload(file, dir, UploadRules{MaxSize, Types})` stores an
+  upload under a new random name with the extension of its detected type, never
+  the client's file name. The type is judged from the content, nothing is
+  accepted while `Types` is empty, `MaxSize` defaults to 10 MiB and is enforced
+  on the bytes read, and the file is created with `O_EXCL` and mode 0600 inside
+  `dir` opened as an `os.Root`. Errors `ErrUploadTooLarge` and `ErrUploadType`.
+
+### Fixed
+
+- `session` calls the store with `Context()`, so the `Timeout` middleware also
+  cancels a slow store.
 
 ## [0.16.0] - 2026-12-11
 
