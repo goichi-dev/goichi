@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/utils"
 	"github.com/valyala/fasthttp"
@@ -68,6 +69,8 @@ const (
 	StatusLoopDetected                  = 508
 	StatusNotExtended                   = 510
 	StatusNetworkAuthenticationRequired = 511
+
+	answeredErrorKey = "goichi.answeredError"
 )
 
 // Handler responds to a request. Returning a non-nil error hands control to the
@@ -107,8 +110,29 @@ type Context struct {
 	// "/users/:id", for logs and metrics without one series per user. It is
 	// empty for a request no route matched.
 	Route string
+	// ErrorHandler turns an error into the response; the router sets it for
+	// every request. AnswerError calls it.
+	ErrorHandler ErrorHandler
 
 	ctx context.Context
+}
+
+// AnswerError writes the response for err now, through the app's error
+// handler, instead of after every middleware has returned. Middleware that
+// reports the status of a request, such as a logger or metrics, calls it when
+// the next handler returns an error, so it reports the status the client gets.
+// It answers each error once: when err is, or wraps, the error answered last,
+// it does nothing, and the router does not answer it again. Keep returning err
+// afterwards so the middleware around it still sees it.
+func (c *Context) AnswerError(err error) {
+	if err == nil || c.ErrorHandler == nil {
+		return
+	}
+	if answered, ok := c.Get(answeredErrorKey).(error); ok && errors.Is(err, answered) {
+		return
+	}
+	_ = c.ErrorHandler(c, err)
+	c.Set(answeredErrorKey, err)
 }
 
 // Set stores a value for the lifetime of the request.
@@ -146,6 +170,7 @@ func (c *Context) Status(code int) *Context {
 
 // JSON writes v as an application/json response body.
 func (c *Context) JSON(v any) error {
+	c.RequestCtx.Response.ResetBody()
 	c.RequestCtx.SetContentType("application/json")
 	if c.Codec != nil && c.Codec.Marshal != nil {
 		b, err := c.Codec.Marshal(v)

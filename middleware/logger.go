@@ -51,6 +51,7 @@ func Logger(cfg ...LoggerConfig) core.Middleware {
 			}()
 			err = next(c)
 			done = true
+			c.AnswerError(err)
 			logRequest(c, conf, skipPaths, colors, c.RequestCtx.Response.StatusCode(), time.Since(start))
 			return err
 		}

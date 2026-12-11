@@ -11,22 +11,31 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- **`Context.AnswerError(err)`** writes the response for an error now, through
+  the app's error handler, so middleware that reports a request's status can
+  see the status the client gets. Each error is answered once: an error that was
+  already answered, or one wrapping it with `%w`, is left alone, by the router
+  too. `Context.ErrorHandler` holds the handler; the router sets it.
+
 ### Changed
 
-- **An error returned by a route's handler is answered right away**, inside the
-  route's middleware rather than after all of it. The error still travels up the
-  chain unchanged, so middleware that checks `err` keeps working, and the router
-  does not answer it a second time; `ErrorHandler` still runs once. An error that
-  a middleware creates itself (not one it passes on or wraps with `%w`) is still
-  answered last, as before.
+- **`Context.JSON` replaces the response body** instead of appending to it.
+  Calling it twice, for example in a middleware that turns an error into its own
+  response after something else had written one, sent both documents back to
+  back, which no client can parse.
 
 ### Fixed
 
-- **`Logger` and `Prometheus` recorded 200 for a request whose handler returned
-  an error.** The router turned the error into its 500 (or 422, 400, or whatever
-  `ErrorHandler` chose) only after every middleware had finished, so both read
+- **`Logger` and `Prometheus` recorded 200 for a request that failed with an
+  error.** The router turned the error into its 500 (or 422, 400, or whatever
+  `ErrorHandler` chose) only after every middleware had returned, so both read
   the status before it was set: the client got a 500, the log said 200 at INFO,
-  and `http_requests_total` counted a 200.
+  and `http_requests_total` counted a 200. Both now call `AnswerError` when an
+  error reaches them, whether a handler or a middleware returned it. Register
+  them before (outside) middleware that turns errors into responses of its own,
+  or they answer the error first.
 - **`Timeout` dropped values a handler stored with `Set`** when the request had
   no locals before it, because the handler ran on a copy of the context.
 - **`Logger` and `Prometheus` missed requests whose handler panicked.** The

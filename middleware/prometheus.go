@@ -85,6 +85,7 @@ func (p *Prometheus) Middleware() core.Middleware {
 			}()
 			err = next(c)
 			done = true
+			c.AnswerError(err)
 			return err
 		}
 	}
