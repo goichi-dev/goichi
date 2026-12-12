@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.18.0] - 2026-12-12
+
 ### Added
 
 - `CORSConfig.AllowCredentials` and `CORSConfig.AllowOriginFunc`. Credentials
@@ -912,7 +914,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.18.0
 [0.17.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.17.0
 [0.16.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.16.0
 [0.15.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.15.1
