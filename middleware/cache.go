@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/valyala/fasthttp"
 )
 
 var (
@@ -103,7 +104,7 @@ type CacheConfig struct {
 // BasicAuth, is never served from or stored in the cache, since its response may
 // belong to one user; authentication of your own says so with
 // Context.SetPrivate. A response is not
-// stored when it sets a cookie, carries Cache-Control no-store, private or
+// stored when it is part of a file, as a request with Range asks for, sets a cookie, carries Cache-Control no-store, private or
 // no-cache, has a Content-Encoding, is streamed, or adds a Vary header; place
 // Compress and CORS outside Cache so they run on every response. Once
 // MaxEntries or MaxBytes is reached, new responses are not stored until
@@ -149,7 +150,7 @@ func Cache(cfg CacheConfig) core.Middleware {
 		return func(c *core.Context) error {
 			req := &c.RequestCtx.Request.Header
 			if !allowed[string(c.RequestCtx.Method())] || c.Private() ||
-				len(req.Peek("Authorization")) > 0 || len(req.Peek("Cookie")) > 0 {
+				len(req.Peek("Authorization")) > 0 || len(req.Peek("Cookie")) > 0 || len(req.Peek("Range")) > 0 {
 				return next(c)
 			}
 
@@ -167,14 +168,14 @@ func Cache(cfg CacheConfig) core.Middleware {
 			}
 
 			res.Header.Set("X-Cache", "MISS")
-			varyBefore := len(res.Header.Peek("Vary"))
+			varyBefore := varySize(&res.Header)
 			if err := next(c); err != nil {
 				return err
 			}
 
 			status := res.StatusCode()
 			if status < 200 || status >= 300 || res.IsBodyStream() || c.Private() ||
-				len(res.Header.Peek("Vary")) != varyBefore ||
+				status == core.StatusPartialContent || varySize(&res.Header) != varyBefore ||
 				len(res.Header.Peek("Content-Encoding")) > 0 ||
 				len(res.Header.Peek("Set-Cookie")) > 0 ||
 				noStore(res.Header.Peek("Cache-Control")) {
@@ -189,6 +190,13 @@ func Cache(cfg CacheConfig) core.Middleware {
 			return nil
 		}
 	}
+}
+
+func varySize(h *fasthttp.ResponseHeader) (n int) {
+	for _, v := range h.PeekAll("Vary") {
+		n += len(v) + 1
+	}
+	return n
 }
 
 func noStore(cc []byte) bool {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 )
 
 const (
@@ -270,7 +271,7 @@ func (s *sharedCounter) add(ctx context.Context, key limitKey) (int64, time.Dura
 		a.err = fmt.Errorf("the store counted %d", a.count)
 	}
 	if s.retry.Swap(time.Now().Add(storeRetry).UnixNano()) == 0 {
-		log.Printf("[ERROR] rate limit %q: the store failed, this instance counts alone: %v", s.cfg.Name, a.err)
+		log.Printf("[ERROR] rate limit %q: the store failed, this instance counts alone: %v", s.cfg.Name, logtext.Value(a.err))
 	}
 	return s.local.add(key)
 }

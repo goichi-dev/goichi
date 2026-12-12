@@ -151,6 +151,9 @@ func (cs *ConnectServer) Stop(ctx context.Context) error {
 	return err
 }
 
+// IsEnabled reports whether Enabled is set in the configuration.
+func (cs *ConnectServer) IsEnabled() bool { return cs.config.Enabled }
+
 func (cs *ConnectServer) IsRunning() bool {
 	cs.mu.RLock()
 	defer cs.mu.RUnlock()

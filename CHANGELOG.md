@@ -30,7 +30,6 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   listed is answered 404, so a client cannot steer the proxy to another address.
   `Proxy.SetUpstream` and `RemoveUpstream` change the list while it runs.
 - `proxy.Config.PreserveHost` sends the inbound `Host` upstream.
-
 - `Context.SetPrivate` marks an answer as meant for one client, so `Cache` leaves
   it alone. Call it in authentication of your own; `JWT`, `KeyAuth` and
   `BasicAuth` do.
@@ -54,17 +53,65 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   be left out was shown in the docs. A docs page without a scheme of its own
   takes `Config.Security`.
 - The proxy answers 504 instead of 502 when the upstream does not answer in time.
+- `proxy.Config.WebSocket` passes on upgrades to WebSocket only. Any other, such
+  as h2c, is forwarded as a plain request.
+- `proxy.Config.StripPrefix` matches whole path segments: `/api` turned
+  `/apiadmin` into `/admin`.
+- A WebSocket, GraphQL, MCP or Connect server whose `Enabled` is not set is no
+  longer served on the shared port.
+- Over the limit of 512 connections to one upstream, a request to the proxy waits
+  for a free one until `Timeout` instead of being answered 502 at once.
 
 ### Removed
 
 - `MQTTConfig.BrokerPath` and `PersistencePath`, which never did anything.
+- The WebSocket transport of `GraphQLServer`. It never answered a handshake, and
+  the client's connection was held until it left.
 
 ### Fixed
 
+- **A proxied WebSocket upgrade could be sent with the headers of another client**,
+  `Cookie` and `Authorization` included, when several arrived at the same moment:
+  with `proxy.Config.WebSocket` the upstream then took one user for another. Every
+  version with that option has this; update if you use it.
 - **`middleware.Cache` gave one caller's answer to another** on routes behind
   `KeyAuth`, or behind `JWT` with a token from another header than
   `Authorization`. Only requests with `Authorization` or a cookie were left out.
   With `Methods` including POST, requests with different bodies shared an answer.
+- **A client could reach any path of an upstream through a proxied WebSocket
+  route.** With `proxy.Config.WebSocket`, bytes were piped both ways even when the
+  upstream had refused the upgrade, so further requests on that connection went
+  past the routes and middleware in front of the proxy. Now only an accepted
+  upgrade is piped; any other answer is sent back like a plain one.
+- **A client sending `Range` could spoil the cache for everyone.** `Cache` stored
+  the partial answer (206) of a proxied upstream and served it as the whole file.
+- **An app serving HTTPS could not proxy to an `http` upstream**: the proxy spoke
+  TLS to every target once the client had.
+- Headers set by middleware in front of the proxy or of `Timeout` were lost,
+  among them `SecurityHeaders`, CORS and the rate limit headers. They now stay
+  unless the upstream sends the same one.
+- Behind `Timeout`, a request over HTTPS looked like plain HTTP: cookies were not
+  marked `Secure`, and the proxy sent `X-Forwarded-Proto: http`.
+- The proxy answered 502 to a POST, and `httpclient` failed one, when the server
+  had closed the idle connection it was sent on, as many do after 5 seconds. A
+  connection idle for a second is now checked, and replaced before anything is
+  sent.
+- `proxy.Config.MaxRetries` often tried the same target again, and did not cover
+  WebSocket upgrades.
+- The proxy could not connect to an upstream on IPv6, and answered 502 when an
+  upstream sent more than 4 KB of headers. The limit is now 16 KB.
+- The proxy added `User-Agent: fasthttp` to a request without one, and
+  `Content-Type: text/plain` to an answer without one.
+- `TCPProxy` without health checks gave up on a target for good after one failed
+  connection. `IdleTimeout` cut a transfer that went one way only, and an error
+  from a data hook left the connection half open.
+- `Compress` compressed parts of a file (206), which spoiled them, and kept the
+  strong `ETag` of the plain body. `ETag` gave a HEAD request the tag of an empty
+  body when it came from a proxy.
+- **Stopping the MQTT broker hung for good** when a client sent its CONNECT at that
+  moment, and took up to 10 seconds for one that said nothing. `GRPCServer.Stop`
+  ignored its context for up to two minutes for such a client. Both now close it,
+  and a gRPC client gets 10 seconds to introduce itself.
 - **One GraphQL request could keep a CPU busy for more than 20 seconds**: the time to validate a
   query grew with the square of its number of fields, before any limit applied.
 - **Five bytes made the MQTT broker allocate 256 MB** for a client that had not

@@ -293,6 +293,9 @@ func (hs *HTTPServer) Stop(ctx context.Context) error {
 	return err
 }
 
+// IsEnabled reports whether Enabled is set in the configuration.
+func (hs *HTTPServer) IsEnabled() bool { return hs.config.Enabled }
+
 func (hs *HTTPServer) IsRunning() bool {
 	hs.mu.RLock()
 	defer hs.mu.RUnlock()

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -16,10 +17,14 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-// isUpgrade reports whether the request asks to switch protocols, which covers
-// WebSocket and any other Upgrade-based protocol.
+const (
+	maxInterim = 5
+	maxHeader  = 16 << 10
+)
+
+// isUpgrade reports whether the request asks to switch to WebSocket.
 func isUpgrade(req *fasthttp.Request) bool {
-	if len(req.Header.Peek("Upgrade")) == 0 {
+	if !req.Header.IsGet() || !strings.EqualFold(string(req.Header.Peek("Upgrade")), "websocket") {
 		return false
 	}
 	for _, tok := range connectionTokens(string(req.Header.Peek("Connection"))) {
@@ -30,26 +35,37 @@ func isUpgrade(req *fasthttp.Request) bool {
 	return false
 }
 
-// doUpgrade forwards an Upgrade request by dialing the upstream, replaying the
-// handshake, and then piping raw bytes in both directions for the lifetime of
-// the connection.
+// doUpgrade forwards a WebSocket upgrade by dialing the upstream and replaying
+// the handshake. Only when the upstream answers 101 does it pipe raw bytes in
+// both directions: after any other answer the upstream still speaks HTTP, and a
+// pipe would carry further requests past the middleware in front of the proxy.
 func (p *Proxy) doUpgrade(c *core.Context, up *upstream) error {
 	ctx := c.RequestCtx
 	if detached.Is(c.Context()) {
 		return errors.New("proxy: the Timeout middleware cannot wrap a route that proxies WebSocket")
 	}
 
-	target := up.bal.Pick(c.ClientIP().String())
-	if target == nil {
-		return p.fail(c, ErrNoTarget)
+	target, server, err := p.dialUpgrade(c, up)
+	if err != nil {
+		return p.fail(c, err)
 	}
+	handedOver := false
+	release := func() {
+		target.active.Add(-1)
+		_ = server.Close()
+	}
+	defer func() {
+		if !handedOver {
+			release()
+		}
+	}()
 
 	// Build the handshake to replay upstream. Hop-by-hop headers are dropped
 	// except Connection/Upgrade, which are exactly what this request is for.
 	req := fasthttp.AcquireRequest()
 	ctx.Request.CopyTo(req)
 	p.setForwardHeaders(c, req)
-	addr, secure, base := dialTarget(target.URL)
+	_, _, base := dialTarget(target.URL)
 	req.SetRequestURI(base + p.rewritePath(string(ctx.Path())))
 	if q := ctx.URI().QueryString(); len(q) > 0 {
 		req.SetRequestURI(string(req.RequestURI()) + "?" + string(q))
@@ -63,48 +79,35 @@ func (p *Proxy) doUpgrade(c *core.Context, up *upstream) error {
 		p.cfg.ModifyRequest(c, req)
 	}
 
-	handshake := req.Header.Header()
+	handshake := bytes.Clone(req.Header.Header())
 	fasthttp.ReleaseRequest(req)
 
-	target.active.Add(1)
-	server, err := dialUpstream(addr, secure, p.cfg.TLSConfig, p.cfg.Timeout)
-	if err != nil {
-		target.active.Add(-1)
+	br := bufio.NewReaderSize(server, maxHeader)
+	res := fasthttp.AcquireResponse()
+	defer fasthttp.ReleaseResponse(res)
+	_ = server.SetDeadline(time.Now().Add(p.cfg.Timeout))
+	if err := p.shakeHands(server, br, handshake, res); err != nil {
 		return p.fail(c, err)
 	}
+	if res.StatusCode() != fasthttp.StatusSwitchingProtocols {
+		p.answer(c, res)
+		return nil
+	}
+	keepHeaders(&res.Header, &ctx.Response.Header)
+	// The reader may hold bytes that came right after the header.
+	early, _ := br.Peek(br.Buffered())
+	accepted := append(bytes.Clone(res.Header.Header()), early...)
 
 	// Hijack runs after the handler returns, once fasthttp hands over the raw
 	// connection. Everything below happens on that connection, not on ctx.
+	handedOver = true
 	ctx.HijackSetNoResponse(true)
 	ctx.Hijack(func(client net.Conn) {
-		defer target.active.Add(-1)
-		defer server.Close()
+		defer release()
 
-		deadline := time.Now().Add(p.cfg.Timeout)
-		_ = server.SetDeadline(deadline)
-		_ = client.SetDeadline(deadline)
-		if _, err := server.Write(handshake); err != nil {
+		_ = client.SetDeadline(time.Now().Add(p.cfg.Timeout))
+		if _, err := client.Write(accepted); err != nil {
 			return
-		}
-
-		// Read the upstream handshake response and relay it verbatim, so the
-		// client sees the real 101 (or the real rejection).
-		br := bufio.NewReader(server)
-		var res fasthttp.Response
-		if err := res.Header.Read(br); err != nil {
-			return
-		}
-		if _, err := client.Write(res.Header.Header()); err != nil {
-			return
-		}
-
-		// Bytes may already sit in the reader's buffer after the header.
-		if n := br.Buffered(); n > 0 {
-			if buf, err := br.Peek(n); err == nil {
-				if _, err := client.Write(buf); err != nil {
-					return
-				}
-			}
 		}
 
 		_ = server.SetDeadline(time.Time{})
@@ -112,6 +115,51 @@ func (p *Proxy) doUpgrade(c *core.Context, up *upstream) error {
 		pipe(client, server)
 	})
 	return nil
+}
+
+// dialUpgrade connects to a target, or to the next one when MaxRetries allows it,
+// and counts the connection as active.
+func (p *Proxy) dialUpgrade(c *core.Context, up *upstream) (*Target, net.Conn, error) {
+	tried := make(map[*Target]bool)
+	lastErr := ErrNoTarget
+	for range p.cfg.MaxRetries + 1 {
+		target := pick(c, up.bal, tried)
+		if target == nil {
+			break
+		}
+		tried[target] = true
+		addr, secure, _ := dialTarget(target.URL)
+		server, err := dialUpstream(addr, secure, p.cfg.TLSConfig, p.cfg.Timeout)
+		if err == nil {
+			target.active.Add(1)
+			return target, server, nil
+		}
+		lastErr = err
+	}
+	return nil, nil, lastErr
+}
+
+// shakeHands sends the handshake and reads the answer: only its header for a 101,
+// whose connection carries on, and the body as well for a refusal.
+func (p *Proxy) shakeHands(server net.Conn, br *bufio.Reader, handshake []byte, res *fasthttp.Response) error {
+	if _, err := server.Write(handshake); err != nil {
+		return err
+	}
+	for range maxInterim {
+		if err := res.Header.Read(br); err != nil {
+			return err
+		}
+		switch status := res.StatusCode(); {
+		case status == fasthttp.StatusSwitchingProtocols:
+			return nil
+		case status == fasthttp.StatusNoContent, status == fasthttp.StatusNotModified:
+			return nil
+		case status >= 200:
+			return res.ReadBody(br, p.cfg.MaxResponseBodySize)
+		}
+		res.Reset()
+	}
+	return errors.New("proxy: too many interim responses")
 }
 
 const tunnelGrace = 5 * time.Second

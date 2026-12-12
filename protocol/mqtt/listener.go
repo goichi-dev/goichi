@@ -14,13 +14,15 @@ import (
 
 // brokerListener hands connections to the broker, which does not bound those
 // that have not sent CONNECT yet: they get netutil.FirstBytes for it, and at
-// most limit connections are open at once.
+// most limit connections are open at once. Stopping closes them too, since the
+// broker waits for them without knowing them.
 type brokerListener struct {
 	id    string
 	ln    net.Listener
 	limit int64
 
 	open   atomic.Int64
+	conns  netutil.Conns
 	closed sync.Once
 	done   chan struct{}
 }
@@ -42,6 +44,10 @@ func (l *brokerListener) Serve(establish listeners.EstablishFn) {
 		func(err error) { log.Printf("[MQTT] Accept error: %v", err) },
 		func(conn net.Conn) {
 			defer conn.Close()
+			if !l.conns.Add(conn) {
+				return
+			}
+			defer l.conns.Remove(conn)
 			defer l.open.Add(-1)
 			if l.open.Add(1) > l.limit {
 				return
@@ -56,5 +62,7 @@ func (l *brokerListener) Close(closeClients listeners.CloseFn) {
 		close(l.done)
 		_ = l.ln.Close()
 		closeClients(l.id)
+		l.conns.Close()
+		l.conns.Wait()
 	})
 }

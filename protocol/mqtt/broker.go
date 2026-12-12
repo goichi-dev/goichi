@@ -96,6 +96,7 @@ type MQTTBroker struct {
 	stopped   bool
 	mu        sync.RWMutex
 	listener  net.Listener
+	serving   *brokerListener
 
 	authVerify middleware.TokenVerifier
 	authLookup string
@@ -220,8 +221,10 @@ func (mb *MQTTBroker) Start(ctx context.Context) error {
 		mb.stopped = false
 	}
 	server := mb.server
+	serving := newBrokerListener(listener, 2*int64(mb.config.MaxConnections))
+	mb.serving = serving
 	mb.mu.Unlock()
-	if err = server.AddListener(newBrokerListener(listener, 2*int64(mb.config.MaxConnections))); err != nil {
+	if err = server.AddListener(serving); err != nil {
 		_ = listener.Close()
 		return err
 	}
@@ -253,16 +256,28 @@ func (mb *MQTTBroker) Start(ctx context.Context) error {
 
 func (mb *MQTTBroker) Stop(ctx context.Context) error {
 	mb.mu.Lock()
-	defer mb.mu.Unlock()
-
 	if !mb.isRunning {
+		mb.mu.Unlock()
 		return nil
 	}
-
-	err := mb.server.Close()
+	server, serving := mb.server, mb.serving
 	mb.isRunning = false
 	mb.stopped = true
 	mb.listener = nil
+	mb.mu.Unlock()
+
+	// The lock is free here: the broker waits for its clients, and one that is
+	// connecting reads the auth state under it.
+	done := make(chan error, 1)
+	go func() { done <- server.Close() }()
+
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+		serving.conns.Close()
+	}
 	log.Printf("[MQTT] Broker stopped")
 	return err
 }

@@ -24,6 +24,7 @@ type GRPCServer struct {
 	isRunning bool
 	mu        sync.RWMutex
 	listener  net.Listener
+	conns     *netutil.Tracked
 
 	RegisterFunc func(*grpc.Server)
 
@@ -114,6 +115,7 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		grpc.MaxRecvMsgSize(gs.config.MaxRecvMsgSize),
 		grpc.MaxSendMsgSize(gs.config.MaxSendMsgSize),
 		grpc.MaxConcurrentStreams(gs.config.MaxConcurrentStreams),
+		grpc.ConnectionTimeout(netutil.FirstBytes),
 	}
 
 	if gs.config.KeepaliveTime > 0 {
@@ -179,12 +181,15 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		addr = "injected listener"
 	}
 
+	conns := netutil.Track(listener)
 	gs.mu.Lock()
 	gs.isRunning = true
+	gs.conns = conns
+	server := gs.server
 	gs.mu.Unlock()
 
 	go func() {
-		if err := gs.server.Serve(listener); err != nil {
+		if err := server.Serve(conns); err != nil {
 			log.Printf("[gRPC] Server error: %v", err)
 		}
 	}()
@@ -200,7 +205,7 @@ func (gs *GRPCServer) Stop(ctx context.Context) error {
 		return nil
 	}
 	gs.isRunning = false
-	server := gs.server
+	server, conns := gs.server, gs.conns
 	gs.listener = nil
 	gs.mu.Unlock()
 
@@ -215,6 +220,8 @@ func (gs *GRPCServer) Stop(ctx context.Context) error {
 	case <-done:
 	case <-ctx.Done():
 		err = ctx.Err()
+		// The server waits for the handshake of a client it has not heard from yet.
+		conns.CloseConns()
 		server.Stop()
 	}
 	log.Printf("[gRPC] Server stopped")

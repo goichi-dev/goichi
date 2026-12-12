@@ -124,10 +124,10 @@ func (gs *GraphQLServer) buildGQLHandler() fasthttp.RequestHandler {
 }
 
 // newServer is handler.NewDefaultServer with bounds on what a query may cost
-// before it is known to be valid.
+// before it is known to be valid, and without WebSocket: its handshake does not
+// get through fasthttpadaptor, so the client would wait forever.
 func newServer(schema gql.ExecutableSchema) *handler.Server {
 	srv := handler.New(schema)
-	srv.AddTransport(transport.Websocket{KeepAlivePingInterval: 10 * time.Second})
 	srv.AddTransport(transport.Options{})
 	srv.AddTransport(transport.GET{})
 	srv.AddTransport(transport.POST{})
@@ -307,6 +307,9 @@ func (gs *GraphQLServer) Stop(ctx context.Context) error {
 	log.Printf("[GraphQL] Server stopped")
 	return err
 }
+
+// IsEnabled reports whether Enabled is set in the configuration.
+func (gs *GraphQLServer) IsEnabled() bool { return gs.config.Enabled }
 
 func (gs *GraphQLServer) IsRunning() bool {
 	gs.mu.RLock()

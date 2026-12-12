@@ -82,7 +82,9 @@ func (b *Balancer) Targets() []*Target {
 
 // Pick returns a healthy target, or nil when every target is down. key is the
 // client identity used by IPHash and ignored by the other algorithms.
-func (b *Balancer) Pick(key string) *Target {
+func (b *Balancer) Pick(key string) *Target { return b.pick(key, nil) }
+
+func (b *Balancer) pick(key string, tried map[*Target]bool) *Target {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -90,7 +92,7 @@ func (b *Balancer) Pick(key string) *Target {
 	// pool is small, so this is cheaper than tracking smooth-weighted state.
 	pool := make([]*Target, 0, len(b.targets))
 	for _, t := range b.targets {
-		if !t.healthy.Load() {
+		if !t.healthy.Load() || tried[t] {
 			continue
 		}
 		for i := 0; i < t.weight(); i++ {

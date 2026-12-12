@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/reuse"
 	"github.com/valyala/fasthttp"
 )
 
@@ -191,14 +192,14 @@ func New(cfg Config) *Client {
 		MaxIdemponentCallAttempts: 2,
 		MaxResponseBodySize:       cfg.MaxResponseSize,
 		ReadBufferSize:            headerLimit,
-		DialTimeout: func(addr string, timeout time.Duration) (net.Conn, error) {
+		ConfigureClient: reuse.Configure(func(addr string, timeout time.Duration) (net.Conn, error) {
 			if timeout <= 0 || timeout > cfg.Timeout {
 				timeout = cfg.Timeout
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			return c.dial.dial(ctx, "tcp", addr)
-		},
+		}),
 	}
 	return c
 }
@@ -230,7 +231,9 @@ func (c *Client) CloseIdle() {
 // ErrRedirect or, for a request out of time, context.DeadlineExceeded.
 //
 // A GET, HEAD or PUT is sent again once when the connection breaks before the
-// answer starts; any other method never is.
+// answer starts; any other method never is. With HTTP2, net/http decides: a GET,
+// HEAD, OPTIONS or TRACE without a body, or a request without one that carries an
+// Idempotency-Key header.
 func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
 	h, err := prepare(req)
 	if err != nil {

@@ -504,8 +504,12 @@ A name that is not listed is answered 404, so a client can only reach what the a
 listed. Whether this client may use that upstream is for the app to check, in a
 middleware in front of the proxy.
 
-Set `WebSocket: true` to pass `Upgrade` requests straight through to the
-upstream, connection and all.
+Set `WebSocket: true` to pass WebSocket upgrades on. Once the upstream accepts
+one, the connection belongs to the two of them.
+
+Headers set by middleware in front of the proxy are kept, unless the upstream
+sends the same one. The upstream gets the decoded, cleaned path the middleware
+saw, so `%2F` arrives as `/`, and a multipart form is written anew.
 
 The upstream believes those headers because the proxy sent them, so a client
 must not be able to set them. Unless a request comes from one of
