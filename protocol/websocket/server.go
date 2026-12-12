@@ -383,6 +383,9 @@ func (ws *WebSocketServer) Stop(ctx context.Context) error {
 	return err
 }
 
+// IsEnabled reports whether Enabled is set in the configuration.
+func (ws *WebSocketServer) IsEnabled() bool { return ws.config.Enabled }
+
 func (ws *WebSocketServer) IsRunning() bool {
 	ws.mu.RLock()
 	defer ws.mu.RUnlock()

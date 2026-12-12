@@ -14,7 +14,8 @@ var etagTable = crc32.MakeTable(crc32.Castagnoli)
 // responses that have none, and answers 304 Not Modified with an empty body
 // when the request's If-None-Match already holds it. The tag is weak because
 // Compress may change the bytes on the wire without changing the content.
-// Streamed bodies are left alone.
+// Streamed bodies are left alone, and so is an answer to HEAD written without the
+// body, whose tag would not be the one GET gets.
 func ETag() core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
@@ -33,6 +34,9 @@ func ETag() core.Middleware {
 			tag := res.Header.Peek("ETag")
 			if len(tag) == 0 {
 				body := res.Body()
+				if len(body) == 0 && c.RequestCtx.IsHead() {
+					return nil
+				}
 				var arr [32]byte
 				buf := append(arr[:0], `W/"`...)
 				buf = strconv.AppendInt(buf, int64(len(body)), 36)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -165,8 +166,8 @@ func (p *TCPProxy) GetInfo() string {
 // GetPaths returns nil: a TCP proxy owns a port, not HTTP paths.
 func (p *TCPProxy) GetPaths() []string { return nil }
 
-// SetListener injects a listener, letting the proxy share the main port under
-// cmux port multiplexing instead of binding its own.
+// SetListener makes the next Start serve ln instead of opening a port, with TLS
+// when certificate files are set. Stop closes it.
 func (p *TCPProxy) SetListener(ln net.Listener) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -311,7 +312,9 @@ func (p *TCPProxy) handle(ctx context.Context, client net.Conn) {
 
 	upstream, err := dialUpstream(target.URL, p.config.UpstreamTLS != nil, p.config.UpstreamTLS, p.config.DialTimeout)
 	if err != nil {
-		target.healthy.Store(false)
+		if p.config.HealthCheck.Enable {
+			target.healthy.Store(false)
+		}
 		p.reportErr(tc, fmt.Errorf("dial %s: %w", target.URL, err))
 		return
 	}
@@ -345,27 +348,32 @@ func (p *TCPProxy) handle(ctx context.Context, client net.Conn) {
 func (p *TCPProxy) relay(tc *TCPConn, client, upstream net.Conn) (sent, received int64) {
 	var wg sync.WaitGroup
 	wg.Add(2)
+	var last atomic.Int64
+	last.Store(time.Now().UnixNano())
+	finish := func(dst net.Conn, err error) {
+		if err == nil {
+			closeWrite(dst)
+			return
+		}
+		_ = client.Close()
+		_ = upstream.Close()
+		p.reportErr(tc, err)
+	}
 
 	// Each goroutine owns one counter and wg.Wait happens-before the read, so
 	// the plain assignments below are race-free.
 	go func() {
 		defer wg.Done()
-		n, err := p.copy(tc, upstream, client, p.config.OnClientData)
+		n, err := p.copy(tc, upstream, client, &last, p.config.OnClientData)
 		sent = n
-		if err != nil {
-			p.reportErr(tc, err)
-		}
-		closeWrite(upstream)
+		finish(upstream, err)
 	}()
 
 	go func() {
 		defer wg.Done()
-		n, err := p.copy(tc, client, upstream, p.config.OnUpstreamData)
+		n, err := p.copy(tc, client, upstream, &last, p.config.OnUpstreamData)
 		received = n
-		if err != nil {
-			p.reportErr(tc, err)
-		}
-		closeWrite(client)
+		finish(client, err)
 	}()
 
 	wg.Wait()
@@ -373,18 +381,27 @@ func (p *TCPProxy) relay(tc *TCPConn, client, upstream net.Conn) (sent, received
 }
 
 // copy moves bytes from src to dst, passing each chunk through hook when set.
-// A hook returning no bytes drops the chunk without closing the connection.
-func (p *TCPProxy) copy(tc *TCPConn, dst, src net.Conn, hook func(*TCPConn, []byte) ([]byte, error)) (int64, error) {
+// A hook returning no bytes drops the chunk without closing the connection. last
+// is when either direction last carried a byte, since only a connection silent
+// both ways is idle.
+func (p *TCPProxy) copy(tc *TCPConn, dst, src net.Conn, last *atomic.Int64, hook func(*TCPConn, []byte) ([]byte, error)) (int64, error) {
 	buf := make([]byte, 32*1024)
 	var total int64
+	idle := p.config.IdleTimeout
 
 	for {
-		if p.config.IdleTimeout > 0 {
-			_ = src.SetReadDeadline(time.Now().Add(p.config.IdleTimeout))
+		if idle > 0 {
+			_ = src.SetReadDeadline(time.Unix(0, last.Load()).Add(idle))
 		}
 
 		n, readErr := src.Read(buf)
+		if n == 0 && idle > 0 && errors.Is(readErr, os.ErrDeadlineExceeded) && time.Since(time.Unix(0, last.Load())) < idle {
+			continue
+		}
 		if n > 0 {
+			if idle > 0 {
+				last.Store(time.Now().UnixNano())
+			}
 			chunk := buf[:n]
 			if hook != nil {
 				out, err := p.runHook(hook, tc, chunk)
@@ -394,8 +411,8 @@ func (p *TCPProxy) copy(tc *TCPConn, dst, src net.Conn, hook func(*TCPConn, []by
 				chunk = out
 			}
 			if len(chunk) > 0 {
-				if p.config.IdleTimeout > 0 {
-					_ = dst.SetWriteDeadline(time.Now().Add(p.config.IdleTimeout))
+				if idle > 0 {
+					_ = dst.SetWriteDeadline(time.Now().Add(idle))
 				}
 				written, writeErr := dst.Write(chunk)
 				total += int64(written)

@@ -56,8 +56,11 @@ func Timeout(d time.Duration) core.Middleware {
 			var settled atomic.Bool
 
 			// Snapshot the request so the goroutine never touches the shared ctx.
-			var reqCopy fasthttp.Request
-			c.RequestCtx.Request.CopyTo(&reqCopy)
+			sub := new(fasthttp.RequestCtx)
+			sub.Init2(c.RequestCtx.Conn(), log.Default(), true)
+			sub.SetRemoteAddr(c.RequestCtx.RemoteAddr())
+			c.RequestCtx.Request.CopyTo(&sub.Request)
+			c.RequestCtx.Response.CopyTo(&sub.Response)
 
 			base := context.Background()
 			if _, ok := c.Context().(*fasthttp.RequestCtx); !ok {
@@ -70,8 +73,6 @@ func Timeout(d time.Duration) core.Middleware {
 			subCtx.Params = slices.Clone(c.Params)
 			subCtx.Locals = maps.Clone(c.Locals)
 			subCtx.SetContext(detached.With(ctx))
-			sub := new(fasthttp.RequestCtx)
-			sub.Init(&reqCopy, c.RequestCtx.RemoteAddr(), nil)
 			subCtx.RequestCtx = sub
 			go func() {
 				defer func() {

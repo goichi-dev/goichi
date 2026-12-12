@@ -15,6 +15,7 @@ import (
 
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/reuse"
 	"github.com/valyala/fasthttp"
 )
 
@@ -66,7 +67,8 @@ type Config struct {
 	Upstreams map[string][]*Target
 	// Balancer selects a target per request. Default RoundRobin.
 	Balancer Algorithm
-	// StripPrefix is removed from the path before forwarding ("/api/v1").
+	// StripPrefix is removed from the path before forwarding ("/api/v1"). It
+	// matches whole segments: "/api" leaves "/apis" alone.
 	StripPrefix string
 	// AddPrefix is prepended to the path after StripPrefix is applied.
 	AddPrefix string
@@ -90,8 +92,10 @@ type Config struct {
 	HealthCheck HealthCheck
 	// TLSConfig is used for https upstreams.
 	TLSConfig *tls.Config
-	// WebSocket enables transparent passthrough of Upgrade requests: the
-	// connection is hijacked and bytes are piped both ways.
+	// WebSocket passes WebSocket upgrades on: once the upstream has accepted one,
+	// bytes are piped both ways. An upgrade to any other protocol, such as h2c, is
+	// forwarded as a plain request, since it would let the client send requests
+	// past the routes and middleware in front of the proxy.
 	WebSocket bool
 	// ModifyRequest can adjust the outgoing request before it is sent.
 	ModifyRequest func(c *core.Context, req *fasthttp.Request)
@@ -158,10 +162,14 @@ func NewProxy(cfg Config) *Proxy {
 		ReadTimeout:         cfg.Timeout,
 		WriteTimeout:        cfg.Timeout,
 		MaxResponseBodySize: cfg.MaxResponseBodySize,
+		MaxConnWaitTimeout:  cfg.Timeout,
+		ReadBufferSize:      maxHeader,
 		TLSConfig:           cfg.TLSConfig,
 		// The proxy rewrites the request URI itself, so fasthttp must not
 		// normalize the path again and change what the client sent.
-		DisablePathNormalizing: true,
+		DisablePathNormalizing:   true,
+		NoDefaultUserAgentHeader: true,
+		ConfigureClient:          reuse.Configure(fasthttp.DialDualStackTimeout),
 	}
 
 	p := &Proxy{cfg: cfg, client: client}
@@ -253,8 +261,12 @@ func (p *Proxy) Do(c *core.Context) error {
 
 	// Copy rather than mutate the inbound request: it is still needed for
 	// logging and error handling after the proxy returns, and hop-by-hop
-	// headers must be stripped from the copy only.
-	ctx.Request.CopyTo(req)
+	// headers must be stripped from the copy only. Request.CopyTo would also copy
+	// that the client came over TLS, and then dial every target with TLS.
+	ctx.Request.Header.CopyTo(&req.Header)
+	if body := ctx.Request.Body(); len(body) > 0 {
+		req.SetBody(body)
+	}
 	stripRequestHopByHop(&req.Header)
 	p.setForwardHeaders(c, req)
 
@@ -291,11 +303,7 @@ func (p *Proxy) Do(c *core.Context) error {
 		target.active.Add(-1)
 
 		if err == nil {
-			stripResponseHopByHop(&res.Header)
-			res.CopyTo(&ctx.Response)
-			if p.cfg.ModifyResponse != nil {
-				p.cfg.ModifyResponse(c, &ctx.Response)
-			}
+			p.answer(c, res)
 			return nil
 		}
 
@@ -310,6 +318,35 @@ func (p *Proxy) Do(c *core.Context) error {
 		lastErr = ErrNoTarget
 	}
 	return p.fail(c, lastErr)
+}
+
+// answer sends the response of an upstream to the client.
+func (p *Proxy) answer(c *core.Context, res *fasthttp.Response) {
+	stripResponseHopByHop(&res.Header)
+	res.Header.SetNoDefaultContentType(true)
+	out := &c.RequestCtx.Response
+	keepHeaders(&res.Header, &out.Header)
+	res.CopyTo(out)
+	if p.cfg.ModifyResponse != nil {
+		p.cfg.ModifyResponse(c, out)
+	}
+}
+
+// keepHeaders adds to an upstream's answer what the middleware in front of the
+// proxy has set, unless the upstream sent the same header.
+func keepHeaders(res, set *fasthttp.ResponseHeader) {
+	for k, v := range set.All() {
+		switch string(k) {
+		case "Content-Type", "Content-Length", "Content-Encoding", "Connection", "Server", "Date":
+			continue
+		case "Set-Cookie", "Vary":
+		default:
+			if len(res.PeekBytes(k)) > 0 {
+				continue
+			}
+		}
+		res.AddBytesKV(k, v)
+	}
 }
 
 // hostHeader is the Host a configuration with Host or PreserveHost sends.
@@ -332,21 +369,7 @@ func canRetry(h *fasthttp.RequestHeader, err error) bool {
 
 // pick chooses a healthy target that has not been tried for this request.
 func pick(c *core.Context, bal *Balancer, tried map[*Target]bool) *Target {
-	pool := bal.Targets()
-	key := c.ClientIP().String()
-
-	// Round robin advances on every Pick, so ask repeatedly until an untried
-	// target comes up, bounded by the pool size.
-	for i := 0; i <= len(pool); i++ {
-		t := bal.Pick(key)
-		if t == nil {
-			return nil
-		}
-		if !tried[t] {
-			return t
-		}
-	}
-	return nil
+	return bal.pick(c.ClientIP().String(), tried)
 }
 
 func (p *Proxy) fail(c *core.Context, err error) error {
@@ -382,8 +405,8 @@ func isTimeout(err error) bool {
 // encodes the result, so the upstream decodes the same path the middleware in
 // front of the proxy saw.
 func (p *Proxy) rewritePath(path string) string {
-	if p.cfg.StripPrefix != "" {
-		path = strings.TrimPrefix(path, p.cfg.StripPrefix)
+	if rest, ok := strings.CutPrefix(path, strings.TrimSuffix(p.cfg.StripPrefix, "/")); ok && (rest == "" || rest[0] == '/') {
+		path = rest
 	}
 	if p.cfg.AddPrefix != "" {
 		path = p.cfg.AddPrefix + path

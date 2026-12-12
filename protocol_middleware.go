@@ -68,7 +68,8 @@ func MiddlewareAsProtocol(m Middleware) ProtocolFastHTTPMiddleware {
 }
 
 func (a *App) registerProtocolHooks(handler protocol.ProtocolHandler) {
-	if a.Config.Server.EnablePortMultiplexing {
+	sw, ok := handler.(protocol.Switchable)
+	if a.Config.Server.EnablePortMultiplexing && (!ok || sw.IsEnabled()) {
 		// If it's an HTTP protocol, mount it on the main router
 		if fa, ok := handler.(protocol.FastHTTPHandlerAware); ok {
 			a.mountProtocol(fa.Handler(), handler.GetPaths())

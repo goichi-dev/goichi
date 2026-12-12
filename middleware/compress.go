@@ -20,7 +20,7 @@ var (
 
 // Compress gzips (or deflates) response bodies of 1 KiB and more when the
 // client accepts it. It leaves alone streamed bodies, bodies that already have
-// a Content-Encoding, and types that are compressed already, such as images
+// a Content-Encoding, parts of a file (206), and types that are compressed already, such as images
 // other than SVG, video, audio and archives. A coding the client lists with
 // q=0 is never used.
 func Compress() core.Middleware {
@@ -30,7 +30,7 @@ func Compress() core.Middleware {
 				return err
 			}
 			res := &c.RequestCtx.Response
-			if res.IsBodyStream() || len(res.Body()) < 1024 ||
+			if res.IsBodyStream() || len(res.Body()) < 1024 || res.StatusCode() == fasthttp.StatusPartialContent ||
 				len(res.Header.Peek("Content-Encoding")) > 0 ||
 				precompressed(res.Header.ContentType()) {
 				return nil
@@ -50,6 +50,9 @@ func Compress() core.Middleware {
 				return nil
 			}
 			res.Header.Set("Content-Encoding", coding)
+			if tag := res.Header.Peek("ETag"); len(tag) > 0 && tag[0] == '"' {
+				res.Header.Set("ETag", "W/"+string(tag))
+			}
 			addVary(&res.Header)
 			return nil
 		}
