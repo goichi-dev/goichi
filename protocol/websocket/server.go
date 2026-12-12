@@ -7,6 +7,7 @@ import (
 	"github.com/fasthttp/websocket"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/guard"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 	"log"
@@ -352,7 +353,7 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 	})
 
 	if err != nil {
-		log.Printf("[WebSocket] Upgrade error: %v", err)
+		log.Printf("[WebSocket] Upgrade error: %v", logtext.Value(err))
 	}
 }
 

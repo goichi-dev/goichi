@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/detached"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 	"log"
 	"maps"
@@ -83,7 +84,7 @@ func Timeout(d time.Duration) core.Middleware {
 						done <- result{panicked: p}
 						return
 					}
-					log.Printf("[PANIC] after the request timed out: %v", p)
+					log.Printf("[PANIC] after the request timed out: %v", logtext.Value(p))
 				}()
 				err := next(&subCtx)
 				done <- result{err: err, sub: sub}

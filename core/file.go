@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 )
 
@@ -113,7 +114,7 @@ func (c *Context) sendFS(fsys fs.FS, name, disposition string) error {
 	f, err := fsys.Open(name)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("[WARN] %s %s: %v", c.RequestCtx.Method(), c.RequestCtx.Path(), err)
+			log.Printf("[WARN] %s %s: %v", c.RequestCtx.Method(), logtext.Safe(c.RequestCtx.Path()), logtext.Value(err))
 		}
 		return c.fileNotFound()
 	}

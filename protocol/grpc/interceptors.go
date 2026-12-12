@@ -9,6 +9,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/goichi-dev/goichi/internal/logtext"
 )
 
 // Logger logs the full method, status code and duration of every unary call.
@@ -60,7 +62,7 @@ func StreamLogger() grpc.StreamServerInterceptor {
 func recoverUnary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[gRPC-PANIC] %s: %v\n%s", info.FullMethod, r, debug.Stack())
+			log.Printf("[gRPC-PANIC] %s: %v\n%s", info.FullMethod, logtext.Value(r), debug.Stack())
 			resp, err = nil, status.Error(codes.Internal, "internal server error")
 		}
 	}()
@@ -70,7 +72,7 @@ func recoverUnary(ctx context.Context, req any, info *grpc.UnaryServerInfo, hand
 func recoverStream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[gRPC-Stream-PANIC] %s: %v\n%s", info.FullMethod, r, debug.Stack())
+			log.Printf("[gRPC-Stream-PANIC] %s: %v\n%s", info.FullMethod, logtext.Value(r), debug.Stack())
 			err = status.Error(codes.Internal, "internal server error")
 		}
 	}()

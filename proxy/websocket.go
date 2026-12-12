@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -32,13 +33,13 @@ func isUpgrade(req *fasthttp.Request) bool {
 // doUpgrade forwards an Upgrade request by dialing the upstream, replaying the
 // handshake, and then piping raw bytes in both directions for the lifetime of
 // the connection.
-func (p *Proxy) doUpgrade(c *core.Context) error {
+func (p *Proxy) doUpgrade(c *core.Context, up *upstream) error {
 	ctx := c.RequestCtx
 	if detached.Is(c.Context()) {
 		return errors.New("proxy: the Timeout middleware cannot wrap a route that proxies WebSocket")
 	}
 
-	target := p.bal.Pick(c.ClientIP().String())
+	target := up.bal.Pick(c.ClientIP().String())
 	if target == nil {
 		return p.fail(c, ErrNoTarget)
 	}
@@ -48,14 +49,15 @@ func (p *Proxy) doUpgrade(c *core.Context) error {
 	req := fasthttp.AcquireRequest()
 	ctx.Request.CopyTo(req)
 	p.setForwardHeaders(c, req)
-	req.SetRequestURI(p.rewritePath(string(ctx.Path())))
+	addr, secure, base := dialTarget(target.URL)
+	req.SetRequestURI(base + p.rewritePath(string(ctx.Path())))
 	if q := ctx.URI().QueryString(); len(q) > 0 {
 		req.SetRequestURI(string(req.RequestURI()) + "?" + string(q))
 	}
 	if p.cfg.Host != "" {
-		req.SetHost(p.cfg.Host)
+		req.Header.SetHost(p.cfg.Host)
 	} else {
-		req.SetHost(string(ctx.Host()))
+		req.Header.SetHost(string(ctx.Host()))
 	}
 	if p.cfg.ModifyRequest != nil {
 		p.cfg.ModifyRequest(c, req)
@@ -64,11 +66,8 @@ func (p *Proxy) doUpgrade(c *core.Context) error {
 	handshake := req.Header.Header()
 	fasthttp.ReleaseRequest(req)
 
-	secure := strings.HasPrefix(target.URL, "https://")
-	addr := hostPort(target.URL)
-
 	target.active.Add(1)
-	upstream, err := dialUpstream(addr, secure, p.cfg.TLSConfig, p.cfg.Timeout)
+	server, err := dialUpstream(addr, secure, p.cfg.TLSConfig, p.cfg.Timeout)
 	if err != nil {
 		target.active.Add(-1)
 		return p.fail(c, err)
@@ -79,18 +78,18 @@ func (p *Proxy) doUpgrade(c *core.Context) error {
 	ctx.HijackSetNoResponse(true)
 	ctx.Hijack(func(client net.Conn) {
 		defer target.active.Add(-1)
-		defer upstream.Close()
+		defer server.Close()
 
 		deadline := time.Now().Add(p.cfg.Timeout)
-		_ = upstream.SetDeadline(deadline)
+		_ = server.SetDeadline(deadline)
 		_ = client.SetDeadline(deadline)
-		if _, err := upstream.Write(handshake); err != nil {
+		if _, err := server.Write(handshake); err != nil {
 			return
 		}
 
 		// Read the upstream handshake response and relay it verbatim, so the
 		// client sees the real 101 (or the real rejection).
-		br := bufio.NewReader(upstream)
+		br := bufio.NewReader(server)
 		var res fasthttp.Response
 		if err := res.Header.Read(br); err != nil {
 			return
@@ -108,14 +107,33 @@ func (p *Proxy) doUpgrade(c *core.Context) error {
 			}
 		}
 
-		_ = upstream.SetDeadline(time.Time{})
+		_ = server.SetDeadline(time.Time{})
 		_ = client.SetDeadline(time.Time{})
-		pipe(client, upstream)
+		pipe(client, server)
 	})
 	return nil
 }
 
 const tunnelGrace = 5 * time.Second
+
+// dialTarget splits a target URL into the address to dial, whether to use TLS,
+// and the path in front of every request.
+func dialTarget(target string) (addr string, secure bool, base string) {
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" {
+		return hostPort(target), false, ""
+	}
+	secure = u.Scheme == "https"
+	addr = u.Host
+	if u.Port() == "" {
+		port := "80"
+		if secure {
+			port = "443"
+		}
+		addr = net.JoinHostPort(u.Hostname(), port)
+	}
+	return addr, secure, u.EscapedPath()
+}
 
 // dialUpstream opens a plain or TLS connection to addr.
 func dialUpstream(addr string, secure bool, tlsCfg *tls.Config, timeout time.Duration) (net.Conn, error) {

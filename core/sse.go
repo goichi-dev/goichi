@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/logtext"
 )
 
 const sseHeartbeat = 15 * time.Second
@@ -91,7 +92,7 @@ func (c *Context) SSE(stream func(s *SSEStream) error) error {
 		go s.heartbeat(stop)
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[PANIC] %s %s event stream: %v\n%s", method, path, r, debug.Stack())
+				log.Printf("[PANIC] %s %s event stream: %v\n%s", method, logtext.Safe(path), logtext.Value(r), debug.Stack())
 			}
 			s.close()
 		}()
@@ -99,7 +100,7 @@ func (c *Context) SSE(stream func(s *SSEStream) error) error {
 			return
 		}
 		if err := stream(s); err != nil && !errors.Is(err, errSSEClosed) {
-			log.Printf("[ERROR] %s %s event stream: %v", method, path, err)
+			log.Printf("[ERROR] %s %s event stream: %v", method, logtext.Safe(path), logtext.Value(err))
 		}
 	})
 	return nil

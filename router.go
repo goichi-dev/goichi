@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 )
 
@@ -437,7 +438,7 @@ func (r *Router) handleError(c *Context, err error) {
 		}
 		return
 	}
-	log.Printf("[ERROR] %s %s: %v", ctx.Method(), ctx.Path(), err)
+	log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
 	ctx.SetStatusCode(core.StatusInternalServerError)
 	_ = core.WriteJSONError(ctx, "internal server error")
 }
