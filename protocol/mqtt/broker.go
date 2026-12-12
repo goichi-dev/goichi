@@ -3,7 +3,6 @@ package mqtt
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"fmt"
 	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/internal/netutil"
@@ -16,6 +15,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 // maxPacketHead is what a packet may hold besides the message: the topic and
@@ -84,19 +84,26 @@ type Message struct {
 	ClientID string
 }
 
+type subscription struct {
+	id      int
+	handler mqtt.InlineSubFn
+}
+
 type MQTTBroker struct {
 	config    MQTTConfig
 	server    *mqtt.Server
 	isRunning bool
+	stopped   bool
 	mu        sync.RWMutex
 	listener  net.Listener
 
 	authVerify middleware.TokenVerifier
 	authLookup string
 
-	// subs maps a topic filter to the inline subscription id held by the broker
-	// itself, so a filter can be replaced or removed later.
-	subs   map[string]int
+	// subs maps a topic filter to the inline subscription held by the broker
+	// itself, so a filter can be replaced or removed later, and registered again
+	// when the broker starts again.
+	subs   map[string]subscription
 	subSeq int
 }
 
@@ -147,7 +154,13 @@ func isLoopback(remote string) bool {
 
 func NewMQTTBroker(config MQTTConfig) *MQTTBroker {
 	config.SetDefaults()
+	mb := &MQTTBroker{config: config}
+	mb.server = mb.newServer()
+	return mb
+}
 
+func (mb *MQTTBroker) newServer() *mqtt.Server {
+	config := mb.config
 	limits := mqtt.NewDefaultServerCapabilities()
 	limits.MaximumPacketSize = uint32(min(int64(config.MaxMessageSize)+maxPacketHead, math.MaxUint32))
 	limits.MaximumClients = int64(config.MaxConnections)
@@ -159,17 +172,12 @@ func NewMQTTBroker(config MQTTConfig) *MQTTBroker {
 		InlineClient: true, // Allows us to use Publish/Subscribe directly on the server object
 	})
 
-	mb := &MQTTBroker{
-		config: config,
-		server: server,
-	}
-
 	// Exactly one auth hook governs all connections. It decides at CONNECT time
 	// based on the live auth state (JWT secret vs. AllowAnonymous), so there is
 	// no permissive hook that can override JWT validation.
 	_ = server.AddHook(&authHook{broker: mb}, nil)
 
-	return mb
+	return server
 }
 
 func (mb *MQTTBroker) GetInfo() string {
@@ -197,36 +205,29 @@ func (mb *MQTTBroker) Start(ctx context.Context) error {
 		return nil
 	}
 
-	var listener net.Listener
-	var err error
-	var addr string
-
-	mb.mu.RLock()
-	listener = mb.listener
-	mb.mu.RUnlock()
-
-	if listener == nil {
-		addr = net.JoinHostPort(mb.config.Address, strconv.Itoa(mb.config.Port))
-		listener, err = netutil.Listen(addr, mb.config.TLSCertFile, mb.config.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("mqtt: %w", err)
-		}
-	} else {
-		addr = "injected listener"
-		conf, err := netutil.LoadTLS(mb.config.TLSCertFile, mb.config.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("mqtt tls: %w", err)
-		}
-		if conf != nil {
-			listener = tls.NewListener(listener, conf)
-		}
+	mb.mu.Lock()
+	addr := net.JoinHostPort(mb.config.Address, strconv.Itoa(mb.config.Port))
+	listener, err := netutil.Open(mb.listener, addr, mb.config.TLSCertFile, mb.config.TLSKeyFile)
+	if err != nil {
+		mb.mu.Unlock()
+		return fmt.Errorf("mqtt: %w", err)
 	}
-	if err = mb.server.AddListener(newBrokerListener(listener, 2*int64(mb.config.MaxConnections))); err != nil {
+	if mb.stopped {
+		mb.server = mb.newServer()
+		for topic, sub := range mb.subs {
+			_ = mb.server.Subscribe(topic, sub.id, sub.handler)
+		}
+		mb.stopped = false
+	}
+	server := mb.server
+	mb.mu.Unlock()
+	if err = server.AddListener(newBrokerListener(listener, 2*int64(mb.config.MaxConnections))); err != nil {
+		_ = listener.Close()
 		return err
 	}
 
 	go func() {
-		err := mb.server.Serve()
+		err := server.Serve()
 		if err != nil {
 			log.Printf("[MQTT] Server error: %v", err)
 		}
@@ -260,6 +261,8 @@ func (mb *MQTTBroker) Stop(ctx context.Context) error {
 
 	err := mb.server.Close()
 	mb.isRunning = false
+	mb.stopped = true
+	mb.listener = nil
 	log.Printf("[MQTT] Broker stopped")
 	return err
 }
@@ -271,7 +274,7 @@ func (mb *MQTTBroker) IsRunning() bool {
 }
 
 func (mb *MQTTBroker) Publish(ctx context.Context, topic string, payload []byte, qos byte, retain bool) error {
-	return mb.server.Publish(topic, payload, retain, qos)
+	return mb.current().Publish(topic, payload, retain, qos)
 }
 
 // Subscribe registers a server-side handler for every message published to a
@@ -284,41 +287,51 @@ func (mb *MQTTBroker) Subscribe(topic string, handler func(topic string, payload
 		return fmt.Errorf("mqtt: subscribe %q: handler is nil", topic)
 	}
 
+	deliver := func(_ *mqtt.Client, _ packets.Subscription, pk packets.Packet) {
+		defer guard.Log("MQTT subscriber")
+		handler(pk.TopicName, pk.Payload)
+	}
+
 	mb.mu.Lock()
 	if mb.subs == nil {
-		mb.subs = make(map[string]int)
+		mb.subs = make(map[string]subscription)
 	}
-	id, exists := mb.subs[topic]
+	old, exists := mb.subs[topic]
+	id := old.id
 	if !exists {
 		mb.subSeq++
 		id = mb.subSeq
-		mb.subs[topic] = id
 	}
+	mb.subs[topic] = subscription{id: id, handler: deliver}
+	server := mb.server
 	mb.mu.Unlock()
 
 	if exists {
-		_ = mb.server.Unsubscribe(topic, id)
+		_ = server.Unsubscribe(topic, id)
 	}
-
-	return mb.server.Subscribe(topic, id, func(cl *mqtt.Client, sub packets.Subscription, pk packets.Packet) {
-		defer guard.Log("MQTT subscriber")
-		handler(pk.TopicName, pk.Payload)
-	})
+	return server.Subscribe(topic, id, deliver)
 }
 
 // Unsubscribe removes a handler previously registered with Subscribe.
 func (mb *MQTTBroker) Unsubscribe(topic string) error {
 	mb.mu.Lock()
-	id, ok := mb.subs[topic]
+	sub, ok := mb.subs[topic]
 	delete(mb.subs, topic)
+	server := mb.server
 	mb.mu.Unlock()
 
 	if !ok {
 		return nil
 	}
-	return mb.server.Unsubscribe(topic, id)
+	return server.Unsubscribe(topic, sub.id)
 }
 
 func (mb *MQTTBroker) GetClientCount() int {
-	return int(mb.server.Info.ClientsConnected)
+	return int(atomic.LoadInt64(&mb.current().Info.ClientsConnected))
+}
+
+func (mb *MQTTBroker) current() *mqtt.Server {
+	mb.mu.RLock()
+	defer mb.mu.RUnlock()
+	return mb.server
 }

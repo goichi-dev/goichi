@@ -147,6 +147,7 @@ func (a *App) serveUntilStopped(root, httpLn net.Listener, m cmux.CMux, timeout 
 		if err := a.StartAllProtocols(context.Background()); err != nil {
 			log.Printf("⚠️  Error starting protocols: %v", err)
 		}
+		a.refuseUnserved()
 	}()
 
 	defer func() { _ = root.Close() }()

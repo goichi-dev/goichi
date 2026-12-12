@@ -122,10 +122,14 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		}))
 	}
 
-	if err := netutil.CheckTLS(gs.config.TLSCertFile, gs.config.TLSKeyFile); err != nil {
+	gs.mu.RLock()
+	listener := gs.listener
+	gs.mu.RUnlock()
+	own, err := netutil.OwnTLS(listener, gs.config.TLSCertFile, gs.config.TLSKeyFile)
+	if err != nil {
 		return fmt.Errorf("grpc tls: %w", err)
 	}
-	if gs.config.TLSEnabled() {
+	if own {
 		creds, err := credentials.NewServerTLSFromFile(gs.config.TLSCertFile, gs.config.TLSKeyFile)
 		if err != nil {
 			return fmt.Errorf("grpc tls: %w", err)
@@ -164,14 +168,7 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		gs.RegisterFunc(gs.server)
 	}
 
-	var listener net.Listener
-	var err error
 	var addr string
-
-	gs.mu.RLock()
-	listener = gs.listener
-	gs.mu.RUnlock()
-
 	if listener == nil {
 		addr = net.JoinHostPort(gs.config.Address, strconv.Itoa(gs.config.Port))
 		listener, err = net.Listen("tcp", addr)
@@ -204,6 +201,7 @@ func (gs *GRPCServer) Stop(ctx context.Context) error {
 	}
 	gs.isRunning = false
 	server := gs.server
+	gs.listener = nil
 	gs.mu.Unlock()
 
 	done := make(chan struct{})

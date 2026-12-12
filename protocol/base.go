@@ -25,7 +25,9 @@ type ProtocolHandler interface {
 	// GetPaths returns the HTTP paths handled by this protocol (if applicable)
 	GetPaths() []string
 
-	// SetListener injects a listener for the protocol
+	// SetListener makes the next Start serve ln instead of opening a port. With
+	// TLS files set the protocol encrypts it, so ln must be a plain listener.
+	// Stop closes it.
 	SetListener(ln net.Listener)
 }
 
@@ -38,7 +40,8 @@ type ProtocolConfig struct {
 	// / grpcs / mqtts / secure MCP). Set both, or neither for plaintext (e.g.
 	// when TLS is terminated by an upstream reverse proxy): Start refuses one
 	// without the other. A port shared through EnablePortMultiplexing gets its
-	// TLS from ServerConfig instead.
+	// TLS from ServerConfig instead, and a protocol with files of its own does
+	// not start on a shared port in clear text.
 	TLSCertFile string
 	TLSKeyFile  string
 }

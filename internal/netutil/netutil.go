@@ -58,6 +58,47 @@ func Listen(addr, certFile, keyFile string) (net.Listener, error) {
 	return tls.NewListener(ln, conf), nil
 }
 
+// Shared marks the part of a shared port that belongs to one protocol. TLS tells
+// whether the port is encrypted already.
+type Shared struct {
+	net.Listener
+	TLS bool
+}
+
+// OwnTLS reports whether a protocol has to encrypt ln itself, with its own
+// files. ln may be nil. Files on a shared port in clear text are an error,
+// since the protocol would be served without the TLS it was configured for.
+func OwnTLS(ln net.Listener, certFile, keyFile string) (bool, error) {
+	if err := CheckTLS(certFile, keyFile); err != nil || certFile == "" {
+		return false, err
+	}
+	shared, ok := ln.(*Shared)
+	if ok && !shared.TLS {
+		return false, errors.New("TLSCertFile is set, but the shared port is not encrypted: set ServerConfig.TLSCertFile")
+	}
+	return !ok, nil
+}
+
+// Open returns what a protocol serves on: the listener it was given, or else a
+// new one on addr, with TLS when both files are set.
+func Open(given net.Listener, addr, certFile, keyFile string) (net.Listener, error) {
+	if given == nil {
+		return Listen(addr, certFile, keyFile)
+	}
+	own, err := OwnTLS(given, certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("tls: %w", err)
+	}
+	if !own {
+		return given, nil
+	}
+	conf, err := LoadTLS(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("tls: %w", err)
+	}
+	return tls.NewListener(given, conf), nil
+}
+
 // AcceptLoop calls serve in a goroutine of its own for every connection, until
 // ln is closed or done is. An error that passes, such as too many open files,
 // does not end it.

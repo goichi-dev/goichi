@@ -25,6 +25,7 @@ import (
 )
 
 type GraphQLServer struct {
+	listener  net.Listener
 	config    GraphQLConfig
 	isRunning bool
 	mu        sync.RWMutex
@@ -60,7 +61,9 @@ func (gs *GraphQLServer) SetAuthLookup(lookup string) {
 }
 
 func (gs *GraphQLServer) SetListener(ln net.Listener) {
-	// Not used directly as fasthttp handles it in Start
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	gs.listener = ln
 }
 
 func NewGraphQLServer(config GraphQLConfig) *GraphQLServer {
@@ -261,12 +264,16 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(gs.config.Address, strconv.Itoa(gs.config.Port))
-	ln, err := netutil.Listen(addr, gs.config.TLSCertFile, gs.config.TLSKeyFile)
+	gs.mu.RLock()
+	given := gs.listener
+	gs.mu.RUnlock()
+	ln, err := netutil.Open(given, addr, gs.config.TLSCertFile, gs.config.TLSKeyFile)
 	if err != nil {
 		return fmt.Errorf("graphql: %w", err)
 	}
 
 	gs.mu.Lock()
+	gs.listener = ln
 	gs.isRunning = true
 	gs.mu.Unlock()
 
@@ -293,6 +300,8 @@ func (gs *GraphQLServer) Stop(ctx context.Context) error {
 	if gs.server != nil {
 		err = gs.server.ShutdownWithContext(ctx)
 	}
+	_ = gs.listener.Close()
+	gs.listener = nil
 
 	gs.isRunning = false
 	log.Printf("[GraphQL] Server stopped")

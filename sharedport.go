@@ -6,9 +6,11 @@ import (
 	"io"
 	"log"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/goichi-dev/goichi/internal/netutil"
+	"github.com/goichi-dev/goichi/protocol"
 	"github.com/soheilhy/cmux"
 )
 
@@ -48,27 +50,86 @@ func (a *App) sharePort(root net.Listener, conf *tls.Config) (httpLn net.Listene
 	m.SetReadTimeout(wait)
 
 	isGRPC := cmux.HTTP2MatchHeaderFieldSendSettings("content-type", "application/grpc")
-	grpcLn := m.MatchWithWriters(func(w io.Writer, r io.Reader) bool {
-		return isGRPC(w, io.LimitReader(r, maxSniff))
-	})
-	mqttLn := m.Match(func(r io.Reader) bool {
-		buf := make([]byte, 1)
-		if _, err := io.ReadFull(r, buf); err != nil {
-			return false
-		}
-		return buf[0] == 0x10
-	})
-	httpLn = m.Match(cmux.Any())
-
+	a.shared = map[protocol.ProtocolHandler]net.Listener{}
 	for _, h := range a.GetProtocols().GetAll() {
+		var ln net.Listener
 		switch h.GetName() {
 		case "grpc":
-			h.SetListener(grpcLn)
+			ln = m.MatchWithWriters(func(w io.Writer, r io.Reader) bool {
+				return isGRPC(w, io.LimitReader(r, maxSniff))
+			})
 		case "mqtt":
-			h.SetListener(mqttLn)
+			ln = m.Match(func(r io.Reader) bool {
+				buf := make([]byte, 1)
+				if _, err := io.ReadFull(r, buf); err != nil {
+					return false
+				}
+				return buf[0] == 0x10
+			})
+		default:
+			continue
+		}
+		ln = newPortPart(ln)
+		a.shared[h] = ln
+		h.SetListener(&netutil.Shared{Listener: ln, TLS: conf != nil})
+	}
+	httpLn = m.Match(cmux.Any())
+	return httpLn, m
+}
+
+// refuseUnserved closes the part of every protocol on the shared port that did
+// not start, since nobody else answers its clients.
+func (a *App) refuseUnserved() {
+	for h, ln := range a.shared {
+		if !h.IsRunning() {
+			_ = ln.Close()
 		}
 	}
-	return httpLn, m
+}
+
+// portPart is the part of a shared port one protocol accepts from. Closing it
+// refuses the clients of that protocol and leaves the port open for the others,
+// where cmux would close the port.
+type portPart struct {
+	net.Listener
+	once   sync.Once
+	closed chan struct{}
+	conns  chan net.Conn
+}
+
+func newPortPart(ln net.Listener) *portPart {
+	p := &portPart{Listener: ln, closed: make(chan struct{}), conns: make(chan net.Conn)}
+	go p.forward()
+	return p
+}
+
+func (p *portPart) forward() {
+	defer p.Close()
+	for {
+		c, err := p.Listener.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case p.conns <- c:
+		case <-p.closed:
+			_ = c.Close()
+		}
+	}
+}
+
+func (p *portPart) Accept() (net.Conn, error) {
+	select {
+	case c := <-p.conns:
+		return c, nil
+	case <-p.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (p *portPart) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return nil
 }
 
 // tlsView shows fasthttp the TLS connection underneath a shared port, so

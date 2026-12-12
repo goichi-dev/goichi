@@ -2,7 +2,6 @@ package grpc
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
@@ -117,20 +116,12 @@ func (cs *ConnectServer) Start(ctx context.Context) error {
 	}
 	cs.server = server
 
-	ln := cs.listener
-	if ln == nil {
-		var err error
-		ln, err = netutil.Listen(addr, cs.config.TLSCertFile, cs.config.TLSKeyFile)
-		if err != nil {
-			cs.mu.Unlock()
-			return fmt.Errorf("connect: %w", err)
-		}
-	} else if conf, err := netutil.LoadTLS(cs.config.TLSCertFile, cs.config.TLSKeyFile); err != nil {
+	ln, err := netutil.Open(cs.listener, addr, cs.config.TLSCertFile, cs.config.TLSKeyFile)
+	if err != nil {
 		cs.mu.Unlock()
-		return fmt.Errorf("connect tls: %w", err)
-	} else if conf != nil {
-		ln = tls.NewListener(ln, conf)
+		return fmt.Errorf("connect: %w", err)
 	}
+	cs.listener = ln
 
 	cs.isRunning = true
 	cs.mu.Unlock()
@@ -154,7 +145,10 @@ func (cs *ConnectServer) Stop(ctx context.Context) error {
 	}
 
 	cs.isRunning = false
-	return cs.server.Shutdown(ctx)
+	err := cs.server.Shutdown(ctx)
+	_ = cs.listener.Close()
+	cs.listener = nil
+	return err
 }
 
 func (cs *ConnectServer) IsRunning() bool {
