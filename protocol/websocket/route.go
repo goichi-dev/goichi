@@ -43,7 +43,9 @@ type Config struct {
 	// closes the connection. Defaults to 1 MiB.
 	MaxMessageSize int64
 	// MaxConnections caps the connections open on the route at once. Over it
-	// the upgrade gets 503. Defaults to 10000.
+	// the upgrade gets 503; when many arrive at the same moment, a connection
+	// over it may instead be closed right after the upgrade with code 1013, try
+	// again later. Defaults to 10000.
 	MaxConnections int
 	// PongWait is how long a client may stay silent, pongs included, while the
 	// handler reads. Defaults to 60 seconds.
