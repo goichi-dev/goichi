@@ -11,6 +11,37 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- `App.Shutdown(ctx)` stops the app from code, as SIGINT and SIGTERM do: for a
+  Windows service, a test, or an app with signal handling of its own. Running
+  requests may finish until `ctx` ends, then the `OnShutdown` functions run.
+  `ServerConfig.ShutdownTimeout` sets the same limit after a signal.
+
+### Changed
+
+- The proxy's default answer when no upstream can be reached is
+  `{"error":"bad gateway"}`. The cause, which named the upstream's address, goes
+  to the log instead of the client.
+- In multiprocess mode the master runs the `OnShutdown` functions too.
+
+### Fixed
+
+- **The HTTP proxy forwarded the decoded request path without encoding it
+  again**, for plain requests and WebSocket upgrades. The upstream could read
+  another path than the middleware in front of the proxy had checked: a rule
+  for `/api/admin` did not match `/api/admin%3F`, which reached the upstream as
+  `/api/admin`. A path holding a space or `%` failed with 400. The upstream now
+  decodes the same path goichi routed on.
+- gRPC, GraphQL and WebSocket ignored the time limit when stopping, so one
+  client with an open gRPC stream kept the process from ending.
+- The HTTP port stays open no longer than needed on shutdown: protocols and the
+  HTTP server stop at the same time, each with the full time limit.
+- In multiprocess mode the master left its children running when it was told to
+  stop. It now stops them and waits for them.
+- A response sent during the shutdown carries `Connection: close`, and open
+  WebSocket connections get a "going away" close frame.
+
 ## [0.18.0] - 2026-12-12
 
 ### Added
