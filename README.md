@@ -535,8 +535,10 @@ rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
 app.Use(session.New(session.Config{Store: redisstore.New(rdb)}))
 ```
 
-Any other shared database works by implementing `session.Store` (three methods:
-`Get`, `Set` with a TTL, `Delete`). If the store fails, the request fails with
+Any other shared database works by implementing `session.Store` (four methods:
+`Get`, `Set` with a TTL, `Delete`, and `Update`, which replaces a session only
+while the store still holds it, so a request that ends after a logout cannot
+bring the session back). If the store fails, the request fails with
 500 rather than continuing without the session. Keep CSRF
 protection on state-changing routes, since a cookie session is sent with
 cross-site requests too.

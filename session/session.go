@@ -15,6 +15,8 @@
 // the server: an ID the store does not know is ignored, never adopted, so an
 // attacker cannot plant one (session fixation). Call Regenerate whenever the
 // privilege of the session changes, such as on login, to give it a new ID.
+// Once Destroy or Regenerate has ended an ID, a request still running with it
+// cannot bring it back: what it stores is dropped.
 package session
 
 import (
@@ -40,11 +42,15 @@ const (
 var errNoStore = errors.New("session: Config.Store is required")
 
 // Store keeps encoded sessions by ID. Get returns nil data and a nil error
-// for an ID it does not hold or that has expired. Implementations must be
-// safe for concurrent use.
+// for an ID it does not hold or that has expired. Set stores a new session.
+// Update replaces the data and ttl of a session the store still holds and
+// reports false, storing nothing, when it does not: the check and the write
+// must be one atomic step, or a request that ends after a logout would bring
+// the session back. Implementations must be safe for concurrent use.
 type Store interface {
 	Get(ctx context.Context, id string) ([]byte, error)
 	Set(ctx context.Context, id string, data []byte, ttl time.Duration) error
+	Update(ctx context.Context, id string, data []byte, ttl time.Duration) (bool, error)
 	Delete(ctx context.Context, id string) error
 }
 
@@ -232,7 +238,8 @@ func save(c *core.Context, cfg *Config, s *Session) error {
 			return nil
 		}
 	}
-	if s.id == "" {
+	created := s.id == ""
+	if created {
 		if len(s.rec.Values) == 0 && !s.regenerated {
 			return nil
 		}
@@ -254,7 +261,11 @@ func save(c *core.Context, cfg *Config, s *Session) error {
 	if err != nil {
 		return err
 	}
-	if err := cfg.Store.Set(ctx, s.id, data, ttl); err != nil {
+	if created {
+		if err := cfg.Store.Set(ctx, s.id, data, ttl); err != nil {
+			return err
+		}
+	} else if ok, err := cfg.Store.Update(ctx, s.id, data, ttl); err != nil || !ok {
 		return err
 	}
 	setCookie(c, cfg, s.id, 0)

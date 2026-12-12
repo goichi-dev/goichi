@@ -67,6 +67,26 @@ func (m *MemoryStore) Set(_ context.Context, id string, data []byte, ttl time.Du
 	return nil
 }
 
+// Update implements Store.
+func (m *MemoryStore) Update(_ context.Context, id string, data []byte, ttl time.Duration) (bool, error) {
+	now := time.Now()
+	data = append([]byte(nil), data...)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expire(now)
+	it, ok := m.items[id]
+	if !ok {
+		return false, nil
+	}
+	if !now.Before(it.expires) {
+		m.remove(it)
+		return false, nil
+	}
+	it.data, it.expires = data, now.Add(ttl)
+	heap.Fix(&m.queue, it.index)
+	return true, nil
+}
+
 // Delete implements Store.
 func (m *MemoryStore) Delete(_ context.Context, id string) error {
 	m.mu.Lock()
