@@ -79,7 +79,7 @@ func (p *Proxy) doUpgrade(c *core.Context, up *upstream) error {
 		p.cfg.ModifyRequest(c, req)
 	}
 
-	handshake := req.Header.Header()
+	handshake := bytes.Clone(req.Header.Header())
 	fasthttp.ReleaseRequest(req)
 
 	br := bufio.NewReaderSize(server, maxHeader)

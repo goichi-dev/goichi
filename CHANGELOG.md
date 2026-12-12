@@ -70,6 +70,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Fixed
 
+- **A proxied WebSocket upgrade could be sent with the headers of another client**,
+  `Cookie` and `Authorization` included, when several arrived at the same moment:
+  with `proxy.Config.WebSocket` the upstream then took one user for another. Every
+  version with that option has this; update if you use it.
 - **`middleware.Cache` gave one caller's answer to another** on routes behind
   `KeyAuth`, or behind `JWT` with a token from another header than
   `Authorization`. Only requests with `Authorization` or a cookie were left out.
