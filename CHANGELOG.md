@@ -11,6 +11,15 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- Package `httpclient` calls other HTTP servers, on fasthttp. By default it
+  connects to public addresses only, checked on the address the name resolved to
+  at the moment of connecting, so a URL from a user cannot reach the internal
+  network or a cloud metadata service. Time, answer size and redirects are
+  limited, and tokens are not carried to another origin. `HTTP2: true` uses
+  HTTP/2 through net/http with the same protection.
+
 ## [0.19.0] - 2026-12-12
 
 ### Added

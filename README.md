@@ -801,6 +801,44 @@ listed in `AllowedOrigins`, which stops DNS-rebinding attacks on a local server.
 Each call gets `Timeout` seconds (default 30) and a panicking tool is answered
 as a failed call. Server-to-client streams (GET) are not offered.
 
+## Calling other services
+
+`httpclient` sends requests, and is safe to point at a URL a user supplied, such
+as a webhook or an image to fetch:
+
+```go
+import "github.com/goichi-dev/goichi/httpclient"
+
+client := httpclient.New(httpclient.Config{}) // one for the whole app
+
+res, err := client.Get(ctx, webhookURL)
+if err != nil {
+	return err
+}
+if !res.OK() {
+	return fmt.Errorf("the webhook answered %d", res.Status)
+}
+var reply Reply
+err = res.JSON(&reply)
+```
+
+It connects to public addresses only. Loopback, private and link-local networks
+and cloud metadata services are refused, whatever name or redirect led there.
+For services of your own, name their network and, better still, the hosts:
+
+```go
+internal := httpclient.New(httpclient.Config{
+	AllowNetworks: []string{"10.1.0.0/16"},
+	AllowHosts:    []string{"lab.example.internal", "*.queue.example.internal"},
+})
+res, err := internal.PostJSON(ctx, "http://lab.example.internal/orders", order)
+```
+
+A request takes at most 30 seconds and an answer at most 10 MiB. Redirects are
+returned, not followed, unless `MaxRedirects` is set; on the way to another
+origin tokens, cookies and bodies stay behind. `HTTP2: true` is for a server that
+requires HTTP/2.
+
 ## API reference
 
 `Docs` serves a reference generated from the routes. An app that already has
