@@ -338,21 +338,29 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 
 func (ws *WebSocketServer) Stop(ctx context.Context) error {
 	ws.mu.Lock()
-	defer ws.mu.Unlock()
-
 	if !ws.isRunning {
+		ws.mu.Unlock()
 		return nil
-	}
-
-	if ws.server != nil {
-		ws.server.Shutdown()
 	}
 
 	ws.isRunning = false
 	close(ws.done)
+	server := ws.server
+	for _, conn := range ws.connections {
+		go func() {
+			_ = conn.Conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseGoingAway, ""), time.Now().Add(time.Second))
+			_ = conn.Conn.Close()
+		}()
+	}
+	ws.mu.Unlock()
 
+	var err error
+	if server != nil {
+		err = server.ShutdownWithContext(ctx)
+	}
 	log.Printf("[WebSocket] Server stopped")
-	return nil
+	return err
 }
 
 func (ws *WebSocketServer) IsRunning() bool {

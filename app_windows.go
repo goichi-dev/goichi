@@ -16,6 +16,6 @@ func getListenConfig(_ bool) net.ListenConfig {
 	return net.ListenConfig{}
 }
 
-func startMonitor(_ map[int]string, _ func(pid int)) {
+func startMonitor(_ func(pid int)) {
 	// No-op on Windows
 }

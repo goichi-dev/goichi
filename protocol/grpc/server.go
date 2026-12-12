@@ -195,17 +195,29 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 
 func (gs *GRPCServer) Stop(ctx context.Context) error {
 	gs.mu.Lock()
-	defer gs.mu.Unlock()
-
 	if !gs.isRunning {
+		gs.mu.Unlock()
 		return nil
 	}
-
-	gs.server.GracefulStop()
 	gs.isRunning = false
+	server := gs.server
+	gs.mu.Unlock()
 
+	done := make(chan struct{})
+	go func() {
+		server.GracefulStop()
+		close(done)
+	}()
+
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+		server.Stop()
+	}
 	log.Printf("[gRPC] Server stopped")
-	return nil
+	return err
 }
 
 func (gs *GRPCServer) IsRunning() bool {

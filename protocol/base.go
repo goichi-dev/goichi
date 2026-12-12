@@ -2,8 +2,10 @@ package protocol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"sync"
 
 	"github.com/goichi-dev/goichi/middleware"
 )
@@ -120,13 +122,25 @@ func (r *ProtocolRegistry) StartAll(ctx context.Context) error {
 	return nil
 }
 
+// StopAll stops every running protocol at the same time and joins their errors.
 func (r *ProtocolRegistry) StopAll(ctx context.Context) error {
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
 	for _, handler := range r.handlers {
-		if handler.IsRunning() {
-			if err := handler.Stop(ctx); err != nil {
-				return err
-			}
+		if !handler.IsRunning() {
+			continue
 		}
+		wg.Go(func() {
+			if err := handler.Stop(ctx); err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("%s: %w", handler.GetName(), err))
+				mu.Unlock()
+			}
+		})
 	}
-	return nil
+	wg.Wait()
+	return errors.Join(errs...)
 }
