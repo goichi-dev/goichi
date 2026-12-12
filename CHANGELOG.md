@@ -18,7 +18,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   stores something; IDs are 256 random bits made by the server, and an ID the
   store does not know is ignored rather than adopted (no session fixation).
   `Regenerate` gives a new ID on login, `Destroy` deletes the session and clears
-  the cookie. Idle (30 min) and absolute (24 h) timeouts by default; the cookie
+  the cookie; a request still running with the old ID cannot bring it back
+  (`Store.Update` writes only to a session that still exists). Idle (30 min) and
+  absolute (24 h) timeouts by default; the cookie
   is HttpOnly and SameSite=Lax, and Secure on HTTPS.
 - Module `github.com/goichi-dev/goichi/session/redisstore`: a `session.Store`
   on Redis (`*redis.Client`, cluster or ring from go-redis v9), so instances

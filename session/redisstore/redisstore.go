@@ -63,6 +63,19 @@ func (s *Store) Set(ctx context.Context, id string, data []byte, ttl time.Durati
 	return s.client.Set(ctx, s.prefix+id, data, ttl).Err()
 }
 
+// Update replaces the data stored under id for ttl, with SET XX. It reports
+// false when there is no such session.
+func (s *Store) Update(ctx context.Context, id string, data []byte, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		return false, s.Delete(ctx, id)
+	}
+	err := s.client.SetArgs(ctx, s.prefix+id, data, redis.SetArgs{Mode: "XX", TTL: ttl}).Err()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Delete removes the session stored under id.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	return s.client.Del(ctx, s.prefix+id).Err()
