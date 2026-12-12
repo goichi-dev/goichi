@@ -11,6 +11,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,10 +37,24 @@ type WebSocketServer struct {
 	authLookup string
 }
 
+// WebSocketConn is one client of a WebSocketServer. Send with WriteMessage or
+// the server's Broadcast and SendToClient: writing to Conn directly collides
+// with them and closes the connection.
 type WebSocketConn struct {
 	ID   string
 	Conn *websocket.Conn
 	Ctx  context.Context
+
+	sock *socket
+	out  *outbox
+}
+
+// WriteMessage sends a message to the client, or queues it behind the ones
+// already waiting. It is safe for concurrent use, keeps data no longer than the
+// call, and waits for a client that is behind up to the configured
+// WriteTimeout.
+func (c *WebSocketConn) WriteMessage(messageType int, data []byte) error {
+	return c.out.put(messageType, data)
 }
 
 func (ws *WebSocketServer) SetAuthSecret(secret string) {
@@ -85,27 +100,31 @@ func NewWebSocketServer(config WebSocketConfig) *WebSocketServer {
 // Origin header against the configured allowlist. With no allowlist configured
 // it falls back to a same-origin policy.
 func (ws *WebSocketServer) checkOrigin(ctx *fasthttp.RequestCtx) bool {
+	return originAllowed(ctx, ws.config.AllowedOrigins)
+}
+
+func originAllowed(ctx *fasthttp.RequestCtx, allowed []string) bool {
 	origin := strings.TrimSpace(string(ctx.Request.Header.Peek("Origin")))
 	if origin == "" {
 		// Non-browser clients (and same-origin requests in some cases) omit Origin.
 		return true
 	}
 
-	for _, o := range ws.config.AllowedOrigins {
+	for _, o := range allowed {
 		if o == "*" || strings.EqualFold(o, origin) {
 			return true
 		}
 	}
 
 	// Fall back to same-origin: compare the Origin host with the request Host.
-	if len(ws.config.AllowedOrigins) == 0 {
+	if len(allowed) == 0 {
 		host := string(ctx.Host())
 		if oh := originHost(origin); oh != "" && strings.EqualFold(oh, host) {
 			return true
 		}
 	}
 
-	log.Printf("[WebSocket] Rejected connection from disallowed origin: %s", origin)
+	log.Printf("[WebSocket] Rejected connection from disallowed origin: %q", origin)
 	return false
 }
 
@@ -197,6 +216,10 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 	ws.server = &fasthttp.Server{
 		Handler:               handler,
 		SecureErrorLogMessage: true,
+		ReadTimeout:           time.Duration(ws.config.HandshakeTimeout) * time.Second,
+		WriteTimeout:          time.Duration(ws.config.WriteTimeout) * time.Second,
+		IdleTimeout:           time.Duration(ws.config.HandshakeTimeout) * time.Second,
+		NoDefaultServerHeader: true,
 	}
 
 	ln, err := net.Listen("tcp", addr)
@@ -256,75 +279,72 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
+	remote := ctx.RemoteAddr().String()
 	err := ws.upgrader.Upgrade(ctx, func(conn *websocket.Conn) {
 		defer guard.Log("WebSocket callback")
 
+		sock := &socket{Conn: conn}
 		wsConn := &WebSocketConn{
-			ID:   fmt.Sprintf("%s-%d", ctx.RemoteAddr(), time.Now().UnixNano()),
+			ID:   fmt.Sprintf("%s-%d", remote, time.Now().UnixNano()),
 			Conn: conn,
 			Ctx:  context.Background(),
+			sock: sock,
+			out:  newOutbox(sock, time.Duration(ws.config.WriteTimeout)*time.Second),
 		}
 
 		ws.mu.Lock()
-		ws.connections[wsConn.ID] = wsConn
+		full := len(ws.connections) >= ws.config.MaxConnections
+		if !full {
+			ws.connections[wsConn.ID] = wsConn
+		}
 		ws.mu.Unlock()
+		if full {
+			_ = conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, ""), time.Now().Add(time.Second))
+			return
+		}
 
-		connDone := make(chan struct{})
+		// The writer must be gone before this function returns: the buffer it
+		// writes with then goes to another connection.
+		written := make(chan struct{})
+		go func() {
+			defer close(written)
+			wsConn.out.run(time.Duration(ws.config.PingInterval) * time.Second)
+		}()
 
+		var cause error
 		defer func() {
-			close(connDone)
 			ws.mu.Lock()
 			delete(ws.connections, wsConn.ID)
 			ws.mu.Unlock()
-			conn.Close()
+			wsConn.out.close()
+			wsConn.sock.end()
+			<-written
 			if ws.OnDisconnect != nil {
-				ws.OnDisconnect(wsConn, nil)
+				ws.OnDisconnect(wsConn, cause)
 			}
 		}()
+
+		conn.SetReadLimit(ws.config.MaxMessageSize)
+		pongWait := time.Duration(ws.config.PongWait) * time.Second
+		wsConn.sock.readWithin(pongWait)
+		conn.SetPongHandler(func(string) error {
+			wsConn.sock.readWithin(pongWait)
+			return nil
+		})
 
 		if ws.OnConnect != nil {
 			ws.OnConnect(wsConn)
 		}
 
-		// Set up ping-pong read deadlines
-		pongWait := time.Duration(ws.config.PongWait) * time.Second
-		pingInterval := time.Duration(ws.config.PingInterval) * time.Second
-
-		conn.SetReadDeadline(time.Now().Add(pongWait))
-		conn.SetPongHandler(func(string) error {
-			conn.SetReadDeadline(time.Now().Add(pongWait))
-			return nil
-		})
-
-		// Ping sender goroutine
-		go func() {
-			ticker := time.NewTicker(pingInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					// Send Ping
-					if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
-						return
-					}
-				case <-connDone:
-					return
-				case <-ws.done:
-					return
-				}
-			}
-		}()
-
 		for {
 			messageType, p, err := conn.ReadMessage()
 			if err != nil {
-				if ws.OnDisconnect != nil {
-					ws.OnDisconnect(wsConn, err)
-				}
+				cause = err
 				return
 			}
 			// Reset read deadline on message receipt
-			conn.SetReadDeadline(time.Now().Add(pongWait))
+			wsConn.sock.readWithin(pongWait)
 			if ws.OnMessage != nil {
 				ws.OnMessage(wsConn, messageType, p)
 			}
@@ -347,10 +367,14 @@ func (ws *WebSocketServer) Stop(ctx context.Context) error {
 	close(ws.done)
 	server := ws.server
 	for _, conn := range ws.connections {
+		if !conn.sock.use() {
+			continue
+		}
 		go func() {
+			defer conn.sock.release()
 			_ = conn.Conn.WriteControl(websocket.CloseMessage,
 				websocket.FormatCloseMessage(websocket.CloseGoingAway, ""), time.Now().Add(time.Second))
-			_ = conn.Conn.Close()
+			conn.sock.kill()
 		}()
 	}
 	ws.mu.Unlock()
@@ -369,16 +393,25 @@ func (ws *WebSocketServer) IsRunning() bool {
 	return ws.isRunning
 }
 
+// Broadcast queues a text message to every client and does not wait for any of
+// them: a client too far behind to take it is disconnected, so it cannot hold
+// up the others.
 func (ws *WebSocketServer) Broadcast(data []byte) error {
 	ws.mu.RLock()
 	defer ws.mu.RUnlock()
 
+	msg := outMessage{websocket.TextMessage, slices.Clone(data)}
 	for _, conn := range ws.connections {
-		conn.Conn.WriteMessage(websocket.TextMessage, data)
+		if conn.out.offer(msg) != nil {
+			conn.out.close()
+			conn.sock.kill()
+		}
 	}
 	return nil
 }
 
+// SendToClient sends a message to one client, as WebSocketConn.WriteMessage
+// does.
 func (ws *WebSocketServer) SendToClient(clientID string, messageType int, data []byte) error {
 	ws.mu.RLock()
 	conn, exists := ws.connections[clientID]
@@ -387,8 +420,7 @@ func (ws *WebSocketServer) SendToClient(clientID string, messageType int, data [
 	if !exists {
 		return fmt.Errorf("client %s not found", clientID)
 	}
-
-	return conn.Conn.WriteMessage(messageType, data)
+	return conn.WriteMessage(messageType, data)
 }
 
 func (ws *WebSocketServer) GetConnections() map[string]*WebSocketConn {

@@ -268,6 +268,7 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 		WriteTimeout:          time.Duration(hs.config.Timeout+30) * time.Second,
 		IdleTimeout:           120 * time.Second,
 		SecureErrorLogMessage: true,
+		NoDefaultServerHeader: true,
 	}
 	hs.isRunning = true
 
