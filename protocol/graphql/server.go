@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	gql "github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler"
@@ -226,6 +227,10 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 	gs.server = &fasthttp.Server{
 		Handler:               handler,
 		SecureErrorLogMessage: true,
+		ReadTimeout:           30 * time.Second,
+		WriteTimeout:          60 * time.Second,
+		IdleTimeout:           120 * time.Second,
+		NoDefaultServerHeader: true,
 	}
 
 	addr := net.JoinHostPort(gs.config.Address, strconv.Itoa(gs.config.Port))

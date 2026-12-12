@@ -26,6 +26,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `CORSConfig.ExposeHeaders` lists the response headers a page may read.
 - `middleware.JSONCharset` sends `application/json; charset=utf-8` for a client
   that insists on it.
+- `websocket.Handle` serves a WebSocket on an ordinary route, behind the route's
+  middleware and with its parameters, stored values and JWT claims. By default
+  only pages from the same host may connect, a message is at most 1 MiB and a
+  route holds at most 10000 connections.
+- `WebSocketConfig.MaxMessageSize` and `WriteTimeout`, and
+  `WebSocketConn.WriteMessage`.
 
 ### Changed
 
@@ -34,6 +40,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - The proxy's default answer when no upstream can be reached is
   `{"error":"bad gateway"}`. The cause, which named the upstream's address, goes
   to the log instead of the client.
+- `WebSocketServer` refuses messages over 1 MiB. Set
+  `WebSocketConfig.MaxMessageSize` for larger ones.
+- `WebSocketServer.Broadcast` no longer waits for the clients. One that is more
+  than 8 MiB behind is disconnected.
+- The WebSocket and GraphQL servers time out a client that is slow to send its
+  request or to read the answer.
 - In multiprocess mode the master runs the `OnShutdown` functions too.
 
 ### Fixed
@@ -44,6 +56,18 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   for `/api/admin` did not match `/api/admin%3F`, which reached the upstream as
   `/api/admin`. A path holding a space or `%` failed with 400. The upstream now
   decodes the same path goichi routed on.
+- **A client of `WebSocketServer` could stop the process or exhaust its
+  memory.** `Broadcast`, `SendToClient` and the pings wrote to one connection at
+  the same time, which panics and, from a goroutine of the app, ends the process.
+  Messages had no size limit, and one client that did not read blocked
+  `Broadcast` and then every new connection. `MaxConnections` could be exceeded
+  by connecting at the same moment.
+- `WebSocketServer.OnDisconnect` ran twice for each client.
+- A proxied WebSocket stayed open after the upstream had left, for as long as
+  the client did, and one whose upstream never answered the handshake had no
+  time limit.
+- A WebSocket upgrade through the proxy behind the `Timeout` middleware answered
+  200 and dropped the connection. It now fails with an error in the log.
 - gRPC, GraphQL and WebSocket ignored the time limit when stopping, so one
   client with an open gRPC stream kept the process from ending.
 - The HTTP port stays open no longer than needed on shutdown: protocols and the

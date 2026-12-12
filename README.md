@@ -725,6 +725,42 @@ comment line every 15 seconds keeps proxies from closing the connection; when
 the client leaves, `Send` fails and `Done` closes. Each stream holds a
 connection, so limit how many a client can open.
 
+## WebSocket
+
+`websocket.Handle` serves a WebSocket on an ordinary route, on the same port and
+behind the same middleware as the rest of the app:
+
+```go
+import "github.com/goichi-dev/goichi/protocol/websocket"
+
+app.GET("/ws/:room", websocket.Handle(func(c *websocket.Conn) error {
+	log.Printf("%v joined %s", c.JWT()["sub"], c.Param("room"))
+	for {
+		kind, msg, err := c.Read()
+		if err != nil {
+			return err // the client left
+		}
+		if err := c.Write(kind, msg); err != nil {
+			return err
+		}
+	}
+}, websocket.Config{
+	AllowedOrigins: []string{"https://app.example.com"},
+}), middleware.JWT(jwtConfig))
+```
+
+The middleware runs before the upgrade, so a client without a valid token gets a
+plain 401. The handler reads what it left behind: `Param`, `Query`, `Get`, `JWT`
+and `ClientIP`. Writes are safe from several goroutines at once. A handler that
+only sends calls `c.DiscardReads()` and stops when `c.Context()` is done.
+
+With no `AllowedOrigins` only pages from the same host may connect, because
+browsers send cookies along and let any site open a WebSocket. A message is at
+most 1 MiB, a route holds at most 10000 connections, and a client that stops
+answering pings or stops reading is dropped; `websocket.Config` changes each. The
+token is checked once, at the upgrade, so a connection outlives it unless the
+handler ends it. The `Timeout` middleware cannot wrap such a route.
+
 ## MCP for AI agents
 
 `mcp.HTTPServer` serves tools, resources and prompts over MCP's Streamable HTTP

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/valyala/fasthttp"
 	"log"
 	"maps"
@@ -67,7 +68,7 @@ func Timeout(d time.Duration) core.Middleware {
 			subCtx := *c // shallow copy: JWTClaims is shared with the timeout path
 			subCtx.Params = slices.Clone(c.Params)
 			subCtx.Locals = maps.Clone(c.Locals)
-			subCtx.SetContext(ctx)
+			subCtx.SetContext(detached.With(ctx))
 			sub := new(fasthttp.RequestCtx)
 			sub.Init(&reqCopy, c.RequestCtx.RemoteAddr(), nil)
 			subCtx.RequestCtx = sub

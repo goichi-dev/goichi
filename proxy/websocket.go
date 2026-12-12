@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/valyala/fasthttp"
 )
 
@@ -32,6 +34,9 @@ func isUpgrade(req *fasthttp.Request) bool {
 // the connection.
 func (p *Proxy) doUpgrade(c *core.Context) error {
 	ctx := c.RequestCtx
+	if detached.Is(c.Context()) {
+		return errors.New("proxy: the Timeout middleware cannot wrap a route that proxies WebSocket")
+	}
 
 	target := p.bal.Pick(c.ClientIP().String())
 	if target == nil {
@@ -76,6 +81,9 @@ func (p *Proxy) doUpgrade(c *core.Context) error {
 		defer target.active.Add(-1)
 		defer upstream.Close()
 
+		deadline := time.Now().Add(p.cfg.Timeout)
+		_ = upstream.SetDeadline(deadline)
+		_ = client.SetDeadline(deadline)
 		if _, err := upstream.Write(handshake); err != nil {
 			return
 		}
@@ -100,10 +108,14 @@ func (p *Proxy) doUpgrade(c *core.Context) error {
 			}
 		}
 
+		_ = upstream.SetDeadline(time.Time{})
+		_ = client.SetDeadline(time.Time{})
 		pipe(client, upstream)
 	})
 	return nil
 }
+
+const tunnelGrace = 5 * time.Second
 
 // dialUpstream opens a plain or TLS connection to addr.
 func dialUpstream(addr string, secure bool, tlsCfg *tls.Config, timeout time.Duration) (net.Conn, error) {
@@ -122,21 +134,24 @@ func dialUpstream(addr string, secure bool, tlsCfg *tls.Config, timeout time.Dur
 	return tls.DialWithDialer(d, "tcp", addr, cfg)
 }
 
-// pipe copies bytes in both directions until either side closes, then unblocks
-// the other by closing it too.
+// pipe copies bytes in both directions until either side closes. The other then
+// has tunnelGrace to finish.
 func pipe(a, b net.Conn) {
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	ended := func(dst net.Conn) {
+		closeWrite(dst)
+		deadline := time.Now().Add(tunnelGrace)
+		_ = a.SetDeadline(deadline)
+		_ = b.SetDeadline(deadline)
+	}
+	wg.Go(func() {
 		_, _ = io.Copy(b, a)
-		closeWrite(b)
-	}()
-	go func() {
-		defer wg.Done()
+		ended(b)
+	})
+	wg.Go(func() {
 		_, _ = io.Copy(a, b)
-		closeWrite(a)
-	}()
+		ended(a)
+	})
 	wg.Wait()
 }
 
@@ -144,6 +159,9 @@ func pipe(a, b net.Conn) {
 // peer sees EOF while still being able to flush its own remaining bytes.
 func closeWrite(c net.Conn) {
 	type closeWriter interface{ CloseWrite() error }
+	if hijacked, ok := c.(interface{ UnsafeConn() net.Conn }); ok {
+		c = hijacked.UnsafeConn()
+	}
 	if cw, ok := c.(closeWriter); ok {
 		_ = cw.CloseWrite()
 		return
