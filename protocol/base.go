@@ -34,9 +34,11 @@ type ProtocolConfig struct {
 	Port    int
 	Address string
 
-	// TLSCertFile and TLSKeyFile, when both set, enable TLS for the protocol's
-	// own listener (wss / grpcs / mqtts / secure MCP). Leave empty for plaintext
-	// (e.g. when TLS is terminated by an upstream reverse proxy).
+	// TLSCertFile and TLSKeyFile enable TLS for the protocol's own listener (wss
+	// / grpcs / mqtts / secure MCP). Set both, or neither for plaintext (e.g.
+	// when TLS is terminated by an upstream reverse proxy): Start refuses one
+	// without the other. A port shared through EnablePortMultiplexing gets its
+	// TLS from ServerConfig instead.
 	TLSCertFile string
 	TLSKeyFile  string
 }

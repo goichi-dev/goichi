@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	"log"
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
+	"time"
 )
 
 // ConnectServer implements Code-first RPC using ConnectRPC
@@ -55,7 +56,7 @@ func (cs *ConnectServer) authMiddleware(next http.Handler) http.Handler {
 		cs.mu.RUnlock()
 
 		if verify != nil {
-			raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			raw := netutil.BearerToken(r.Header.Get("Authorization"))
 			if _, errMsg := verify(raw); errMsg != "" {
 				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 				return
@@ -101,40 +102,41 @@ func (cs *ConnectServer) Start(ctx context.Context) error {
 		return nil
 	}
 
-	addr := net.JoinHostPort(cs.config.Address, strconv.Itoa(cs.config.Port))
-	cs.server = &http.Server{
-		Addr:    addr,
-		Handler: cs.authMiddleware(cs.mux),
+	if !cs.config.Enabled {
+		cs.mu.Unlock()
+		log.Printf("[Connect] Disabled, skipping start")
+		return nil
 	}
+
+	addr := net.JoinHostPort(cs.config.Address, strconv.Itoa(cs.config.Port))
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           cs.authMiddleware(cs.mux),
+		ReadHeaderTimeout: netutil.FirstBytes,
+		IdleTimeout:       120 * time.Second,
+	}
+	cs.server = server
 
 	ln := cs.listener
 	if ln == nil {
 		var err error
-		ln, err = net.Listen("tcp", addr)
+		ln, err = netutil.Listen(addr, cs.config.TLSCertFile, cs.config.TLSKeyFile)
 		if err != nil {
 			cs.mu.Unlock()
-			return err
+			return fmt.Errorf("connect: %w", err)
 		}
+	} else if conf, err := netutil.LoadTLS(cs.config.TLSCertFile, cs.config.TLSKeyFile); err != nil {
+		cs.mu.Unlock()
+		return fmt.Errorf("connect tls: %w", err)
+	} else if conf != nil {
+		ln = tls.NewListener(ln, conf)
 	}
 
-	if cs.config.TLSEnabled() {
-		cert, err := tls.LoadX509KeyPair(cs.config.TLSCertFile, cs.config.TLSKeyFile)
-		if err != nil {
-			cs.mu.Unlock()
-			return fmt.Errorf("connect tls: %w", err)
-		}
-		ln = tls.NewListener(ln, &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		})
-	}
-
-	cs.listener = ln
 	cs.isRunning = true
 	cs.mu.Unlock()
 
 	go func() {
-		if err := cs.server.Serve(ln); err != nil && err != http.ErrServerClosed {
+		if err := server.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Printf("[Connect] Server error: %v", err)
 		}
 	}()

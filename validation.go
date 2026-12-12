@@ -3,6 +3,8 @@ package goichi
 import (
 	"errors"
 	"fmt"
+
+	"github.com/goichi-dev/goichi/internal/netutil"
 )
 
 // ValidateConfig checks the application configuration for required fields
@@ -16,6 +18,10 @@ func (a *App) ValidateConfig() error {
 
 	if !a.Config.JWT.Enabled() && a.Config.JWT.TokenLookup != "" {
 		errs = append(errs, errors.New("jwt secret is required when jwt auth is configured"))
+	}
+
+	if err := netutil.CheckTLS(a.Config.Server.TLSCertFile, a.Config.Server.TLSKeyFile); err != nil {
+		errs = append(errs, err)
 	}
 
 	if a.Config.Server.Multiprocess {

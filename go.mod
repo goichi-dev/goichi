@@ -11,6 +11,7 @@ require (
 	github.com/mochi-mqtt/server/v2 v2.7.9
 	github.com/soheilhy/cmux v0.1.5
 	github.com/valyala/fasthttp v1.82.0
+	github.com/vektah/gqlparser/v2 v2.5.64
 	golang.org/x/sys v0.51.0
 	google.golang.org/grpc v1.85.1
 )
@@ -29,7 +30,6 @@ require (
 	github.com/savsgio/gotils v0.0.0-20250924091648-bce9a52d7761 // indirect
 	github.com/sosodev/duration v1.4.0 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
-	github.com/vektah/gqlparser/v2 v2.5.64 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect

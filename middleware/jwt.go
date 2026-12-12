@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -44,7 +45,7 @@ type JWTConfig struct {
 	// keys already held and is logged.
 	JWKSURL string
 	// JWKSRefresh is how long a fetched key set is used before it is fetched
-	// again. Defaults to one hour.
+	// again, at least a minute. Defaults to one hour.
 	JWKSRefresh time.Duration
 	// JWKSClient fetches JWKSURL. Defaults to a client with a 10-second
 	// timeout that follows only https redirects.
@@ -171,8 +172,8 @@ func ValidateJWT(raw, secret string) (JWTClaims, string) {
 }
 
 // ExtractToken pulls a raw token from a request following a "source:key" lookup
-// spec (e.g. "header:Authorization" or "query:token"). The "Bearer " prefix is
-// stripped for header lookups.
+// spec (e.g. "header:Authorization" or "query:token"). The "Bearer " prefix, in
+// any case, is stripped for header lookups.
 func ExtractToken(c *core.Context, lookup string) string {
 	if lookup == "" {
 		lookup = "header:Authorization"
@@ -184,7 +185,7 @@ func ExtractToken(c *core.Context, lookup string) string {
 	switch parts[0] {
 	case "header":
 		val := string(c.RequestCtx.Request.Header.Peek(parts[1]))
-		return strings.TrimSpace(strings.TrimPrefix(val, "Bearer "))
+		return netutil.BearerToken(val)
 	case "query":
 		return string(c.RequestCtx.QueryArgs().Peek(parts[1]))
 	case "cookie":

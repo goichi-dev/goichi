@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"github.com/goichi-dev/goichi/core"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,8 +21,8 @@ var defaultBuckets = []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10}
 // PrometheusConfig configures NewPrometheus.
 type PrometheusConfig struct {
 	// Buckets are the upper bounds, in seconds, of the request duration
-	// histogram, in increasing order. Defaults to Prometheus's default buckets,
-	// 5 ms to 10 s.
+	// histogram, in increasing order. The bucket for everything above the last
+	// one is always added. Defaults to Prometheus's default buckets, 5 ms to 10 s.
 	Buckets []float64
 }
 
@@ -58,8 +59,13 @@ func NewPrometheus(cfg ...PrometheusConfig) *Prometheus {
 	buckets := defaultBuckets
 	if len(cfg) > 0 && len(cfg[0].Buckets) > 0 {
 		buckets = slices.Clone(cfg[0].Buckets)
-		if !slices.IsSorted(buckets) {
-			panic("goichi: PrometheusConfig.Buckets must be in increasing order")
+		if last := len(buckets) - 1; math.IsInf(buckets[last], 1) {
+			buckets = buckets[:last]
+		}
+		for i, b := range buckets {
+			if math.IsNaN(b) || i > 0 && b <= buckets[i-1] {
+				panic("goichi: PrometheusConfig.Buckets must be in increasing order")
+			}
 		}
 	}
 	p := &Prometheus{buckets: buckets}

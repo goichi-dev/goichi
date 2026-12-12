@@ -116,8 +116,17 @@ type Context struct {
 	// every request. AnswerError calls it.
 	ErrorHandler ErrorHandler
 
-	ctx context.Context
+	ctx     context.Context
+	private bool
 }
+
+// SetPrivate marks the answer as meant for this client alone, so the Cache
+// middleware neither keeps it nor answers from what it kept. JWT, KeyAuth and
+// BasicAuth do it; call it in authentication of your own.
+func (c *Context) SetPrivate() { c.private = true }
+
+// Private reports whether SetPrivate was called.
+func (c *Context) Private() bool { return c.private }
 
 // AnswerError writes the response for err now, through the app's error
 // handler, instead of after every middleware has returned. Middleware that
@@ -156,6 +165,7 @@ func (c *Context) Get(key string) any {
 // SetJWT records the verified claims of the request's token.
 func (c *Context) SetJWT(claims map[string]any) {
 	c.JWTClaims = claims
+	c.private = true
 }
 
 // JWT returns the verified claims of the request's token, or nil when the route

@@ -6,53 +6,21 @@ import (
 	"crypto/tls"
 	"fmt"
 	"github.com/goichi-dev/goichi/internal/guard"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	mqtt "github.com/mochi-mqtt/server/v2"
-	"github.com/mochi-mqtt/server/v2/listeners"
 	"github.com/mochi-mqtt/server/v2/packets"
 	"log"
-	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"strconv"
 	"sync"
 )
 
-type injectedListener struct {
-	id string
-	ln net.Listener
-}
-
-func (l *injectedListener) ID() string {
-	return l.id
-}
-
-func (l *injectedListener) Address() string {
-	return l.ln.Addr().String()
-}
-
-func (l *injectedListener) Protocol() string {
-	return "tcp"
-}
-
-func (l *injectedListener) Init(logger *slog.Logger) error {
-	return nil
-}
-
-func (l *injectedListener) Serve(onConnect listeners.EstablishFn) {
-	for {
-		conn, err := l.ln.Accept()
-		if err != nil {
-			return
-		}
-		onConnect(l.id, conn)
-	}
-}
-
-func (l *injectedListener) Close(onClose listeners.CloseFn) {
-	l.ln.Close()
-	onClose(l.id)
-}
+// maxPacketHead is what a packet may hold besides the message: the topic and
+// properties, or the credentials of a CONNECT.
+const maxPacketHead = 128 << 10
 
 // authHook is the single source of truth for MQTT connection authentication.
 // It reads the broker's live auth state so that precedence is unambiguous:
@@ -75,6 +43,7 @@ func (h *authHook) Provides(b byte) bool {
 	return bytes.Contains([]byte{
 		mqtt.OnConnectAuthenticate,
 		mqtt.OnACLCheck,
+		mqtt.OnPublish,
 	}, []byte{b})
 }
 
@@ -95,6 +64,16 @@ func (h *authHook) OnConnectAuthenticate(cl *mqtt.Client, pk packets.Packet) boo
 // OnACLCheck authorizes publish/subscribe for already-authenticated clients.
 func (h *authHook) OnACLCheck(cl *mqtt.Client, topic string, write bool) bool {
 	return true
+}
+
+// OnPublish drops a client whose message is over MaxMessageSize: the broker's
+// own limit counts the whole packet.
+func (h *authHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet, error) {
+	if !cl.Net.Inline && len(pk.Payload) > h.broker.config.MaxMessageSize {
+		cl.Stop(packets.ErrPacketTooLarge)
+		return pk, packets.ErrRejectPacket
+	}
+	return pk, nil
 }
 
 type Message struct {
@@ -169,7 +148,14 @@ func isLoopback(remote string) bool {
 func NewMQTTBroker(config MQTTConfig) *MQTTBroker {
 	config.SetDefaults()
 
+	limits := mqtt.NewDefaultServerCapabilities()
+	limits.MaximumPacketSize = uint32(min(int64(config.MaxMessageSize)+maxPacketHead, math.MaxUint32))
+	limits.MaximumClients = int64(config.MaxConnections)
+	limits.MaximumClientWritesPending = int32(min(config.MaxQueuedMessages, math.MaxInt32))
+	limits.MaximumInflight = uint16(min(config.MaxQueuedMessages, math.MaxUint16))
+
 	server := mqtt.New(&mqtt.Options{
+		Capabilities: limits,
 		InlineClient: true, // Allows us to use Publish/Subscribe directly on the server object
 	})
 
@@ -219,41 +205,24 @@ func (mb *MQTTBroker) Start(ctx context.Context) error {
 	listener = mb.listener
 	mb.mu.RUnlock()
 
-	var tlsConfig *tls.Config
-	if mb.config.TLSEnabled() {
-		cert, cerr := tls.LoadX509KeyPair(mb.config.TLSCertFile, mb.config.TLSKeyFile)
-		if cerr != nil {
-			return fmt.Errorf("mqtt tls: %w", cerr)
-		}
-		tlsConfig = &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		}
-	}
-
 	if listener == nil {
 		addr = net.JoinHostPort(mb.config.Address, strconv.Itoa(mb.config.Port))
-		tcp := listeners.NewTCP(listeners.Config{
-			ID:        "t1",
-			Address:   addr,
-			TLSConfig: tlsConfig,
-		})
-		err = mb.server.AddListener(tcp)
+		listener, err = netutil.Listen(addr, mb.config.TLSCertFile, mb.config.TLSKeyFile)
 		if err != nil {
-			return err
+			return fmt.Errorf("mqtt: %w", err)
 		}
 	} else {
 		addr = "injected listener"
-		if tlsConfig != nil {
-			listener = tls.NewListener(listener, tlsConfig)
-		}
-		err = mb.server.AddListener(&injectedListener{
-			id: "t1",
-			ln: listener,
-		})
+		conf, err := netutil.LoadTLS(mb.config.TLSCertFile, mb.config.TLSKeyFile)
 		if err != nil {
-			return err
+			return fmt.Errorf("mqtt tls: %w", err)
 		}
+		if conf != nil {
+			listener = tls.NewListener(listener, conf)
+		}
+	}
+	if err = mb.server.AddListener(newBrokerListener(listener, 2*int64(mb.config.MaxConnections))); err != nil {
+		return err
 	}
 
 	go func() {

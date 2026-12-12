@@ -16,7 +16,10 @@ type CORSConfig struct {
 	// which any site can send from a sandboxed frame. It runs on every
 	// cross-origin request and must be safe for concurrent use.
 	AllowOriginFunc func(origin string) bool
-	AllowMethods    []string
+	// AllowMethods lists the methods a page may use besides GET, HEAD and POST,
+	// which browsers always allow. Empty in a CORSConfig of your own allows no
+	// others.
+	AllowMethods []string
 	// AllowHeaders lists the request headers a page may send. Browsers do not
 	// count Authorization as part of "*", and take "*" literally on a request
 	// with credentials: list the headers by name.

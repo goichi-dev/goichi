@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -82,8 +83,10 @@ func (s *cacheStore) maybeSweep(now time.Time) {
 type CacheConfig struct {
 	// TTL is how long a response is served from the cache. Defaults to 30s.
 	TTL time.Duration
-	// KeyFunc names the cache slot of a request. Defaults to method, host, path
-	// and query string.
+	// KeyFunc names the cache slot of a request. Two requests with the same name
+	// get the same answer, so it must hold everything the answer depends on.
+	// Defaults to method, host, path and query string, and for methods other than
+	// GET and HEAD the body.
 	KeyFunc func(c *core.Context) string
 	// Methods are the request methods that may be cached. Defaults to GET and HEAD.
 	Methods []string
@@ -96,8 +99,10 @@ type CacheConfig struct {
 // Cache keeps successful responses in memory and serves them again until their
 // TTL ends. Only the status, Content-Type and body are kept.
 //
-// A request carrying Authorization or a Cookie is never served from or stored
-// in the cache, since its response may belong to one user. A response is not
+// A request carrying Authorization or a Cookie, or let in by JWT, KeyAuth or
+// BasicAuth, is never served from or stored in the cache, since its response may
+// belong to one user; authentication of your own says so with
+// Context.SetPrivate. A response is not
 // stored when it sets a cookie, carries Cache-Control no-store, private or
 // no-cache, has a Content-Encoding, is streamed, or adds a Vary header; place
 // Compress and CORS outside Cache so they run on every response. Once
@@ -118,10 +123,14 @@ func Cache(cfg CacheConfig) core.Middleware {
 	}
 	if cfg.KeyFunc == nil {
 		cfg.KeyFunc = func(c *core.Context) string {
-			return string(c.RequestCtx.Method()) + ":" +
-				string(c.RequestCtx.Host()) +
-				string(c.RequestCtx.Path()) + "?" +
-				string(c.RequestCtx.QueryArgs().QueryString())
+			ctx := c.RequestCtx
+			key := string(ctx.Method()) + "\n" + string(ctx.Host()) + "\n" +
+				string(ctx.URI().PathOriginal()) + "?" + string(ctx.QueryArgs().QueryString())
+			if !ctx.IsGet() && !ctx.IsHead() {
+				sum := sha256.Sum256(ctx.PostBody())
+				key += "\n" + string(sum[:])
+			}
+			return key
 		}
 	}
 
@@ -139,7 +148,7 @@ func Cache(cfg CacheConfig) core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
 			req := &c.RequestCtx.Request.Header
-			if !allowed[string(c.RequestCtx.Method())] ||
+			if !allowed[string(c.RequestCtx.Method())] || c.Private() ||
 				len(req.Peek("Authorization")) > 0 || len(req.Peek("Cookie")) > 0 {
 				return next(c)
 			}
@@ -164,7 +173,7 @@ func Cache(cfg CacheConfig) core.Middleware {
 			}
 
 			status := res.StatusCode()
-			if status < 200 || status >= 300 || res.IsBodyStream() ||
+			if status < 200 || status >= 300 || res.IsBodyStream() || c.Private() ||
 				len(res.Header.Peek("Vary")) != varyBefore ||
 				len(res.Header.Peek("Content-Encoding")) > 0 ||
 				len(res.Header.Peek("Set-Cookie")) > 0 ||

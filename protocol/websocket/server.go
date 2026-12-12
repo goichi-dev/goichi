@@ -2,12 +2,12 @@ package websocket
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"github.com/fasthttp/websocket"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 	"log"
@@ -223,20 +223,9 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 		NoDefaultServerHeader: true,
 	}
 
-	ln, err := net.Listen("tcp", addr)
+	ln, err := netutil.Listen(addr, ws.config.TLSCertFile, ws.config.TLSKeyFile)
 	if err != nil {
-		return err
-	}
-
-	if ws.config.TLSEnabled() {
-		cert, err := tls.LoadX509KeyPair(ws.config.TLSCertFile, ws.config.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("websocket tls: %w", err)
-		}
-		ln = tls.NewListener(ln, &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		})
+		return fmt.Errorf("websocket: %w", err)
 	}
 
 	ws.mu.Lock()
@@ -260,7 +249,7 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 	// The path check stays permissive: the server may be mounted under a prefix
 	// So we only check path if we are NOT running as a mounted handler?
-	if ws.isRunning && string(ctx.Path()) != ws.config.Path {
+	if ws.IsRunning() && string(ctx.Path()) != ws.config.Path {
 		ctx.Error("Not Found", fasthttp.StatusNotFound)
 		return
 	}

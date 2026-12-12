@@ -97,6 +97,9 @@ func Timeout(d time.Duration) core.Middleware {
 				// Handler won: publish its response to the real context.
 				r.sub.Response.CopyTo(&c.RequestCtx.Response)
 				c.Locals = subCtx.Locals
+				if subCtx.Private() {
+					c.SetPrivate()
+				}
 				return r.err
 			}
 
