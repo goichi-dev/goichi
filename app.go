@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"os"
@@ -22,17 +21,18 @@ import (
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/goichi-dev/goichi/openapi"
 	"github.com/goichi-dev/goichi/protocol"
-	"github.com/soheilhy/cmux"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttputil"
 )
 
 // ServerConfig controls the HTTP listener and process model.
 type ServerConfig struct {
-	AppName                string
-	Multiprocess           bool
-	NumChildren            int
-	ShowStartup            *bool
+	AppName      string
+	Multiprocess bool
+	NumChildren  int
+	// ShowStartup set to false prints nothing about the app at startup.
+	ShowStartup *bool
+	// StartupBanner replaces the line that names the app and its address.
 	StartupBanner          string
 	EnablePortMultiplexing bool
 	ReadTimeout            time.Duration
@@ -74,8 +74,9 @@ type ServerConfig struct {
 	// which tells a scanner nothing about the software to look up.
 	ServerHeader string
 
-	// TLSCertFile and TLSKeyFile, when both set, serve the main HTTP listener
-	// over TLS (https). Leave empty when TLS is terminated upstream.
+	// TLSCertFile and TLSKeyFile serve the main port over TLS (https), and with
+	// EnablePortMultiplexing every protocol on it. Set both, or neither when TLS
+	// is terminated upstream: Listen refuses one without the other.
 	TLSCertFile string
 	TLSKeyFile  string
 }
@@ -123,7 +124,8 @@ type Config struct {
 	Routing RoutingConfig
 	Docs    DocsConfig
 	JWT     middleware.JWTConfig
-	// Security is the default security scheme advertised in generated docs.
+	// Security is the security scheme generated docs advertise unless their
+	// DocsConfig names another.
 	Security openapi.SecurityScheme
 	// JSON replaces go-json in Context.JSON and Context.Bind for routes served
 	// by the router. Leave it zero to keep go-json.
@@ -180,7 +182,7 @@ type App struct {
 	onShutdown  []func()
 	life        *lifecycle
 
-	protocolMiddlewares []ProtocolFastHTTPMiddleware
+	protocolMiddlewares []protocolMiddleware
 
 	// Unified JWT configuration
 	jwtConfig *middleware.JWTConfig
@@ -244,8 +246,7 @@ func New(config Config) *App {
 	// Recover first so it wraps every other middleware and the handler: an
 	// unrecovered panic in fasthttp tears down the whole process, not just the
 	// request. Security headers are on by default.
-	app.Use(middleware.Recover())
-	app.UseProtocol(MiddlewareAsProtocol(middleware.Recover()))
+	app.UseAll(middleware.Recover())
 	app.UseAll(middleware.SecurityHeaders())
 	if config.JWT.Enabled() {
 		app.SetJWTAuth(config.JWT)
@@ -338,7 +339,7 @@ func (a *App) Use(m ...Middleware) { a.Router.Use(m...) }
 func (a *App) UseAll(m ...Middleware) {
 	a.Use(m...)
 	for _, mw := range m {
-		a.UseProtocol(MiddlewareAsProtocol(mw))
+		a.protocolMiddlewares = append(a.protocolMiddlewares, protocolMiddleware{wrap: MiddlewareAsProtocol(mw), onRouter: true})
 	}
 }
 
@@ -430,53 +431,7 @@ func (a *App) Listen(addr string) error {
 		return err
 	}
 
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("failed to listen: %w", err)
-	}
-
-	var httpLn net.Listener
-	var grpcLn net.Listener
-	var mqttLn net.Listener
-	var m cmux.CMux
-
-	if a.Config.Server.EnablePortMultiplexing {
-		m = cmux.New(ln)
-		grpcLn = m.MatchWithWriters(cmux.HTTP2MatchHeaderFieldSendSettings("content-type", "application/grpc"))
-		mqttLn = m.Match(func(r io.Reader) bool {
-			buf := make([]byte, 1)
-			if _, err := io.ReadFull(r, buf); err != nil {
-				return false
-			}
-			return buf[0] == 0x10
-		})
-		httpLn = m.Match(cmux.Any())
-
-		// Inject listeners into protocols
-		for _, h := range a.GetProtocols().GetAll() {
-			switch h.GetName() {
-			case "grpc":
-				h.SetListener(grpcLn)
-			case "mqtt":
-				h.SetListener(mqttLn)
-			}
-		}
-	} else {
-		httpLn = ln
-	}
-
-	host := displayHost(addr, a.Config.Server.TLSEnabled())
-	if *a.Config.Server.ShowStartup {
-		log.Printf("🚀 %s listening on %s", a.Config.Server.AppName, host)
-		if a.Config.Docs.Enable {
-			log.Printf("📖 Docs: %s%s", host, a.Config.Docs.Path)
-		}
-		for _, doc := range a.docsConfigs {
-			log.Printf("📖 Docs: %s%s", host, doc.Path)
-		}
-	}
-
-	return a.serveUntilStopped(ln, httpLn, m, a.shutdownTimeout(listenShutdownTimeout))
+	return a.serveOn(func() (net.Listener, error) { return net.Listen("tcp", addr) }, addr, listenShutdownTimeout)
 }
 
 // checkMultiprocess rejects the configurations in which the multiprocess model
@@ -624,59 +579,7 @@ func (a *App) ListenGraceful(addr string) error {
 	}
 
 	lc := getListenConfig(a.Config.Server.Multiprocess)
-	ln, err := lc.Listen(context.Background(), "tcp", addr)
-	if err != nil {
-		return fmt.Errorf("failed to listen: %w", err)
-	}
-
-	var httpLn net.Listener
-	var grpcLn net.Listener
-	var mqttLn net.Listener
-	var m cmux.CMux
-
-	if a.Config.Server.EnablePortMultiplexing {
-		m = cmux.New(ln)
-		grpcLn = m.MatchWithWriters(cmux.HTTP2MatchHeaderFieldSendSettings("content-type", "application/grpc"))
-		mqttLn = m.Match(func(r io.Reader) bool {
-			buf := make([]byte, 1)
-			if _, err := io.ReadFull(r, buf); err != nil {
-				return false
-			}
-			return buf[0] == 0x10
-		})
-		httpLn = m.Match(cmux.Any())
-
-		// Inject listeners into protocols
-		for _, h := range a.GetProtocols().GetAll() {
-			switch h.GetName() {
-			case "grpc":
-				h.SetListener(grpcLn)
-			case "mqtt":
-				h.SetListener(mqttLn)
-			}
-		}
-	} else {
-		httpLn = ln
-	}
-
-	host := displayHost(addr, a.Config.Server.TLSEnabled())
-
-	if *a.Config.Server.ShowStartup {
-		banner := a.Config.Server.StartupBanner
-		if banner == "" {
-			banner = fmt.Sprintf("🚀 %s listening on %s", a.Config.Server.AppName, host)
-		}
-		log.Println(banner)
-
-		if a.Config.Docs.Enable {
-			log.Printf("📖 Docs: %s%s", host, a.Config.Docs.Path)
-		}
-		for _, doc := range a.docsConfigs {
-			log.Printf("📖 Docs: %s%s", host, doc.Path)
-		}
-	}
-
-	return a.serveUntilStopped(ln, httpLn, m, a.shutdownTimeout(gracefulShutdownTimeout))
+	return a.serveOn(func() (net.Listener, error) { return lc.Listen(context.Background(), "tcp", addr) }, addr, gracefulShutdownTimeout)
 }
 
 // prepare validates the configuration and finalises the route table. It runs
@@ -705,10 +608,24 @@ func (a *App) newServer() *fasthttp.Server {
 		MaxConnsPerIP:         a.Config.Server.MaxConnsPerIP,
 		MaxRequestsPerConn:    a.Config.Server.MaxRequestsPerConn,
 		ReadBufferSize:        a.Config.Server.ReadBufferSize,
+		ErrorHandler:          requestError,
 		CloseOnShutdown:       true,
 		Name:                  a.Config.Server.ServerHeader,
 		NoDefaultServerHeader: a.Config.Server.ServerHeader == "",
 	}
+}
+
+func requestError(ctx *fasthttp.RequestCtx, err error) {
+	status, msg := core.StatusBadRequest, "malformed request"
+	if _, ok := errors.AsType[*fasthttp.ErrSmallBuffer](err); ok {
+		status, msg = fasthttp.StatusRequestHeaderFieldsTooLarge, "request header too large"
+	} else if errors.Is(err, fasthttp.ErrBodyTooLarge) {
+		status, msg = fasthttp.StatusRequestEntityTooLarge, "request body too large"
+	} else if t, ok := errors.AsType[net.Error](err); ok && t.Timeout() {
+		status, msg = fasthttp.StatusRequestTimeout, "request timeout"
+	}
+	ctx.SetStatusCode(status)
+	_ = core.WriteJSONError(ctx, msg)
 }
 
 // panicGuard is the last line of defence: fasthttp does not recover panics, so
@@ -747,7 +664,10 @@ func displayHost(addr string, tls bool) string {
 func (a *App) serve(server *fasthttp.Server, ln net.Listener) error {
 	cfg := &a.Config.Server
 	ln = newTimeoutListener(ln, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout)
-	if a.Config.Server.TLSEnabled() {
+	if cfg.TLSEnabled() && cfg.EnablePortMultiplexing {
+		return server.Serve(tlsView{ln})
+	}
+	if cfg.TLSEnabled() {
 		return server.ServeTLS(ln, a.Config.Server.TLSCertFile, a.Config.Server.TLSKeyFile)
 	}
 	return server.Serve(ln)
@@ -776,8 +696,8 @@ func (a *App) registerAllDocs() {
 			PageTitle:   a.Config.Docs.PageTitle,
 			DarkMode:    a.Config.Docs.DarkMode,
 			ScalarJSURL: a.Config.Docs.ScalarJSURL,
-			Security:    a.Config.Security,
-			Filter:      nil,
+			Security:    a.Config.Docs.Security,
+			Filter:      a.Config.Docs.Filter,
 			Spec:        a.Config.Docs.Spec,
 			Middleware:  a.Config.Docs.Middleware,
 		})
@@ -841,5 +761,9 @@ func (a *App) generateSchema(config DocsConfig) string {
 			ContentType:   r.ContentType,
 		})
 	}
-	return openapi.GenerateSchema(config.Title, config.Desc, raw, config.Security)
+	security := config.Security
+	if security == openapi.SecurityNone {
+		security = a.Config.Security
+	}
+	return openapi.GenerateSchema(config.Title, config.Desc, raw, security)
 }

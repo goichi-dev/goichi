@@ -149,6 +149,7 @@ func (a *App) serveUntilStopped(root, httpLn net.Listener, m cmux.CMux, timeout 
 		}
 	}()
 
+	defer func() { _ = root.Close() }()
 	failed := make(chan error, 2)
 	go func() {
 		failed <- a.serve(server, httpLn)

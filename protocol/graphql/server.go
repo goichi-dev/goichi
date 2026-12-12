@@ -2,7 +2,6 @@ package graphql
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"log"
 	"net"
@@ -14,11 +13,15 @@ import (
 	gql "github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/handler"
 	"github.com/99designs/gqlgen/graphql/handler/extension"
+	"github.com/99designs/gqlgen/graphql/handler/lru"
+	"github.com/99designs/gqlgen/graphql/handler/transport"
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
+	"github.com/vektah/gqlparser/v2/ast"
 )
 
 type GraphQLServer struct {
@@ -97,11 +100,16 @@ func (gs *GraphQLServer) buildGQLHandler() fasthttp.RequestHandler {
 			ctx.SetBodyString(`{"data":{"ping":"pong"}}`)
 		}
 	} else {
-		srv := handler.NewDefaultServer(schema)
+		srv := newServer(schema)
+		srv.Use(shapeLimit{depth: gs.config.MaxQueryDepth})
+		if gs.config.Timeout > 0 {
+			srv.Use(timeLimit(time.Duration(gs.config.Timeout) * time.Second))
+		}
 		if gs.config.MaxComplexity > 0 {
 			srv.Use(extension.FixedComplexityLimit(gs.config.MaxComplexity))
 		}
 		if !gs.config.EnableIntrospection {
+			srv.SetDisableSuggestion(true)
 			srv.AroundOperations(func(ctx context.Context, next gql.OperationHandler) gql.ResponseHandler {
 				gql.GetOperationContext(ctx).DisableIntrospection = true
 				return next(ctx)
@@ -110,6 +118,25 @@ func (gs *GraphQLServer) buildGQLHandler() fasthttp.RequestHandler {
 		base = fasthttpadaptor.NewFastHTTPHandler(srv)
 	}
 	return gs.withAuth(base)
+}
+
+// newServer is handler.NewDefaultServer with bounds on what a query may cost
+// before it is known to be valid.
+func newServer(schema gql.ExecutableSchema) *handler.Server {
+	srv := handler.New(schema)
+	srv.AddTransport(transport.Websocket{KeepAlivePingInterval: 10 * time.Second})
+	srv.AddTransport(transport.Options{})
+	srv.AddTransport(transport.GET{})
+	srv.AddTransport(transport.POST{})
+	srv.AddTransport(transport.MultipartForm{})
+
+	parsed := smallCache[*ast.QueryDocument]{lru.New[*ast.QueryDocument](1000), func(query string, _ *ast.QueryDocument) int { return len(query) }}
+	srv.SetQueryCache(parsed)
+	srv.SetParserTokenLimit(maxTokens)
+	srv.Use(extension.Introspection{})
+	srv.Use(extension.AutomaticPersistedQuery{Cache: smallCache[string]{lru.New[string](100), func(_, query string) int { return len(query) }}})
+	srv.Use(fieldLimit{parsed})
+	return srv
 }
 
 // withAuth wraps a handler so it rejects requests lacking a valid JWT when a
@@ -234,20 +261,9 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(gs.config.Address, strconv.Itoa(gs.config.Port))
-	ln, err := net.Listen("tcp", addr)
+	ln, err := netutil.Listen(addr, gs.config.TLSCertFile, gs.config.TLSKeyFile)
 	if err != nil {
-		return err
-	}
-
-	if gs.config.TLSEnabled() {
-		cert, err := tls.LoadX509KeyPair(gs.config.TLSCertFile, gs.config.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("graphql tls: %w", err)
-		}
-		ln = tls.NewListener(ln, &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		})
+		return fmt.Errorf("graphql: %w", err)
 	}
 
 	gs.mu.Lock()

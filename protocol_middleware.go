@@ -7,23 +7,46 @@ import (
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
 	"log"
+	"sync"
 )
 
 type ProtocolFastHTTPMiddleware func(next fasthttp.RequestHandler) fasthttp.RequestHandler
 
-func (a *App) UseProtocol(m ...ProtocolFastHTTPMiddleware) {
-	a.protocolMiddlewares = append(a.protocolMiddlewares, m...)
+type protocolMiddleware struct {
+	wrap     ProtocolFastHTTPMiddleware
+	onRouter bool
 }
 
-func chainProtocolFastHTTP(mws []ProtocolFastHTTPMiddleware, next fasthttp.RequestHandler) fasthttp.RequestHandler {
-	for i := len(mws) - 1; i >= 0; i-- {
-		next = mws[i](next)
+// UseProtocol registers middleware in front of the WebSocket, GraphQL and MCP
+// HTTP servers, on a port of their own and on the shared one. ConnectServer gets
+// it only on the shared port. gRPC, MQTT, raw MCP and the TCP proxy are not HTTP
+// and never run it. Register it before Listen.
+func (a *App) UseProtocol(m ...ProtocolFastHTTPMiddleware) {
+	for _, mw := range m {
+		a.protocolMiddlewares = append(a.protocolMiddlewares, protocolMiddleware{wrap: mw})
+	}
+}
+
+func (a *App) wrapProtocolFastHTTP(next fasthttp.RequestHandler, behindRouter bool) fasthttp.RequestHandler {
+	for i := len(a.protocolMiddlewares) - 1; i >= 0; i-- {
+		if mw := a.protocolMiddlewares[i]; !mw.onRouter || !behindRouter {
+			next = mw.wrap(next)
+		}
 	}
 	return next
 }
 
-func (a *App) wrapProtocolFastHTTP(next fasthttp.RequestHandler) fasthttp.RequestHandler {
-	return chainProtocolFastHTTP(a.protocolMiddlewares, next)
+func (a *App) mountProtocol(h fasthttp.RequestHandler, paths []string) {
+	wrapped := sync.OnceValue(func() fasthttp.RequestHandler { return a.wrapProtocolFastHTTP(h, true) })
+	if len(paths) == 0 {
+		paths = []string{"/*path"}
+	}
+	for _, p := range paths {
+		a.Router.ANY(p, func(c *Context) error {
+			wrapped()(c.RequestCtx)
+			return nil
+		}).HideDoc()
+	}
 }
 
 func MiddlewareAsProtocol(m Middleware) ProtocolFastHTTPMiddleware {
@@ -47,43 +70,16 @@ func MiddlewareAsProtocol(m Middleware) ProtocolFastHTTPMiddleware {
 func (a *App) registerProtocolHooks(handler protocol.ProtocolHandler) {
 	if a.Config.Server.EnablePortMultiplexing {
 		// If it's an HTTP protocol, mount it on the main router
-		paths := handler.GetPaths()
 		if fa, ok := handler.(protocol.FastHTTPHandlerAware); ok {
-			h := fa.Handler()
-			if len(paths) > 0 {
-				for _, p := range paths {
-					a.Router.ANY(p, func(c *Context) error {
-						h(c.RequestCtx)
-						return nil
-					}).HideDoc()
-				}
-			} else {
-				a.Router.ANY("/*path", func(c *Context) error {
-					h(c.RequestCtx)
-					return nil
-				}).HideDoc()
-			}
+			a.mountProtocol(fa.Handler(), handler.GetPaths())
 		} else if ha, ok := handler.(protocol.HTTPHandlerAware); ok {
-			h := fasthttpadaptor.NewFastHTTPHandler(ha.HTTPHandler())
-			if len(paths) > 0 {
-				for _, p := range paths {
-					a.Router.ANY(p, func(c *Context) error {
-						h(c.RequestCtx)
-						return nil
-					}).HideDoc()
-				}
-			} else {
-				a.Router.ANY("/*path", func(c *Context) error {
-					h(c.RequestCtx)
-					return nil
-				}).HideDoc()
-			}
+			a.mountProtocol(fasthttpadaptor.NewFastHTTPHandler(ha.HTTPHandler()), handler.GetPaths())
 		}
 	}
 
 	if fa, ok := handler.(protocol.FastHTTPAware); ok {
 		fa.SetFastHTTPOuterMiddleware(func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
-			return a.wrapProtocolFastHTTP(next)
+			return a.wrapProtocolFastHTTP(next, false)
 		})
 	}
 }

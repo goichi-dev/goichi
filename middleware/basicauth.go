@@ -76,6 +76,7 @@ func BasicAuth(cfg BasicAuthConfig) core.Middleware {
 			if !ok || !valid(user, password) {
 				return reject(c)
 			}
+			c.SetPrivate()
 			c.Set(BasicAuthUserKey, user)
 			return next(c)
 		}

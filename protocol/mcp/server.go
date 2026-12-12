@@ -2,12 +2,12 @@ package mcp
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	"io"
 	"log"
@@ -210,27 +210,17 @@ func (ms *MCPServer) Start(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(ms.config.Address, strconv.Itoa(ms.config.Port))
-	listener, err := net.Listen("tcp", addr)
+	listener, err := netutil.Listen(addr, ms.config.TLSCertFile, ms.config.TLSKeyFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("mcp: %w", err)
 	}
 
-	if ms.config.TLSEnabled() {
-		cert, err := tls.LoadX509KeyPair(ms.config.TLSCertFile, ms.config.TLSKeyFile)
-		if err != nil {
-			listener.Close()
-			return fmt.Errorf("mcp tls: %w", err)
-		}
-		listener = tls.NewListener(listener, &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		})
-	}
-
+	ms.mu.Lock()
 	ms.listener = listener
 	ms.isRunning = true
+	ms.mu.Unlock()
 
-	go ms.acceptConnections()
+	go netutil.AcceptLoop(listener, ms.done, func(err error) { log.Printf("[MCP] Accept error: %v", err) }, ms.handleConnection)
 
 	log.Printf("[MCP] Server started on %s", addr)
 	ms.mu.RLock()
@@ -274,23 +264,6 @@ func (ms *MCPServer) IsRunning() bool {
 	ms.mu.RLock()
 	defer ms.mu.RUnlock()
 	return ms.isRunning
-}
-
-func (ms *MCPServer) acceptConnections() {
-	for {
-		conn, err := ms.listener.Accept()
-		if err != nil {
-			select {
-			case <-ms.done:
-				return
-			default:
-				log.Printf("[MCP] Accept error: %v", err)
-			}
-			continue
-		}
-
-		go ms.handleConnection(conn)
-	}
 }
 
 func (ms *MCPServer) handleConnection(conn net.Conn) {
@@ -455,7 +428,14 @@ func (ms *MCPServer) handleRequest(ctx context.Context, session *MCPSession, req
 
 		// Call the handler WITHOUT holding the registry lock so a slow or
 		// re-entrant tool cannot stall connection handling or deadlock.
-		result, err := runTool(ctx, tool, params.Arguments)
+		call := func(ctx context.Context) (any, error) { return runTool(ctx, tool, params.Arguments) }
+		var result any
+		var err error
+		if ms.config.Timeout > 0 {
+			result, err = runWithTimeout(ctx, ms.config.Timeout, call)
+		} else {
+			result, err = call(ctx)
+		}
 		if err != nil {
 			resp.Error = map[string]any{"code": -32000, "message": err.Error()}
 			return resp

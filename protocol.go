@@ -2,6 +2,7 @@ package goichi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/goichi-dev/goichi/protocol"
 )
@@ -10,7 +11,10 @@ func (a *App) GetProtocols() *protocol.ProtocolRegistry {
 	return a.Registry
 }
 
+// StartAllProtocols starts every registered protocol that has a port of its own
+// and joins the errors of those that could not start.
 func (a *App) StartAllProtocols(ctx context.Context) error {
+	var errs []error
 	for name, handler := range a.Registry.GetAll() {
 		if a.Config.Server.EnablePortMultiplexing {
 			// Skip protocols that are mounted as HTTP handlers on the main router
@@ -22,10 +26,10 @@ func (a *App) StartAllProtocols(ctx context.Context) error {
 			}
 		}
 		if err := handler.Start(ctx); err != nil {
-			return fmt.Errorf("failed to start protocol %s: %w", name, err)
+			errs = append(errs, fmt.Errorf("failed to start protocol %s: %w", name, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (a *App) StartProtocols(ctx context.Context, names ...string) error {

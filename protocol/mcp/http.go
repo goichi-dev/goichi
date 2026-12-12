@@ -3,7 +3,6 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 )
@@ -103,10 +103,6 @@ func (c *HTTPConfig) SetDefaults() {
 	if c.ServerVersion == "" {
 		c.ServerVersion = "1.0.0"
 	}
-}
-
-func (c HTTPConfig) tlsEnabled() bool {
-	return c.TLSCertFile != "" && c.TLSKeyFile != ""
 }
 
 // HTTPServer serves the tools, resources and prompts of an MCPServer over MCP
@@ -232,20 +228,9 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 	addr := net.JoinHostPort(hs.config.Address, strconv.Itoa(hs.config.Port))
 	if ln == nil {
 		var err error
-		ln, err = net.Listen("tcp", addr)
+		ln, err = netutil.Listen(addr, hs.config.TLSCertFile, hs.config.TLSKeyFile)
 		if err != nil {
-			return err
-		}
-		if hs.config.tlsEnabled() {
-			cert, err := tls.LoadX509KeyPair(hs.config.TLSCertFile, hs.config.TLSKeyFile)
-			if err != nil {
-				ln.Close()
-				return fmt.Errorf("mcp-http tls: %w", err)
-			}
-			ln = tls.NewListener(ln, &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				MinVersion:   tls.VersionTLS12,
-			})
+			return fmt.Errorf("mcp-http: %w", err)
 		}
 		hs.listener = ln
 	}

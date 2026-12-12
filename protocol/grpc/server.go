@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"fmt"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -13,7 +14,6 @@ import (
 	"log"
 	"net"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -122,6 +122,9 @@ func (gs *GRPCServer) Start(ctx context.Context) error {
 		}))
 	}
 
+	if err := netutil.CheckTLS(gs.config.TLSCertFile, gs.config.TLSKeyFile); err != nil {
+		return fmt.Errorf("grpc tls: %w", err)
+	}
 	if gs.config.TLSEnabled() {
 		creds, err := credentials.NewServerTLSFromFile(gs.config.TLSCertFile, gs.config.TLSKeyFile)
 		if err != nil {
@@ -248,7 +251,7 @@ func (gs *GRPCServer) unifiedAuthInterceptor(verify middleware.TokenVerifier) gr
 
 		var raw string
 		if len(vals) > 0 {
-			raw = strings.TrimPrefix(strings.TrimSpace(vals[0]), "Bearer ")
+			raw = netutil.BearerToken(vals[0])
 		}
 
 		if raw == "" {
@@ -291,7 +294,7 @@ func (gs *GRPCServer) unifiedAuthStreamInterceptor(verify middleware.TokenVerifi
 
 		var raw string
 		if len(vals) > 0 {
-			raw = strings.TrimPrefix(strings.TrimSpace(vals[0]), "Bearer ")
+			raw = netutil.BearerToken(vals[0])
 		}
 
 		if raw == "" {

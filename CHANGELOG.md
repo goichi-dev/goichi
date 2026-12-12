@@ -31,12 +31,58 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `Proxy.SetUpstream` and `RemoveUpstream` change the list while it runs.
 - `proxy.Config.PreserveHost` sends the inbound `Host` upstream.
 
+- `Context.SetPrivate` marks an answer as meant for one client, so `Cache` leaves
+  it alone. Call it in authentication of your own; `JWT`, `KeyAuth` and
+  `BasicAuth` do.
+
 ### Changed
 
+- A certificate file without its key file, or the reverse, is an error when the
+  server or protocol starts. It served clear text without a word.
+- With `EnablePortMultiplexing`, `ServerConfig.TLSCertFile` encrypts gRPC and MQTT
+  on the shared port too. They were served in clear text next to HTTPS.
+- GraphQL: `MaxQueryDepth`, 10 by default, and `Timeout`, 30 seconds, had no
+  effect and now do. A query may hold at most 1000 fields. Without introspection,
+  errors no longer suggest field names.
+- MQTT: `MaxMessageSize`, `MaxQueuedMessages` and `MaxConnections` had no effect on
+  the broker and now do: 256 KB, 1000 and 5000 by default. A client has ten
+  seconds to send its CONNECT.
+- `ConnectServer` starts only when its `Enabled` is set, like every other protocol.
+- A request over `MaxRequestBodySize` is answered 413 instead of 400, and requests
+  that cannot be read are answered in JSON like every other error.
+- `Config.Docs.Security` and `Config.Docs.Filter` were ignored, so a route meant to
+  be left out was shown in the docs. A docs page without a scheme of its own
+  takes `Config.Security`.
 - The proxy answers 504 instead of 502 when the upstream does not answer in time.
+
+### Removed
+
+- `MQTTConfig.BrokerPath` and `PersistencePath`, which never did anything.
 
 ### Fixed
 
+- **`middleware.Cache` gave one caller's answer to another** on routes behind
+  `KeyAuth`, or behind `JWT` with a token from another header than
+  `Authorization`. Only requests with `Authorization` or a cookie were left out.
+  With `Methods` including POST, requests with different bodies shared an answer.
+- **One GraphQL request could keep a CPU busy for more than 20 seconds**: the time to validate a
+  query grew with the square of its number of fields, before any limit applied.
+- **Five bytes made the MQTT broker allocate 256 MB** for a client that had not
+  logged in, and clients that stayed silent were kept forever.
+- On a shared port a client that did not say which protocol it speaks was kept
+  forever, and one that started HTTP/2 could fill the memory.
+- `UseProtocol` middleware did not run for protocols on the shared port.
+- The TCP proxy and MQTT on a shared port stopped accepting for good after one
+  error, such as a moment without free file descriptors.
+- One protocol that could not start kept others from starting.
+- `MCPConfig.Timeout` did not end a tool call on the raw TCP server.
+- `ConnectServer` could not be started again after `Stop`, and waited forever for
+  the headers of a slow client.
+- A protocol that failed to load its certificate kept its port.
+- `ServerConfig.StartupBanner` had no effect with `Listen`.
+- The `Bearer` scheme of a token is accepted in any case.
+- `PrometheusConfig.Buckets` ending in `+Inf` made metrics Prometheus refuses.
+  Repeated bounds and NaN are now refused at startup.
 - `proxy.Config.Host` sent requests to that host instead of `Target`, and had no
   effect on WebSocket upgrades. It is now only the `Host` header. Its
   documentation said that an empty `Host` forwards the inbound one; plain requests

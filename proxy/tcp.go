@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/internal/guard"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/protocol"
 )
 
@@ -209,22 +210,10 @@ func (p *TCPProxy) Start(ctx context.Context) error {
 
 	if p.listener == nil {
 		addr := net.JoinHostPort(p.config.Address, strconv.Itoa(p.config.Port))
-		ln, err := net.Listen("tcp", addr)
+		ln, err := netutil.Listen(addr, p.config.TLSCertFile, p.config.TLSKeyFile)
 		if err != nil {
 			p.mu.Unlock()
 			return fmt.Errorf("%s: listen on %s: %w", p.config.Name, addr, err)
-		}
-		if p.config.TLSEnabled() {
-			cert, err := tls.LoadX509KeyPair(p.config.TLSCertFile, p.config.TLSKeyFile)
-			if err != nil {
-				_ = ln.Close()
-				p.mu.Unlock()
-				return fmt.Errorf("%s: load TLS keypair: %w", p.config.Name, err)
-			}
-			ln = tls.NewListener(ln, &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				MinVersion:   tls.VersionTLS12,
-			})
 		}
 		p.listener = ln
 	}
@@ -237,7 +226,9 @@ func (p *TCPProxy) Start(ctx context.Context) error {
 
 	p.checker.start()
 
-	go p.acceptLoop(serveCtx, ln)
+	go netutil.AcceptLoop(ln, serveCtx.Done(),
+		func(err error) { log.Printf("[%s] Accept error: %v", p.config.Name, err) },
+		func(conn net.Conn) { p.accept(serveCtx, conn) })
 	log.Printf("[%s] %s", p.config.Name, p.GetInfo())
 	return nil
 }
@@ -281,37 +272,25 @@ func (p *TCPProxy) Stop(ctx context.Context) error {
 	return nil
 }
 
-func (p *TCPProxy) acceptLoop(ctx context.Context, ln net.Listener) {
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				continue
-			}
-			return
-		}
-
-		if max := p.config.MaxConnections; max > 0 && p.active.Load() >= max {
-			p.reportErr(&TCPConn{Client: conn}, fmt.Errorf("connection limit of %d reached", max))
-			_ = conn.Close()
-			continue
-		}
-
-		p.conns.Add(1)
-		p.active.Add(1)
-		p.total.Add(1)
-		go func() {
-			defer p.conns.Done()
-			defer p.active.Add(-1)
-			p.handle(ctx, conn)
-		}()
+func (p *TCPProxy) accept(ctx context.Context, conn net.Conn) {
+	p.mu.RLock()
+	if !p.isRunning {
+		p.mu.RUnlock()
+		_ = conn.Close()
+		return
 	}
+	p.conns.Add(1)
+	p.mu.RUnlock()
+	defer p.conns.Done()
+
+	defer p.active.Add(-1)
+	if n, limit := p.active.Add(1), p.config.MaxConnections; limit > 0 && n > limit {
+		p.reportErr(&TCPConn{Client: conn}, fmt.Errorf("connection limit of %d reached", limit))
+		_ = conn.Close()
+		return
+	}
+	p.total.Add(1)
+	p.handle(ctx, conn)
 }
 
 func (p *TCPProxy) handle(ctx context.Context, client net.Conn) {

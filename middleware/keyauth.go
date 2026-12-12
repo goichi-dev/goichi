@@ -60,6 +60,7 @@ func KeyAuth(cfg KeyAuthConfig) core.Middleware {
 			if len(key) == 0 || !valid(string(key)) {
 				return reject(c)
 			}
+			c.SetPrivate()
 			return next(c)
 		}
 	}

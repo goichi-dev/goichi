@@ -2,6 +2,9 @@ package grpc
 
 import "github.com/goichi-dev/goichi/protocol"
 
+// GRPCConfig configures GRPCServer. ConnectServer uses only the ProtocolConfig
+// in it: the limits of a Connect service are options of its handler, such as
+// connect.WithReadMaxBytes.
 type GRPCConfig struct {
 	protocol.ProtocolConfig
 	MaxConcurrentStreams uint32 // default 100
