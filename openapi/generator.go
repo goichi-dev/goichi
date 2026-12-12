@@ -2,12 +2,18 @@ package openapi
 
 import (
 	"fmt"
+	"html"
 	"net/url"
 	"reflect"
 	"strings"
 )
 
-const defaultScalarJSURL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@latest/dist/browser/standalone.js"
+// The bundle runs on the app's own origin, so its version and hash are fixed: a
+// release of Scalar, or a CDN, cannot change what the page runs.
+const (
+	defaultScalarJSURL     = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.2/dist/browser/standalone.js"
+	defaultScalarIntegrity = "sha384-YuOZ5jIbldSgSuttNfyeouw1g/AT8JOEM2ghjtTg9JAozxF7Ut4FOSqfQXp3LU33"
+)
 
 type RouteInfo struct {
 	Method        string
@@ -161,16 +167,17 @@ func buildSecuritySchemes(s SecurityScheme) string {
 	}
 }
 
+// ScalarHTML returns the page that shows the document at specURL. An empty jsURL
+// means the default CDN bundle, which the browser checks against a known hash.
 func ScalarHTML(pageTitle, specURL string, darkMode bool, jsURL string) string {
+	integrity := ""
 	if jsURL == "" {
 		jsURL = defaultScalarJSURL
+		integrity = ` integrity="` + defaultScalarIntegrity + `" crossorigin="anonymous"`
 	}
-	cssURL := strings.Replace(jsURL, ".js", ".css", 1)
 
-	darkConfig := ""
-	if darkMode {
-		darkConfig = ` data-configuration='{"darkMode":true}'`
-	}
+	// Scalar's own services, which take a copy of the API document, stay off.
+	config := fmt.Sprintf(`{"darkMode":%t,"showDeveloperTools":"never","agent":{"disabled":true},"hideClientButton":true,"telemetry":false}`, darkMode)
 
 	return fmt.Sprintf(`<!doctype html>
 <html>
@@ -178,13 +185,12 @@ func ScalarHTML(pageTitle, specURL string, darkMode bool, jsURL string) string {
     <title>%s</title>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="stylesheet" href="%s" />
   </head>
   <body>
-    <script id="api-reference" data-url="%s"%s></script>
-    <script src="%s"></script>
+    <script id="api-reference" data-url="%s" data-configuration='%s'></script>
+    <script src="%s"%s></script>
   </body>
-</html>`, pageTitle, cssURL, specURL, darkConfig, jsURL)
+</html>`, html.EscapeString(pageTitle), html.EscapeString(specURL), config, html.EscapeString(jsURL), integrity)
 }
 
 // ScalarCSP returns the Content-Security-Policy for the page ScalarHTML builds

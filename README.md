@@ -801,6 +801,29 @@ listed in `AllowedOrigins`, which stops DNS-rebinding attacks on a local server.
 Each call gets `Timeout` seconds (default 30) and a panicking tool is answered
 as a failed call. Server-to-client streams (GET) are not offered.
 
+## API reference
+
+`Docs` serves a reference generated from the routes. An app that already has
+Swagger or OpenAPI documents shows those, one page each:
+
+```go
+//go:embed docs/consent/swagger.json
+var consentSpec []byte
+
+app.AddDocs(goichi.DocsConfig{
+	Path:      "/docs/consent",
+	PageTitle: "Consent API",
+	Spec:      consentSpec,
+	Middleware: []goichi.Middleware{
+		middleware.BasicAuth(middleware.BasicAuthConfig{Users: docsUsers}),
+	},
+})
+```
+
+Without `Middleware` anyone who reaches the server can read the page and the
+document. The page loads a fixed version of [Scalar](https://scalar.com) from a
+CDN and the browser checks its hash; `ScalarJSURL` points to a copy of your own.
+
 ## Testing
 
 `App.Test` sends a request through the app — its middleware, router and

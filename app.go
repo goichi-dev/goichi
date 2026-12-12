@@ -1,6 +1,7 @@
 package goichi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/goichi-dev/goichi/openapi"
@@ -132,7 +134,8 @@ type Config struct {
 	Validator func(v any) error
 }
 
-// DocsConfig describes one generated OpenAPI reference page.
+// DocsConfig describes one API reference page, generated from the routes unless
+// Spec is set.
 type DocsConfig struct {
 	Enable      bool
 	Path        string
@@ -143,6 +146,28 @@ type DocsConfig struct {
 	ScalarJSURL string
 	Security    openapi.SecurityScheme
 	Filter      func(*RouteInfo) bool
+
+	// Spec is an existing Swagger 2.0 or OpenAPI 3 document in JSON, such as the
+	// swagger.json swag writes. The page shows it as it is, so Title, Desc,
+	// Security and Filter have no effect. Anything else panics at startup.
+	Spec []byte
+	// Middleware guards the page and the document, which anyone can read
+	// otherwise.
+	Middleware []Middleware
+}
+
+func (d *DocsConfig) checkSpec() {
+	if d.Spec == nil {
+		return
+	}
+	var doc struct{ Swagger, OpenAPI string }
+	if err := json.Unmarshal(d.Spec, &doc); err != nil {
+		panic(fmt.Sprintf("goichi: the Spec of the docs at %q is not JSON: %v", d.Path, err))
+	}
+	if doc.Swagger == "" && doc.OpenAPI == "" {
+		panic(fmt.Sprintf("goichi: the Spec of the docs at %q is no Swagger or OpenAPI document", d.Path))
+	}
+	d.Spec = bytes.Clone(d.Spec)
 }
 
 // App is a configured application: a router, a set of protocol servers and the
@@ -183,6 +208,7 @@ func New(config Config) *App {
 		if config.Docs.Title == "" {
 			config.Docs.Title = config.Server.AppName + " API Reference"
 		}
+		config.Docs.checkSpec()
 	}
 	if config.Docs.PageTitle == "" {
 		config.Docs.PageTitle = config.Server.AppName + " API Reference"
@@ -300,6 +326,7 @@ func (a *App) AddDocs(config DocsConfig) {
 	if config.PageTitle == "" {
 		config.PageTitle = a.Config.Server.AppName + " API Reference"
 	}
+	config.checkSpec()
 	a.docsConfigs = append(a.docsConfigs, config)
 }
 
@@ -750,6 +777,8 @@ func (a *App) registerAllDocs() {
 			ScalarJSURL: a.Config.Docs.ScalarJSURL,
 			Security:    a.Config.Security,
 			Filter:      nil,
+			Spec:        a.Config.Docs.Spec,
+			Middleware:  a.Config.Docs.Middleware,
 		})
 	}
 
@@ -759,6 +788,32 @@ func (a *App) registerAllDocs() {
 }
 
 func (a *App) registerSingleDoc(config DocsConfig) {
+	schema := config.Spec
+	if schema == nil {
+		schema = []byte(a.generateSchema(config))
+	}
+
+	// Serve the OpenAPI schema as a JSON endpoint
+	jsonPath := config.Path + "/openapi.json"
+	a.Router.GET(jsonPath, func(c *Context) error {
+		c.RequestCtx.SetContentType("application/json")
+		c.RequestCtx.Response.SetBodyRaw(schema)
+		return nil
+	}, config.Middleware...).HideDoc().NoAuth()
+
+	// Use the JSON endpoint instead of a data URL for Scalar
+	html := openapi.ScalarHTML(config.PageTitle, jsonPath, config.DarkMode, config.ScalarJSURL)
+	csp := openapi.ScalarCSP(config.ScalarJSURL)
+
+	a.Router.GET(config.Path, func(c *Context) error {
+		c.RequestCtx.Response.Header.Set("Content-Security-Policy", csp)
+		c.RequestCtx.SetContentType("text/html; charset=utf-8")
+		c.RequestCtx.SetBodyString(html)
+		return nil
+	}, config.Middleware...).HideDoc().NoAuth()
+}
+
+func (a *App) generateSchema(config DocsConfig) string {
 	raw := make([]*openapi.RouteInfo, 0, len(a.Router.Routes))
 	for _, r := range a.Router.Routes {
 		if r.Path == "/favicon.ico" {
@@ -785,25 +840,5 @@ func (a *App) registerSingleDoc(config DocsConfig) {
 			ContentType:   r.ContentType,
 		})
 	}
-	description := config.Desc
-	schema := openapi.GenerateSchema(config.Title, description, raw, config.Security)
-
-	// Serve the OpenAPI schema as a JSON endpoint
-	jsonPath := config.Path + "/openapi.json"
-	a.Router.GET(jsonPath, func(c *Context) error {
-		c.RequestCtx.SetContentType("application/json")
-		c.RequestCtx.SetBodyString(schema)
-		return nil
-	}).HideDoc().NoAuth()
-
-	// Use the JSON endpoint instead of a data URL for Scalar
-	html := openapi.ScalarHTML(config.PageTitle, jsonPath, config.DarkMode, config.ScalarJSURL)
-	csp := openapi.ScalarCSP(config.ScalarJSURL)
-
-	a.Router.GET(config.Path, func(c *Context) error {
-		c.RequestCtx.Response.Header.Set("Content-Security-Policy", csp)
-		c.RequestCtx.SetContentType("text/html")
-		c.RequestCtx.SetBodyString(html)
-		return nil
-	}).HideDoc().NoAuth()
+	return openapi.GenerateSchema(config.Title, config.Desc, raw, config.Security)
 }
