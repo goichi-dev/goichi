@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.17.0] - 2026-12-12
+
 ### Added
 
 - Package `session`: server-side sessions in a cookie, with a `Store` interface
@@ -20,8 +22,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `Regenerate` gives a new ID on login, `Destroy` deletes the session and clears
   the cookie; a request still running with the old ID cannot bring it back
   (`Store.Update` writes only to a session that still exists). Idle (30 min) and
-  absolute (24 h) timeouts by default; the cookie
-  is HttpOnly and SameSite=Lax, and Secure on HTTPS.
+  absolute (24 h) timeouts by default; the cookie is HttpOnly and SameSite=Lax,
+  and Secure on HTTPS. The `Timeout` middleware also cancels a slow store.
 - Module `github.com/goichi-dev/goichi/session/redisstore`: a `session.Store`
   on Redis (`*redis.Client`, cluster or ring from go-redis v9), so instances
   share sessions and they survive a restart. Redis expires each key by itself;
@@ -34,11 +36,6 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   accepted while `Types` is empty, `MaxSize` defaults to 10 MiB and is enforced
   on the bytes read, and the file is created with `O_EXCL` and mode 0600 inside
   `dir` opened as an `os.Root`. Errors `ErrUploadTooLarge` and `ErrUploadType`.
-
-### Fixed
-
-- `session` calls the store with `Context()`, so the `Timeout` middleware also
-  cancels a slow store.
 
 ## [0.16.0] - 2026-12-11
 
@@ -884,7 +881,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.17.0
 [0.16.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.16.0
 [0.15.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.15.1
 [0.15.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.15.0
