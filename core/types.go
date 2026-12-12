@@ -104,6 +104,8 @@ type Context struct {
 	Locals     map[string]any
 	// Codec, when set, is used by JSON and Bind instead of go-json.
 	Codec *JSONCodec
+	// Validator, when set, is used by Bind instead of Validate.
+	Validator func(v any) error
 	// Proxies, when set, are the reverse proxies ClientIP believes.
 	Proxies *ProxyTrust
 	// Route is the pattern of the matched route as it was registered, such as
@@ -210,6 +212,16 @@ func (c *Context) Param(key string) string {
 // Query returns a URL query parameter, or the empty string.
 func (c *Context) Query(key string) string {
 	return string(c.RequestCtx.QueryArgs().Peek(key))
+}
+
+// LookupQuery returns a URL query parameter and whether the request has it, to
+// tell "?active=" and "?active" from a request without the parameter.
+func (c *Context) LookupQuery(key string) (string, bool) {
+	args := c.RequestCtx.QueryArgs()
+	if !args.Has(key) {
+		return "", false
+	}
+	return string(args.Peek(key)), true
 }
 
 // QueryDefault returns a URL query parameter, or fallback when it is absent.

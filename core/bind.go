@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
 	"github.com/valyala/fasthttp"
@@ -70,7 +71,8 @@ func (f *formValues) files(key string) []*multipart.FileHeader {
 // header, and a pointer field is allocated only when its value is present. A
 // field of type *multipart.FileHeader or []*multipart.FileHeader tagged form
 // receives the uploaded files of that name. If v implements SetDefaults() it is
-// called next, and the result is validated against the struct's validate tags.
+// called next, and the result is validated against the struct's validate tags,
+// or by the app's own validator when it has one.
 //
 // A body or value that cannot be read is a *BindError and a failed check a
 // *ValidationError; returned from a handler they become 400 and 422.
@@ -119,7 +121,17 @@ func (c *Context) Bind(v any) error {
 		p.SetDefaults()
 	}
 
-	return Validate(v)
+	if c.Validator == nil {
+		return Validate(v)
+	}
+	err := c.Validator(v)
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*ValidationError](err); ok {
+		return err
+	}
+	return &ValidationError{Err: err}
 }
 
 func (c *Context) bindRecursive(rv reflect.Value, form *formValues) error {

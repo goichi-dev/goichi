@@ -117,6 +117,11 @@ type Config struct {
 	// JSON replaces go-json in Context.JSON and Context.Bind for routes served
 	// by the router. Leave it zero to keep go-json.
 	JSON JSONCodec
+	// Validator replaces the validate tags goichi checks in Context.Bind for
+	// routes served by the router, for an app with its own rules or another
+	// validation package. It gets the pointer given to Bind. What it returns
+	// reaches the handler as a *ValidationError with the same text.
+	Validator func(v any) error
 }
 
 // DocsConfig describes one generated OpenAPI reference page.
@@ -192,6 +197,7 @@ func New(config Config) *App {
 		codec := config.JSON
 		app.Router.JSONCodec = &codec
 	}
+	app.Router.Validator = config.Validator
 
 	if app.Config.Server.ShowStartup == nil {
 		t := true

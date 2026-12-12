@@ -11,6 +11,18 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- `CORSConfig.AllowCredentials` and `CORSConfig.AllowOriginFunc`. Credentials
+  with the origin `"*"` or `"null"` panic when the middleware is built, and the
+  function is never asked about `"null"`, which any site can send.
+- `Config.Validator` replaces the validate tags in `Context.Bind` with the app's
+  own validator, such as `validate.Struct` of go-playground/validator. Its error
+  becomes `ValidationError.Err` with the same text; the default error handler
+  answers 422 without that text.
+- `Context.LookupQuery(key)` tells a query parameter that is present but empty
+  from one that is absent.
+
 ## [0.17.0] - 2026-12-12
 
 ### Added
