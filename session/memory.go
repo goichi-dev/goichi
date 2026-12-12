@@ -1,42 +1,49 @@
 package session
 
 import (
+	"container/heap"
 	"context"
 	"sync"
 	"time"
 )
 
-const sweepEvery = time.Minute
+const expirePerCall = 8
 
 // MemoryStore keeps sessions in this process. They are lost on restart and
 // not shared between instances; use a shared store for more than one.
 type MemoryStore struct {
-	mu        sync.Mutex
-	items     map[string]memItem
-	nextSweep time.Time
+	mu    sync.Mutex
+	items map[string]*memItem
+	queue expiryQueue
 }
 
 type memItem struct {
+	id      string
 	data    []byte
 	expires time.Time
+	index   int
 }
 
+type expiryQueue []*memItem
+
 // NewMemoryStore returns an empty MemoryStore. Expired sessions are removed
-// as the store is used; it starts no goroutine.
+// a few at a time as the store is used; it starts no goroutine.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{items: map[string]memItem{}}
+	return &MemoryStore{items: map[string]*memItem{}}
 }
 
 // Get implements Store.
 func (m *MemoryStore) Get(_ context.Context, id string) ([]byte, error) {
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.expire(now)
 	it, ok := m.items[id]
 	if !ok {
 		return nil, nil
 	}
-	if !time.Now().Before(it.expires) {
-		delete(m.items, id)
+	if !now.Before(it.expires) {
+		m.remove(it)
 		return nil, nil
 	}
 	return append([]byte(nil), it.data...), nil
@@ -45,25 +52,28 @@ func (m *MemoryStore) Get(_ context.Context, id string) ([]byte, error) {
 // Set implements Store.
 func (m *MemoryStore) Set(_ context.Context, id string, data []byte, ttl time.Duration) error {
 	now := time.Now()
+	data = append([]byte(nil), data...)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if now.After(m.nextSweep) {
-		for k, it := range m.items {
-			if !now.Before(it.expires) {
-				delete(m.items, k)
-			}
-		}
-		m.nextSweep = now.Add(sweepEvery)
+	m.expire(now)
+	if it, ok := m.items[id]; ok {
+		it.data, it.expires = data, now.Add(ttl)
+		heap.Fix(&m.queue, it.index)
+		return nil
 	}
-	m.items[id] = memItem{data: append([]byte(nil), data...), expires: now.Add(ttl)}
+	it := &memItem{id: id, data: data, expires: now.Add(ttl)}
+	m.items[id] = it
+	heap.Push(&m.queue, it)
 	return nil
 }
 
 // Delete implements Store.
 func (m *MemoryStore) Delete(_ context.Context, id string) error {
 	m.mu.Lock()
-	delete(m.items, id)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	if it, ok := m.items[id]; ok {
+		m.remove(it)
+	}
 	return nil
 }
 
@@ -73,4 +83,41 @@ func (m *MemoryStore) Len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.items)
+}
+
+func (m *MemoryStore) expire(now time.Time) {
+	for range expirePerCall {
+		if len(m.queue) == 0 || now.Before(m.queue[0].expires) {
+			return
+		}
+		m.remove(m.queue[0])
+	}
+}
+
+func (m *MemoryStore) remove(it *memItem) {
+	heap.Remove(&m.queue, it.index)
+	delete(m.items, it.id)
+}
+
+func (q expiryQueue) Len() int { return len(q) }
+
+func (q expiryQueue) Less(i, j int) bool { return q[i].expires.Before(q[j].expires) }
+
+func (q expiryQueue) Swap(i, j int) {
+	q[i], q[j] = q[j], q[i]
+	q[i].index, q[j].index = i, j
+}
+
+func (q *expiryQueue) Push(x any) {
+	it := x.(*memItem)
+	it.index = len(*q)
+	*q = append(*q, it)
+}
+
+func (q *expiryQueue) Pop() any {
+	old := *q
+	it := old[len(old)-1]
+	old[len(old)-1] = nil
+	*q = old[:len(old)-1]
+	return it
 }
