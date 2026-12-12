@@ -26,7 +26,7 @@ func getListenConfig(multiprocess bool) net.ListenConfig {
 	return net.ListenConfig{}
 }
 
-func startMonitor(children map[int]string, restartChild func(pid int)) {
+func startMonitor(exited func(pid int)) {
 	go func() {
 		for {
 			pid, err := syscall.Wait4(-1, nil, 0, nil)
@@ -39,10 +39,7 @@ func startMonitor(children map[int]string, restartChild func(pid int)) {
 				return
 			}
 
-			if _, ok := children[pid]; ok {
-				delete(children, pid)
-				restartChild(pid)
-			}
+			exited(pid)
 		}
 	}()
 }

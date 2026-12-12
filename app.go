@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"runtime"
 	"runtime/debug"
 	"sync"
@@ -37,6 +36,11 @@ type ServerConfig struct {
 	WriteTimeout           time.Duration
 	IdleTimeout            time.Duration
 	MaxRequestBodySize     int
+
+	// ShutdownTimeout is how long running requests may take to finish after
+	// SIGINT or SIGTERM. Zero means 5 seconds with Listen and 10 with
+	// ListenGraceful. App.Shutdown uses the context it is given instead.
+	ShutdownTimeout time.Duration
 
 	// Concurrency caps the connections served at once; zero means fasthttp's
 	// default (256 * 1024). A connection over the cap gets 503 and is closed.
@@ -144,6 +148,7 @@ type App struct {
 	Config      Config
 	docsConfigs []DocsConfig
 	onShutdown  []func()
+	life        *lifecycle
 
 	protocolMiddlewares []ProtocolFastHTTPMiddleware
 
@@ -183,6 +188,7 @@ func New(config Config) *App {
 		Router:   NewRouter(config.Routing.StrictSlash, config.Routing.CaseSensitive),
 		Config:   config,
 		Registry: protocol.NewProtocolRegistry(),
+		life:     newLifecycle(),
 	}
 
 	if len(config.Server.TrustedProxies) > 0 {
@@ -354,8 +360,9 @@ func (a *App) IsMaster() bool {
 	return os.Getenv("GOICHI_CHILD") != "1"
 }
 
-// OnShutdown registers functions to run after the server stops accepting
-// connections.
+// OnShutdown registers functions to run once the server has stopped: after
+// SIGINT, SIGTERM or Shutdown, when the running requests have finished or run
+// out of time.
 func (a *App) OnShutdown(f ...func()) {
 	a.onShutdown = append(a.onShutdown, f...)
 }
@@ -372,7 +379,7 @@ func (a *App) runShutdownHooks() {
 }
 
 // Listen binds addr and serves every registered protocol until the process
-// receives SIGINT or SIGTERM.
+// receives SIGINT or SIGTERM, or Shutdown is called.
 func (a *App) Listen(addr string) error {
 	if err := a.prepare(); err != nil {
 		return err
@@ -424,50 +431,7 @@ func (a *App) Listen(addr string) error {
 		}
 	}
 
-	server := a.newServer()
-
-	// Start all protocols
-	go func() {
-		if err := a.StartAllProtocols(context.Background()); err != nil {
-			log.Printf("⚠️  Error starting protocols: %v", err)
-		}
-	}()
-
-	errChan := make(chan error, 2)
-	go func() {
-		errChan <- a.serve(server, httpLn)
-	}()
-
-	if a.Config.Server.EnablePortMultiplexing {
-		go func() {
-			if err := m.Serve(); err != nil {
-				errChan <- fmt.Errorf("cmux serve error: %w", err)
-			}
-		}()
-	}
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-
-	select {
-	case err := <-errChan:
-		return err
-	case sig := <-sigChan:
-		log.Printf("\n📡 Received signal: %v", sig)
-		log.Print("🛑 Shutting down...")
-
-		if m != nil {
-			m.Close()
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		_ = a.StopAllProtocols(ctx)
-		err := server.ShutdownWithContext(ctx)
-		a.runShutdownHooks()
-		return err
-	}
+	return a.serveUntilStopped(ln, httpLn, m, a.shutdownTimeout(listenShutdownTimeout))
 }
 
 // checkMultiprocess rejects the configurations in which the multiprocess model
@@ -485,7 +449,7 @@ func (a *App) checkMultiprocess() error {
 // superviseChildren runs the master side of the multiprocess model. Each child
 // re-executes this binary and binds the same port with SO_REUSEPORT, so the
 // kernel balances connections between them. The master owns no listener; it
-// only replaces children that exit.
+// replaces children that exit, and on shutdown stops them and waits for them.
 func (a *App) superviseChildren() error {
 	num := a.Config.Server.NumChildren
 	if num <= 0 {
@@ -503,34 +467,99 @@ func (a *App) superviseChildren() error {
 		return cmd.Process.Pid, nil
 	}
 
-	children := make(map[int]string, num)
+	children := &childSet{pids: make(map[int]struct{}, num), empty: make(chan struct{})}
+	if !a.life.enter() {
+		return nil
+	}
 	for i := 0; i < num; i++ {
-		pid, err := spawn()
-		if err != nil {
-			return fmt.Errorf("failed to start child process %d of %d: %w", i+1, num, err)
+		if _, err := children.add(spawn); err != nil {
+			err = fmt.Errorf("failed to start child process %d of %d: %w", i+1, num, err)
+			children.terminate()
+			a.leave(err)
+			return err
 		}
-		children[pid] = "active"
 	}
 
-	startMonitor(children, func(int) {
-		pid, err := spawn()
+	startMonitor(func(pid int) {
+		if !children.remove(pid) {
+			return
+		}
+		pid, err := children.add(spawn)
 		if err != nil {
 			log.Printf("⚠️  Failed to restart child process: %v", err)
 			return
 		}
-		children[pid] = "active"
-		log.Printf("🔄 Restarted child process with PID: %d", pid)
+		if pid != 0 {
+			log.Printf("🔄 Restarted child process with PID: %d", pid)
+		}
 	})
 
 	if *a.Config.Server.ShowStartup {
 		log.Printf("👪 %s master supervising %d child processes", a.Config.Server.AppName, num)
 	}
 
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	sig := <-sigChan
-	log.Printf("\n📡 Master received signal: %v", sig)
-	return nil
+	ctx, cancel, err := a.awaitStop(nil, a.shutdownTimeout(gracefulShutdownTimeout)+masterExtraWait)
+	if err != nil {
+		a.leave(err)
+		return err
+	}
+	defer cancel()
+
+	children.terminate()
+	select {
+	case <-children.empty:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	a.leave(err)
+	return err
+}
+
+type childSet struct {
+	mu       sync.Mutex
+	pids     map[int]struct{}
+	stopping bool
+	empty    chan struct{}
+}
+
+func (cs *childSet) add(spawn func() (int, error)) (int, error) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.stopping {
+		return 0, nil
+	}
+	pid, err := spawn()
+	if err == nil {
+		cs.pids[pid] = struct{}{}
+	}
+	return pid, err
+}
+
+func (cs *childSet) remove(pid int) (restart bool) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if _, ok := cs.pids[pid]; !ok {
+		return false
+	}
+	delete(cs.pids, pid)
+	if cs.stopping && len(cs.pids) == 0 {
+		close(cs.empty)
+	}
+	return !cs.stopping
+}
+
+func (cs *childSet) terminate() {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	cs.stopping = true
+	if len(cs.pids) == 0 {
+		close(cs.empty)
+	}
+	for pid := range cs.pids {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Signal(syscall.SIGTERM)
+		}
+	}
 }
 
 // ListenGraceful binds addr like Listen, and additionally supports the
@@ -581,8 +610,6 @@ func (a *App) ListenGraceful(addr string) error {
 				h.SetListener(mqttLn)
 			}
 		}
-
-		go m.Serve()
 	} else {
 		httpLn = ln
 	}
@@ -604,48 +631,7 @@ func (a *App) ListenGraceful(addr string) error {
 		}
 	}
 
-	server := a.newServer()
-
-	// Start all protocols
-	go func() {
-		if err := a.StartAllProtocols(context.Background()); err != nil {
-			log.Printf("⚠️  Error starting protocols: %v", err)
-		}
-	}()
-
-	errChan := make(chan error, 1)
-	go func() {
-		errChan <- a.serve(server, httpLn)
-	}()
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-
-	select {
-	case err := <-errChan:
-		return err
-	case sig := <-sigChan:
-		log.Printf("\n📡 Received signal: %v", sig)
-		log.Print("🛑 Shutting down...")
-
-		if m != nil {
-			m.Close()
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		_ = a.StopAllProtocols(ctx)
-		err := server.ShutdownWithContext(ctx)
-		a.runShutdownHooks()
-
-		if err != nil {
-			log.Printf("⚠️  Error during shutdown: %v", err)
-			return err
-		}
-		log.Print("✅ Server shutdown complete")
-		return nil
-	}
+	return a.serveUntilStopped(ln, httpLn, m, a.shutdownTimeout(gracefulShutdownTimeout))
 }
 
 // prepare validates the configuration and finalises the route table. It runs
@@ -674,6 +660,7 @@ func (a *App) newServer() *fasthttp.Server {
 		MaxConnsPerIP:         a.Config.Server.MaxConnsPerIP,
 		MaxRequestsPerConn:    a.Config.Server.MaxRequestsPerConn,
 		ReadBufferSize:        a.Config.Server.ReadBufferSize,
+		CloseOnShutdown:       true,
 	}
 }
 

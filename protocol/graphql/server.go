@@ -268,13 +268,14 @@ func (gs *GraphQLServer) Stop(ctx context.Context) error {
 		return nil
 	}
 
+	var err error
 	if gs.server != nil {
-		gs.server.Shutdown()
+		err = gs.server.ShutdownWithContext(ctx)
 	}
 
 	gs.isRunning = false
 	log.Printf("[GraphQL] Server stopped")
-	return nil
+	return err
 }
 
 func (gs *GraphQLServer) IsRunning() bool {
