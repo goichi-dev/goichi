@@ -83,6 +83,15 @@ app := goichi.New(goichi.Config{
 })
 ```
 
+The app can answer unknown paths itself. The status is already set, and the
+global middleware runs around the handler:
+
+```go
+app.SetNotFound(func(c *goichi.Context) error {
+	return c.JSON(goichi.Map{"code": "PAGE_NOT_FOUND", "message": "Page not found"})
+})
+```
+
 ## Binding and validation
 
 `Bind` fills a struct from the request and then checks its `validate` tags. The
@@ -188,6 +197,7 @@ app.Use(middleware.CORS(middleware.CORSConfig{
 	AllowMethods:     []string{"GET", "POST", "PATCH", "DELETE"},
 	AllowHeaders:     []string{"Content-Type", "Authorization"},
 	AllowCredentials: true, // only when the browser has to send cookies
+	ExposeHeaders:    []string{"X-Total-Count"}, // response headers the page may read
 }))
 ```
 
@@ -349,6 +359,26 @@ served at once, `503` over it), `MaxConnsPerIP` (`429` over it; behind a proxy
 every client shares the proxy's address), `MaxRequestsPerConn`,
 `ReadBufferSize` (also the limit on the request line and headers, `431` over
 it) and `MaxRequestBodySize` (30 MB by default). Zero keeps the defaults.
+
+Responses carry no `Server` header, which would tell a scanner what to look up;
+`ServerHeader` sets one.
+
+## Stopping the server
+
+`Listen` and `ListenGraceful` stop on SIGINT and SIGTERM. `Shutdown` does the
+same from code, for a Windows service or an app with signal handling of its own:
+
+```go
+app.OnShutdown(func() { db.Close() })
+
+ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+defer cancel()
+err := app.Shutdown(ctx)
+```
+
+New connections are refused at once, running requests may finish until `ctx`
+ends, and then the `OnShutdown` functions run. `ServerConfig.ShutdownTimeout`
+sets the limit for a signal.
 
 ## Authentication
 

@@ -21,6 +21,9 @@ type CORSConfig struct {
 	// count Authorization as part of "*", and take "*" literally on a request
 	// with credentials: list the headers by name.
 	AllowHeaders []string
+	// ExposeHeaders lists the response headers a page may read besides the few
+	// browsers always allow, such as Content-Disposition or X-Request-ID.
+	ExposeHeaders []string
 	// AllowCredentials lets the allowed origins send cookies and read the
 	// answer, so each of them can act as the signed-in user. Leave it off when
 	// the client sends a token in a header of its own.
@@ -55,6 +58,7 @@ func CORS(cfg ...CORSConfig) core.Middleware {
 
 	methods := strings.Join(c.AllowMethods, ", ")
 	headers := strings.Join(c.AllowHeaders, ", ")
+	exposed := strings.Join(c.ExposeHeaders, ", ")
 
 	return func(next core.Handler) core.Handler {
 		return func(ctx *core.Context) error {
@@ -82,6 +86,9 @@ func CORS(cfg ...CORSConfig) core.Middleware {
 				ctx.RequestCtx.Response.Header.Set("Access-Control-Allow-Origin", allowed)
 				ctx.RequestCtx.Response.Header.Set("Access-Control-Allow-Methods", methods)
 				ctx.RequestCtx.Response.Header.Set("Access-Control-Allow-Headers", headers)
+				if exposed != "" {
+					ctx.RequestCtx.Response.Header.Set("Access-Control-Expose-Headers", exposed)
+				}
 				if c.AllowCredentials {
 					ctx.RequestCtx.Response.Header.Set("Access-Control-Allow-Credentials", "true")
 				}

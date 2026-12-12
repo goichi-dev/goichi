@@ -49,6 +49,13 @@ type Router struct {
 	// ErrorHandler, when set, receives any error returned by a handler.
 	ErrorHandler core.ErrorHandler
 
+	// NotFound, when set, answers a request no route matches, and
+	// MethodNotAllowed one whose path exists for other methods. The status (404
+	// or 405) and the Allow header are already set; the global middleware runs
+	// around them, but not JWT auth. Set them before the app starts serving.
+	NotFound         Handler
+	MethodNotAllowed Handler
+
 	// JSONCodec, when set, is handed to every request's Context.
 	JSONCodec *core.JSONCodec
 
@@ -240,15 +247,27 @@ func (r *Router) buildFallbacks() *fallbackHandlers {
 		return h
 	}
 
+	notFound, notAllowed := r.NotFound, r.MethodNotAllowed
+	if notFound == nil {
+		notFound = func(c *Context) error {
+			return core.WriteJSONError(c.RequestCtx, "not found")
+		}
+	}
+	if notAllowed == nil {
+		notAllowed = func(c *Context) error {
+			return core.WriteJSONError(c.RequestCtx, "method not allowed")
+		}
+	}
+
 	return &fallbackHandlers{
 		notFound: wrap(func(c *Context) error {
 			c.RequestCtx.SetStatusCode(core.StatusNotFound)
-			return core.WriteJSONError(c.RequestCtx, "not found")
+			return notFound(c)
 		}),
 		notAllowed: wrap(func(c *Context) error {
 			setAllowHeader(c)
 			c.RequestCtx.SetStatusCode(core.StatusMethodNotAllowed)
-			return core.WriteJSONError(c.RequestCtx, "method not allowed")
+			return notAllowed(c)
 		}),
 		options: wrap(func(c *Context) error {
 			setAllowHeader(c)
