@@ -17,9 +17,20 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   Windows service, a test, or an app with signal handling of its own. Running
   requests may finish until `ctx` ends, then the `OnShutdown` functions run.
   `ServerConfig.ShutdownTimeout` sets the same limit after a signal.
+- `App.SetNotFound` and `App.SetMethodNotAllowed` install the app's own 404 and
+  405 answers. The global middleware still runs around them.
+- `Context.Text`, `HTML`, `Bytes`, `SetHeader`, `Method`, `Path`, `Body`,
+  `Queries` and `FormValue`, and the type `goichi.Map`. `FormValue` reads only
+  the submitted form, never the URL.
+- `ServerConfig.ServerHeader` sets the `Server` response header.
+- `CORSConfig.ExposeHeaders` lists the response headers a page may read.
+- `middleware.JSONCharset` sends `application/json; charset=utf-8` for a client
+  that insists on it.
 
 ### Changed
 
+- Responses no longer carry `Server: fasthttp`. Set `ServerConfig.ServerHeader`
+  to send a name.
 - The proxy's default answer when no upstream can be reached is
   `{"error":"bad gateway"}`. The cause, which named the upstream's address, goes
   to the log instead of the client.

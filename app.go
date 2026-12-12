@@ -67,6 +67,10 @@ type ServerConfig struct {
 	// when the proxy in front sends that instead.
 	ProxyHeader string
 
+	// ServerHeader is the value of the Server response header. Empty sends none,
+	// which tells a scanner nothing about the software to look up.
+	ServerHeader string
+
 	// TLSCertFile and TLSKeyFile, when both set, serve the main HTTP listener
 	// over TLS (https). Leave empty when TLS is terminated upstream.
 	TLSCertFile string
@@ -254,6 +258,19 @@ func (a *App) applyAuth(handler protocol.ProtocolHandler) {
 // SetErrorHandler replaces the default handler for errors returned by routes.
 func (a *App) SetErrorHandler(handler core.ErrorHandler) {
 	a.Router.ErrorHandler = handler
+}
+
+// SetNotFound installs the answer to a request no route matches. The status is
+// already 404 when h runs, so h only writes the body. A file missing under
+// Static or SendFile keeps its own 404.
+func (a *App) SetNotFound(h Handler) {
+	a.Router.NotFound = h
+}
+
+// SetMethodNotAllowed installs the answer to a request whose path exists only
+// for other methods. The status is already 405 and the Allow header set.
+func (a *App) SetMethodNotAllowed(h Handler) {
+	a.Router.MethodNotAllowed = h
 }
 
 // RegisterProtocol adds a protocol server to the app. It inherits the unified
@@ -661,6 +678,8 @@ func (a *App) newServer() *fasthttp.Server {
 		MaxRequestsPerConn:    a.Config.Server.MaxRequestsPerConn,
 		ReadBufferSize:        a.Config.Server.ReadBufferSize,
 		CloseOnShutdown:       true,
+		Name:                  a.Config.Server.ServerHeader,
+		NoDefaultServerHeader: a.Config.Server.ServerHeader == "",
 	}
 }
 
