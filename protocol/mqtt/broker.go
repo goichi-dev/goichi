@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/middleware"
 	mqtt "github.com/mochi-mqtt/server/v2"
 	"github.com/mochi-mqtt/server/v2/listeners"
@@ -78,6 +79,7 @@ func (h *authHook) Provides(b byte) bool {
 }
 
 func (h *authHook) OnConnectAuthenticate(cl *mqtt.Client, pk packets.Packet) bool {
+	defer guard.Log("MQTT token verifier")
 	verify, anyone, local := h.broker.authState()
 
 	if verify == nil {
@@ -330,6 +332,7 @@ func (mb *MQTTBroker) Subscribe(topic string, handler func(topic string, payload
 	}
 
 	return mb.server.Subscribe(topic, id, func(cl *mqtt.Client, sub packets.Subscription, pk packets.Packet) {
+		defer guard.Log("MQTT subscriber")
 		handler(pk.TopicName, pk.Payload)
 	})
 }

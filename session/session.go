@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"sync"
 	"time"
 
 	json "github.com/goccy/go-json"
@@ -82,8 +83,11 @@ type record struct {
 }
 
 // Session is the current visitor's session. It is only valid during the
-// request it was taken from.
+// request it was taken from, where it is safe for concurrent use: a handler
+// that outlives the Timeout middleware may still hold it while it is saved, and
+// what it stores after that is dropped.
 type Session struct {
+	mu          sync.Mutex
 	id          string
 	oldID       string
 	rec         record
@@ -137,12 +141,18 @@ func Get(c *core.Context) *Session {
 }
 
 // ID returns the session ID, or "" for a session not saved yet.
-func (s *Session) ID() string { return s.id }
+func (s *Session) ID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.id
+}
 
 // Get decodes the value stored under key into dst. It reports false when
 // there is no such key.
 func (s *Session) Get(key string, dst any) (bool, error) {
+	s.mu.Lock()
 	raw, ok := s.rec.Values[key]
+	s.mu.Unlock()
 	if !ok {
 		return false, nil
 	}
@@ -155,6 +165,8 @@ func (s *Session) Set(key string, v any) error {
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.rec.Values == nil {
 		s.rec.Values = map[string]json.RawMessage{}
 	}
@@ -166,6 +178,8 @@ func (s *Session) Set(key string, v any) error {
 
 // Delete removes key.
 func (s *Session) Delete(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, ok := s.rec.Values[key]; ok {
 		delete(s.rec.Values, key)
 		s.dirty = true
@@ -175,6 +189,8 @@ func (s *Session) Delete(key string) {
 // Regenerate gives the session a new ID and removes the old one from the
 // store, keeping its values. Call it on login and on any change of privilege.
 func (s *Session) Regenerate() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.id != "" && s.oldID == "" {
 		s.oldID = s.id
 	}
@@ -186,6 +202,8 @@ func (s *Session) Regenerate() {
 // Destroy deletes the session from the store and clears the cookie, as on
 // logout.
 func (s *Session) Destroy() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.id != "" && s.oldID == "" {
 		s.oldID = s.id
 	}
@@ -220,6 +238,8 @@ func load(c *core.Context, cfg *Config) (*Session, error) {
 }
 
 func save(c *core.Context, cfg *Config, s *Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	ctx := c.Context()
 	if s.oldID != "" {
 		if err := cfg.Store.Delete(ctx, s.oldID); err != nil {

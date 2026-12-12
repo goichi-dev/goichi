@@ -19,6 +19,8 @@ var (
 	// ErrNoTarget is returned when every target is unhealthy.
 	ErrNoTarget = errors.New("proxy: no healthy target available")
 
+	errHookPanic = errors.New("proxy: a data hook panicked")
+
 	// hopByHopHeaders are connection-scoped and must not be forwarded upstream or
 	// back to the client (RFC 9110 7.6.1). Connection itself is handled separately
 	// because it also names further headers to drop.

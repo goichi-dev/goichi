@@ -23,6 +23,25 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `Context.LookupQuery(key)` tells a query parameter that is present but empty
   from one that is absent.
 
+### Fixed
+
+- **A panic in application code could stop the whole server.** goichi ran this
+  code on goroutines that `Recover` does not reach: a handler behind the
+  `Timeout` middleware, the callbacks of the WebSocket server
+  (`OnConnect`, `OnMessage`, `OnDisconnect`), the hooks of the TCP proxy, tools
+  of the raw TCP MCP server, and MQTT subscribers on the broker and the client.
+  Where a client can trigger such a panic, one request or message was enough.
+  Under `Timeout` the panic now continues in the middleware around it, so the
+  client gets a 500 and `Logger` and `Prometheus` record it. Elsewhere it is
+  logged with its stack; the WebSocket or TCP connection it happened on is
+  closed, the MCP call gets an error, and an MQTT subscriber goes on with the
+  next message.
+- **A handler that went on after `Timeout` had answered could crash the server**
+  with `concurrent map writes`, which cannot be recovered, by calling `Set` on
+  the context or on its session while the middleware around it did. The handler
+  now has its own copy of the locals, handed back when it finishes in time, and
+  a `Session` is safe for concurrent use.
+
 ## [0.17.0] - 2026-12-12
 
 ### Added
