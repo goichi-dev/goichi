@@ -104,6 +104,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `Compress` compressed parts of a file (206), which spoiled them, and kept the
   strong `ETag` of the plain body. `ETag` gave a HEAD request the tag of an empty
   body when it came from a proxy.
+- **Stopping the MQTT broker hung for good** when a client sent its CONNECT at that
+  moment, and took up to 10 seconds for one that said nothing. `GRPCServer.Stop`
+  ignored its context for up to two minutes for such a client. Both now close it,
+  and a gRPC client gets 10 seconds to introduce itself.
 - **One GraphQL request could keep a CPU busy for more than 20 seconds**: the time to validate a
   query grew with the square of its number of fields, before any limit applied.
 - **Five bytes made the MQTT broker allocate 256 MB** for a client that had not
