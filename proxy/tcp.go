@@ -120,7 +120,6 @@ type TCPProxy struct {
 	checker *checker
 
 	listener net.Listener
-	injected bool
 
 	active    atomic.Int64
 	total     atomic.Uint64
@@ -172,7 +171,6 @@ func (p *TCPProxy) SetListener(ln net.Listener) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.listener = ln
-	p.injected = true
 }
 
 // IsRunning reports whether the proxy is accepting connections.
@@ -208,20 +206,17 @@ func (p *TCPProxy) Start(ctx context.Context) error {
 		return fmt.Errorf("%s: no target configured", p.config.Name)
 	}
 
-	if p.listener == nil {
-		addr := net.JoinHostPort(p.config.Address, strconv.Itoa(p.config.Port))
-		ln, err := netutil.Listen(addr, p.config.TLSCertFile, p.config.TLSKeyFile)
-		if err != nil {
-			p.mu.Unlock()
-			return fmt.Errorf("%s: listen on %s: %w", p.config.Name, addr, err)
-		}
-		p.listener = ln
+	addr := net.JoinHostPort(p.config.Address, strconv.Itoa(p.config.Port))
+	ln, err := netutil.Open(p.listener, addr, p.config.TLSCertFile, p.config.TLSKeyFile)
+	if err != nil {
+		p.mu.Unlock()
+		return fmt.Errorf("%s: listen on %s: %w", p.config.Name, addr, err)
 	}
+	p.listener = ln
 
 	serveCtx, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
 	p.isRunning = true
-	ln := p.listener
 	p.mu.Unlock()
 
 	p.checker.start()
@@ -244,7 +239,6 @@ func (p *TCPProxy) Stop(ctx context.Context) error {
 	p.isRunning = false
 	cancel := p.cancel
 	ln := p.listener
-	injected := p.injected
 	p.listener = nil
 	p.mu.Unlock()
 
@@ -253,8 +247,7 @@ func (p *TCPProxy) Stop(ctx context.Context) error {
 	}
 	p.checker.stop()
 
-	// An injected listener belongs to cmux, which closes it itself.
-	if ln != nil && !injected {
+	if ln != nil {
 		_ = ln.Close()
 	}
 

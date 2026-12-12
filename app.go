@@ -183,6 +183,7 @@ type App struct {
 	life        *lifecycle
 
 	protocolMiddlewares []protocolMiddleware
+	shared              map[protocol.ProtocolHandler]net.Listener
 
 	// Unified JWT configuration
 	jwtConfig *middleware.JWTConfig

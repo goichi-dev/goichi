@@ -72,6 +72,16 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - On a shared port a client that did not say which protocol it speaks was kept
   forever, and one that started HTTP/2 could fill the memory.
 - `UseProtocol` middleware did not run for protocols on the shared port.
+- `TCPProxy` and the MCP `HTTPServer` served a listener given with `SetListener` in
+  clear text although certificate files were set, and `GraphQLServer`,
+  `WebSocketServer` and `MCPServer` ignored that listener.
+- On a shared port a protocol with certificate files of its own does not start
+  unless the port is encrypted, and clients of a protocol that is not running are
+  disconnected instead of kept waiting. Stopping one protocol no longer closes the
+  port for the others.
+- Stopping `MCPServer` or `WebSocketServer` a second time, after a restart, was a
+  panic, and `MQTTBroker` could not be started again. It now can, and keeps the
+  subscriptions of the app.
 - The TCP proxy and MQTT on a shared port stopped accepting for good after one
   error, such as a moment without free file descriptors.
 - One protocol that could not start kept others from starting.

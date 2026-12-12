@@ -150,7 +150,6 @@ func NewMCPServer(config MCPConfig) *MCPServer {
 		resources: make(map[string]*Resource),
 		prompts:   make(map[string]*Prompt),
 		sessions:  make(map[string]*MCPSession),
-		done:      make(chan struct{}),
 	}
 }
 
@@ -210,17 +209,21 @@ func (ms *MCPServer) Start(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(ms.config.Address, strconv.Itoa(ms.config.Port))
-	listener, err := netutil.Listen(addr, ms.config.TLSCertFile, ms.config.TLSKeyFile)
+	ms.mu.RLock()
+	given := ms.listener
+	ms.mu.RUnlock()
+	listener, err := netutil.Open(given, addr, ms.config.TLSCertFile, ms.config.TLSKeyFile)
 	if err != nil {
 		return fmt.Errorf("mcp: %w", err)
 	}
 
 	ms.mu.Lock()
-	ms.listener = listener
+	done := make(chan struct{})
+	ms.listener, ms.done = listener, done
 	ms.isRunning = true
 	ms.mu.Unlock()
 
-	go netutil.AcceptLoop(listener, ms.done, func(err error) { log.Printf("[MCP] Accept error: %v", err) }, ms.handleConnection)
+	go netutil.AcceptLoop(listener, done, func(err error) { log.Printf("[MCP] Accept error: %v", err) }, ms.handleConnection)
 
 	log.Printf("[MCP] Server started on %s", addr)
 	ms.mu.RLock()
@@ -251,6 +254,7 @@ func (ms *MCPServer) Stop(ctx context.Context) error {
 
 	if ms.listener != nil {
 		ms.listener.Close()
+		ms.listener = nil
 	}
 
 	ms.isRunning = false

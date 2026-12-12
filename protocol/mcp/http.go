@@ -117,7 +117,6 @@ type HTTPServer struct {
 	mu         sync.RWMutex
 	server     *fasthttp.Server
 	listener   net.Listener
-	injected   bool
 	isRunning  bool
 	outerMW    func(fasthttp.RequestHandler) fasthttp.RequestHandler
 	authVerify middleware.TokenVerifier
@@ -191,7 +190,6 @@ func (hs *HTTPServer) SetListener(ln net.Listener) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 	hs.listener = ln
-	hs.injected = ln != nil
 }
 
 // SetFastHTTPOuterMiddleware wraps the endpoint with App-level protocol middleware.
@@ -224,16 +222,12 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 		return nil
 	}
 
-	ln := hs.listener
 	addr := net.JoinHostPort(hs.config.Address, strconv.Itoa(hs.config.Port))
-	if ln == nil {
-		var err error
-		ln, err = netutil.Listen(addr, hs.config.TLSCertFile, hs.config.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("mcp-http: %w", err)
-		}
-		hs.listener = ln
+	ln, err := netutil.Open(hs.listener, addr, hs.config.TLSCertFile, hs.config.TLSKeyFile)
+	if err != nil {
+		return fmt.Errorf("mcp-http: %w", err)
 	}
+	hs.listener = ln
 
 	path := hs.config.Path
 	endpoint := fasthttp.RequestHandler(hs.serve)
@@ -280,20 +274,16 @@ func (hs *HTTPServer) Stop(ctx context.Context) error {
 	hs.mu.Lock()
 	srv := hs.server
 	ln := hs.listener
-	injected := hs.injected
 	running := hs.isRunning
 	hs.isRunning = false
 	hs.server = nil
-	if !injected {
+	if running {
 		hs.listener = nil
 	}
 	hs.mu.Unlock()
 
 	if !running || srv == nil {
 		return nil
-	}
-	if injected {
-		return srv.ShutdownWithContext(ctx)
 	}
 	err := srv.ShutdownWithContext(ctx)
 	if ln != nil {

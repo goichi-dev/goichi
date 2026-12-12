@@ -25,7 +25,7 @@ type WebSocketServer struct {
 	isRunning   bool
 	mu          sync.RWMutex
 	connections map[string]*WebSocketConn
-	done        chan struct{}
+	listener    net.Listener
 	server      *fasthttp.Server
 
 	outerMW func(next fasthttp.RequestHandler) fasthttp.RequestHandler
@@ -79,7 +79,9 @@ func (ws *WebSocketServer) SetAuthLookup(lookup string) {
 }
 
 func (ws *WebSocketServer) SetListener(ln net.Listener) {
-	// Not used directly as fasthttp handles it in Start
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	ws.listener = ln
 }
 
 func NewWebSocketServer(config WebSocketConfig) *WebSocketServer {
@@ -87,7 +89,6 @@ func NewWebSocketServer(config WebSocketConfig) *WebSocketServer {
 	ws := &WebSocketServer{
 		config:      config,
 		connections: make(map[string]*WebSocketConn),
-		done:        make(chan struct{}),
 	}
 	ws.upgrader = websocket.FastHTTPUpgrader{
 		ReadBufferSize:  config.ReadBufferSize,
@@ -223,12 +224,16 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 		NoDefaultServerHeader: true,
 	}
 
-	ln, err := netutil.Listen(addr, ws.config.TLSCertFile, ws.config.TLSKeyFile)
+	ws.mu.RLock()
+	given := ws.listener
+	ws.mu.RUnlock()
+	ln, err := netutil.Open(given, addr, ws.config.TLSCertFile, ws.config.TLSKeyFile)
 	if err != nil {
 		return fmt.Errorf("websocket: %w", err)
 	}
 
 	ws.mu.Lock()
+	ws.listener = ln
 	ws.isRunning = true
 	ws.mu.Unlock()
 
@@ -354,8 +359,8 @@ func (ws *WebSocketServer) Stop(ctx context.Context) error {
 	}
 
 	ws.isRunning = false
-	close(ws.done)
-	server := ws.server
+	server, ln := ws.server, ws.listener
+	ws.listener = nil
 	for _, conn := range ws.connections {
 		if !conn.sock.use() {
 			continue
@@ -373,6 +378,7 @@ func (ws *WebSocketServer) Stop(ctx context.Context) error {
 	if server != nil {
 		err = server.ShutdownWithContext(ctx)
 	}
+	_ = ln.Close()
 	log.Printf("[WebSocket] Server stopped")
 	return err
 }
