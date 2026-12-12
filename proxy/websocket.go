@@ -152,6 +152,8 @@ func (p *Proxy) shakeHands(server net.Conn, br *bufio.Reader, handshake []byte, 
 		switch status := res.StatusCode(); {
 		case status == fasthttp.StatusSwitchingProtocols:
 			return nil
+		case status == fasthttp.StatusNoContent, status == fasthttp.StatusNotModified:
+			return nil
 		case status >= 200:
 			return res.ReadBody(br, p.cfg.MaxResponseBodySize)
 		}
