@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"crypto/tls"
 	"errors"
+	"log"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -268,11 +270,14 @@ func (p *Proxy) fail(c *core.Context, err error) error {
 		p.cfg.ErrorHandler(c, err)
 		return nil
 	}
+	log.Printf("[ERROR] proxy %s %s: %v", c.RequestCtx.Method(), c.RequestCtx.Path(), err)
 	c.RequestCtx.SetStatusCode(fasthttp.StatusBadGateway)
-	return core.WriteJSONError(c.RequestCtx, "proxy: "+err.Error())
+	return core.WriteJSONError(c.RequestCtx, "bad gateway")
 }
 
-// rewritePath applies StripPrefix and AddPrefix to the inbound path.
+// rewritePath applies StripPrefix and AddPrefix to the decoded inbound path and
+// encodes the result, so the upstream decodes the same path the middleware in
+// front of the proxy saw.
 func (p *Proxy) rewritePath(path string) string {
 	if p.cfg.StripPrefix != "" {
 		path = strings.TrimPrefix(path, p.cfg.StripPrefix)
@@ -283,7 +288,7 @@ func (p *Proxy) rewritePath(path string) string {
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	return path
+	return (&url.URL{Path: path}).EscapedPath()
 }
 
 // setForwardHeaders adds the standard forwarding headers. The upstream believes
