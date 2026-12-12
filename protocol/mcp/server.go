@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/internal/guard"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/middleware"
 	"io"
 	"log"
@@ -333,7 +334,7 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 		var req JSONRPCRequest
 		if err := decoder.Decode(&req); err != nil {
 			if err != io.EOF {
-				log.Printf("[MCP] Decode error: %v", err)
+				log.Printf("[MCP] Decode error: %v", logtext.Value(err))
 			}
 			return
 		}

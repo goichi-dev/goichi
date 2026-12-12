@@ -2,13 +2,13 @@ package middleware
 
 import (
 	"fmt"
-	"github.com/goichi-dev/goichi/core"
 	"log"
 	"log/slog"
 	"os"
-	"strconv"
 	"time"
-	"unicode/utf8"
+
+	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 )
 
 // LoggerConfig configures Logger.
@@ -73,7 +73,7 @@ func logRequest(c *core.Context, conf LoggerConfig, skipPaths map[string]struct{
 	}
 
 	method := string(c.RequestCtx.Method())
-	path := logSafe(c.RequestCtx.Path())
+	path := logtext.Safe(c.RequestCtx.Path())
 
 	color, reset := "", ""
 	if colors {
@@ -129,19 +129,6 @@ func formatDur(d time.Duration) string {
 		return fmt.Sprintf("%.2fµs", float64(d.Microseconds()))
 	}
 	return fmt.Sprintf("%.2fms", float64(d.Microseconds())/1000)
-}
-
-func logSafe(b []byte) string {
-	for i := 0; i < len(b); {
-		r, size := utf8.DecodeRune(b[i:])
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
-			(r == utf8.RuneError && size == 1) {
-			q := strconv.Quote(string(b))
-			return q[1 : len(q)-1]
-		}
-		i += size
-	}
-	return string(b)
 }
 
 func isTerminal(w any) bool {

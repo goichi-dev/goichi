@@ -14,12 +14,15 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 )
 
 var (
 	// ErrNoTarget is returned when every target is unhealthy.
 	ErrNoTarget = errors.New("proxy: no healthy target available")
+	// ErrUnknownUpstream is returned when Config.Select names no upstream.
+	ErrUnknownUpstream = errors.New("proxy: no upstream of that name")
 
 	errHookPanic = errors.New("proxy: a data hook panicked")
 
@@ -52,19 +55,33 @@ type Config struct {
 	Target string
 	// Targets is the upstream pool. When set, Target is ignored.
 	Targets []*Target
+	// Select picks the upstream for each request by its name in Upstreams: by
+	// tenant, by header, by version. Target and Targets are not used with it. A
+	// name that is not there is answered 404, so a client's value can be returned
+	// as it is and still reach no address the app did not list. Check that the
+	// caller may use the upstream it names, as for any other input.
+	Select func(c *core.Context) string
+	// Upstreams are the pools Select chooses from. Each is balanced and health
+	// checked on its own. SetUpstream and RemoveUpstream change them later.
+	Upstreams map[string][]*Target
 	// Balancer selects a target per request. Default RoundRobin.
 	Balancer Algorithm
 	// StripPrefix is removed from the path before forwarding ("/api/v1").
 	StripPrefix string
 	// AddPrefix is prepended to the path after StripPrefix is applied.
 	AddPrefix string
-	// Host overrides the Host header sent upstream. Empty forwards the
-	// inbound Host, which is what a virtual-hosted backend expects.
+	// Host is the Host header sent upstream. Empty sends the target's own host;
+	// a WebSocket upgrade then keeps the inbound Host, which upstreams compare
+	// with Origin.
 	Host string
+	// PreserveHost sends the inbound Host upstream when Host is empty. The client
+	// chooses that value, so the upstream must not trust it.
+	PreserveHost bool
 	// Timeout is the deadline for one upstream request. Default 30s.
 	Timeout time.Duration
 	// MaxRetries is how many other targets are tried after a transport
-	// failure. Default 0.
+	// failure. Default 0. A request that may have reached a target is tried again
+	// only when its method is idempotent, so a POST is not carried out twice.
 	MaxRetries int
 	// MaxResponseBodySize caps the upstream response body in bytes. Zero uses
 	// the fasthttp default.
@@ -80,7 +97,8 @@ type Config struct {
 	ModifyRequest func(c *core.Context, req *fasthttp.Request)
 	// ModifyResponse can adjust the upstream response before it is returned.
 	ModifyResponse func(c *core.Context, res *fasthttp.Response)
-	// ErrorHandler replaces the default 502 when no upstream can be reached.
+	// ErrorHandler replaces the default answer when no upstream answered: 504
+	// after a timeout, 404 for ErrUnknownUpstream, otherwise 502.
 	ErrorHandler func(c *core.Context, err error)
 }
 
@@ -109,15 +127,26 @@ func normalizeURL(u string) string {
 // Proxy is a configured HTTP reverse proxy. Use New to mount one as
 // middleware, or NewProxy to own its lifecycle and call Do from a handler.
 type Proxy struct {
-	cfg     Config
-	client  *fasthttp.Client
-	bal     *Balancer
-	checker *checker
-	once    sync.Once
+	cfg    Config
+	client *fasthttp.Client
+	single *upstream
+	once   sync.Once
+
+	mu      sync.RWMutex
+	named   map[string]*upstream
+	running bool
 }
 
-// NewProxy returns a Proxy for cfg. Call Start to begin health checking.
+// NewProxy returns a Proxy for cfg. Call Start to begin health checking. It
+// panics when cfg mixes Select with Target or Targets, has Upstreams without
+// Select, or lists an upstream that cannot work.
 func NewProxy(cfg Config) *Proxy {
+	if cfg.Select != nil && (cfg.Target != "" || len(cfg.Targets) > 0) {
+		panic("proxy: Select chooses from Upstreams, not from Target or Targets")
+	}
+	if cfg.Select == nil && len(cfg.Upstreams) > 0 {
+		panic("proxy: Upstreams needs Select")
+	}
 	cfg.SetDefaults()
 
 	targets := cfg.Targets
@@ -135,23 +164,52 @@ func NewProxy(cfg Config) *Proxy {
 		DisablePathNormalizing: true,
 	}
 
-	p := &Proxy{
-		cfg:    cfg,
-		client: client,
-		bal:    NewBalancer(targets, cfg.Balancer),
+	p := &Proxy{cfg: cfg, client: client}
+	if cfg.Select == nil {
+		p.single = p.newUpstream(targets)
+		return p
 	}
-	p.checker = newChecker(cfg.HealthCheck, p.bal, httpProbe(cfg.HealthCheck, client))
+	p.named = make(map[string]*upstream, len(cfg.Upstreams))
+	for name, targets := range cfg.Upstreams {
+		mustTargets(name, targets)
+		p.named[name] = p.newUpstream(targets)
+	}
 	return p
 }
 
 // Start begins background health checking. It is safe to call more than once.
-func (p *Proxy) Start() { p.once.Do(p.checker.start) }
+func (p *Proxy) Start() {
+	p.once.Do(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.running = true
+		if p.single != nil {
+			p.single.checker.start()
+		}
+		for _, up := range p.named {
+			up.checker.start()
+		}
+	})
+}
 
 // Stop ends background health checking.
-func (p *Proxy) Stop() { p.checker.stop() }
+func (p *Proxy) Stop() {
+	p.mu.Lock()
+	p.running = false
+	p.mu.Unlock()
+	for _, up := range p.upstreams() {
+		up.checker.stop()
+	}
+}
 
-// Targets returns the upstream pool, so callers can report health.
-func (p *Proxy) Targets() []*Target { return p.bal.Targets() }
+// Targets returns the targets of every upstream, so callers can report health.
+func (p *Proxy) Targets() []*Target {
+	var all []*Target
+	for _, up := range p.upstreams() {
+		all = append(all, up.bal.Targets()...)
+	}
+	return all
+}
 
 // New returns middleware that forwards every request it handles upstream. It
 // never calls next: mount it on a route or group the proxy owns.
@@ -180,8 +238,12 @@ func Balance(targets []string, cfg Config) core.Middleware {
 func (p *Proxy) Do(c *core.Context) error {
 	ctx := c.RequestCtx
 
+	up := p.choose(c)
+	if up == nil {
+		return p.fail(c, ErrUnknownUpstream)
+	}
 	if p.cfg.WebSocket && isUpgrade(&ctx.Request) {
-		return p.doUpgrade(c)
+		return p.doUpgrade(c, up)
 	}
 
 	req := fasthttp.AcquireRequest()
@@ -204,7 +266,7 @@ func (p *Proxy) Do(c *core.Context) error {
 	var lastErr error
 
 	for i := 0; i < attempts; i++ {
-		target := p.pick(c, tried)
+		target := pick(c, up.bal, tried)
 		if target == nil {
 			break
 		}
@@ -215,8 +277,9 @@ func (p *Proxy) Do(c *core.Context) error {
 			uri += "?" + string(query)
 		}
 		req.SetRequestURI(uri)
-		if p.cfg.Host != "" {
-			req.SetHost(p.cfg.Host)
+		if p.cfg.Host != "" || p.cfg.PreserveHost {
+			req.Header.SetHost(p.hostHeader(c))
+			req.UseHostHeader = true
 		}
 
 		if p.cfg.ModifyRequest != nil {
@@ -238,6 +301,9 @@ func (p *Proxy) Do(c *core.Context) error {
 
 		lastErr = err
 		res.Reset()
+		if !canRetry(&req.Header, err) {
+			break
+		}
 	}
 
 	if lastErr == nil {
@@ -246,15 +312,33 @@ func (p *Proxy) Do(c *core.Context) error {
 	return p.fail(c, lastErr)
 }
 
+// hostHeader is the Host a configuration with Host or PreserveHost sends.
+func (p *Proxy) hostHeader(c *core.Context) string {
+	if p.cfg.Host != "" {
+		return p.cfg.Host
+	}
+	return string(c.RequestCtx.Host())
+}
+
+// canRetry reports whether another target may get the request after err: always
+// when no connection was made, otherwise only if carrying it out twice is the
+// same as once.
+func canRetry(h *fasthttp.RequestHeader, err error) bool {
+	if _, ok := errors.AsType[*fasthttp.ErrDialWithUpstream](err); ok {
+		return true
+	}
+	return h.IsGet() || h.IsHead() || h.IsPut() || h.IsDelete() || h.IsOptions() || h.IsTrace()
+}
+
 // pick chooses a healthy target that has not been tried for this request.
-func (p *Proxy) pick(c *core.Context, tried map[*Target]bool) *Target {
-	pool := p.bal.Targets()
+func pick(c *core.Context, bal *Balancer, tried map[*Target]bool) *Target {
+	pool := bal.Targets()
 	key := c.ClientIP().String()
 
 	// Round robin advances on every Pick, so ask repeatedly until an untried
 	// target comes up, bounded by the pool size.
 	for i := 0; i <= len(pool); i++ {
-		t := p.bal.Pick(key)
+		t := bal.Pick(key)
 		if t == nil {
 			return nil
 		}
@@ -270,9 +354,28 @@ func (p *Proxy) fail(c *core.Context, err error) error {
 		p.cfg.ErrorHandler(c, err)
 		return nil
 	}
-	log.Printf("[ERROR] proxy %s %s: %v", c.RequestCtx.Method(), c.RequestCtx.Path(), err)
+	if errors.Is(err, ErrUnknownUpstream) {
+		c.RequestCtx.SetStatusCode(fasthttp.StatusNotFound)
+		return core.WriteJSONError(c.RequestCtx, "not found")
+	}
+	log.Printf("[ERROR] proxy %s %s: %v", c.RequestCtx.Method(), logtext.Safe(c.RequestCtx.Path()), logtext.Value(err))
+	if isTimeout(err) {
+		c.RequestCtx.SetStatusCode(fasthttp.StatusGatewayTimeout)
+		return core.WriteJSONError(c.RequestCtx, "gateway timeout")
+	}
 	c.RequestCtx.SetStatusCode(fasthttp.StatusBadGateway)
 	return core.WriteJSONError(c.RequestCtx, "bad gateway")
+}
+
+func isTimeout(err error) bool {
+	if errors.Is(err, fasthttp.ErrDialTimeout) || errors.Is(err, fasthttp.ErrTLSHandshakeTimeout) {
+		return true
+	}
+	t, ok := errors.AsType[interface {
+		error
+		Timeout() bool
+	}](err)
+	return ok && t.Timeout()
 }
 
 // rewritePath applies StripPrefix and AddPrefix to the decoded inbound path and

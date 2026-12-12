@@ -2,6 +2,7 @@ package goichi
 
 import (
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/protocol"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
@@ -35,7 +36,7 @@ func MiddlewareAsProtocol(m Middleware) ProtocolFastHTTPMiddleware {
 			h = m(h)
 			c := &Context{RequestCtx: ctx}
 			if err := h(c); err != nil {
-				log.Printf("[ERROR] %s %s: %v", ctx.Method(), ctx.Path(), err)
+				log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
 				ctx.SetStatusCode(StatusInternalServerError)
 				_ = core.WriteJSONError(ctx, "internal server error")
 			}

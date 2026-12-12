@@ -60,6 +60,7 @@ type checker struct {
 	cfg     HealthCheck
 	bal     *Balancer
 	probe   probeFunc
+	mu      sync.Mutex
 	cancel  context.CancelFunc
 	stopped sync.WaitGroup
 }
@@ -72,6 +73,8 @@ func newChecker(cfg HealthCheck, bal *Balancer, probe probeFunc) *checker {
 // start begins probing in the background. It is a no-op when health checking
 // is disabled or already running.
 func (c *checker) start() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if !c.cfg.Enable || c.cancel != nil {
 		return
 	}
@@ -96,12 +99,15 @@ func (c *checker) start() {
 
 // stop ends the probe loop and waits for it to exit.
 func (c *checker) stop() {
-	if c.cancel == nil {
+	c.mu.Lock()
+	cancel := c.cancel
+	c.cancel = nil
+	c.mu.Unlock()
+	if cancel == nil {
 		return
 	}
-	c.cancel()
+	cancel()
 	c.stopped.Wait()
-	c.cancel = nil
 }
 
 // runOnce probes every target in parallel and applies the thresholds. fails

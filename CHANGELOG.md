@@ -25,9 +25,30 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   leaves each instance counting for itself.
 - Module `github.com/goichi-dev/goichi/middleware/redislimit`: a store for it in
   Redis. It has its own versions, `middleware/redislimit/vX.Y.Z`.
+- `proxy.Config.Select` picks the upstream per request, by its name in
+  `Upstreams`: one app in front of many tenants or versions. A name that is not
+  listed is answered 404, so a client cannot steer the proxy to another address.
+  `Proxy.SetUpstream` and `RemoveUpstream` change the list while it runs.
+- `proxy.Config.PreserveHost` sends the inbound `Host` upstream.
+
+### Changed
+
+- The proxy answers 504 instead of 502 when the upstream does not answer in time.
 
 ### Fixed
 
+- `proxy.Config.Host` sent requests to that host instead of `Target`, and had no
+  effect on WebSocket upgrades. It is now only the `Host` header. Its
+  documentation said that an empty `Host` forwards the inbound one; plain requests
+  have always carried the target's own host, and still do.
+- `proxy.Config.MaxRetries` tried a POST or PATCH on another target even when the
+  first one may have carried it out. Such a request is now tried again only when
+  no connection was made.
+- A proxied WebSocket upgrade ignored the path of the target URL, and failed for
+  an `https` or `http` target without a port.
+- A client could write lines of its own into the log, through a path or an error
+  text with line breaks in it. Only the `Logger` middleware escaped them; now
+  every log line does.
 - `RateLimit` kept every client it had seen for up to two windows, so requests
   from very many addresses, which one IPv6 network provides, could fill the
   memory. It now holds at most 262144 clients.

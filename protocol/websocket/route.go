@@ -17,6 +17,7 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/detached"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 )
 
@@ -204,7 +205,7 @@ func (c *Conn) serve(ws *websocket.Conn, fn func(*Conn) error, stopping <-chan s
 
 	code := websocket.CloseNormalClosure
 	if err := c.run(fn); err != nil && c.ctx.Err() == nil {
-		log.Printf("[ERROR] websocket: %v", err)
+		log.Printf("[ERROR] websocket: %v", logtext.Value(err))
 		code = websocket.CloseInternalServerErr
 	}
 	c.Close(code, "")
@@ -214,7 +215,7 @@ func (c *Conn) serve(ws *websocket.Conn, fn func(*Conn) error, stopping <-chan s
 func (c *Conn) run(fn func(*Conn) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("[PANIC] websocket handler: %v\n%s", r, debug.Stack())
+			log.Printf("[PANIC] websocket handler: %v\n%s", logtext.Value(r), debug.Stack())
 			c.Close(websocket.CloseInternalServerErr, "")
 			err = nil
 		}

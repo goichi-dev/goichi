@@ -484,6 +484,26 @@ app.ANY("/api/*", nil, proxy.Balance(
 ))
 ```
 
+`Select` picks the upstream for each request, by name:
+
+```go
+p := proxy.NewProxy(proxy.Config{
+	Select: func(c *goichi.Context) string { return c.Header("X-Tenant") },
+	Upstreams: map[string][]*proxy.Target{
+		"north": {{URL: "http://10.0.1.1:9000"}, {URL: "http://10.0.1.2:9000"}},
+		"south": {{URL: "http://10.0.2.1:9000"}},
+	},
+})
+p.Start()
+app.ANY("/api/*", p.Do)
+
+p.SetUpstream("east", &proxy.Target{URL: "http://10.0.3.1:9000"}) // at run time
+```
+
+A name that is not listed is answered 404, so a client can only reach what the app
+listed. Whether this client may use that upstream is for the app to check, in a
+middleware in front of the proxy.
+
 Set `WebSocket: true` to pass `Upgrade` requests straight through to the
 upstream, connection and all.
 

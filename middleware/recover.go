@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"log"
 	"runtime/debug"
 )
@@ -14,7 +15,7 @@ func Recover() core.Middleware {
 		return func(c *core.Context) (err error) {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[PANIC] %v\n%s", r, debug.Stack())
+					log.Printf("[PANIC] %v\n%s", logtext.Value(r), debug.Stack())
 					err = c.Status(core.StatusInternalServerError).JSON(map[string]string{"error": "internal server error"})
 				}
 			}()

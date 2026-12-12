@@ -18,6 +18,7 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/goichi-dev/goichi/openapi"
 	"github.com/goichi-dev/goichi/protocol"
@@ -716,7 +717,7 @@ func panicGuard(next fasthttp.RequestHandler) fasthttp.RequestHandler {
 	return func(ctx *fasthttp.RequestCtx) {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[PANIC] %s %s: %v\n%s", ctx.Method(), ctx.Path(), r, debug.Stack())
+				log.Printf("[PANIC] %s %s: %v\n%s", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(r), debug.Stack())
 				ctx.ResetBody()
 				ctx.SetStatusCode(core.StatusInternalServerError)
 				_ = core.WriteJSONError(ctx, "internal server error")

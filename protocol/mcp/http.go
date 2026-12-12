@@ -18,6 +18,7 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 )
@@ -673,7 +674,7 @@ func runWithTimeout(ctx context.Context, seconds int, fn func(context.Context) (
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[MCP-HTTP] handler panic: %v", r)
+				log.Printf("[MCP-HTTP] handler panic: %v", logtext.Value(r))
 				done <- outcome{err: fmt.Errorf("internal error")}
 			}
 		}()
