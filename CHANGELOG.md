@@ -30,6 +30,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   middleware and with its parameters, stored values and JWT claims. By default
   only pages from the same host may connect, a message is at most 1 MiB and a
   route holds at most 10000 connections.
+- `DocsConfig.Spec` shows an existing Swagger 2.0 or OpenAPI 3 document, such as
+  the `swagger.json` of swag, instead of the generated one. `App.AddDocs` adds
+  as many pages as the app has documents.
+- `DocsConfig.Middleware` guards a docs page and its document.
 - `WebSocketConfig.MaxMessageSize` and `WriteTimeout`, and
   `WebSocketConn.WriteMessage`.
 
@@ -44,6 +48,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `WebSocketConfig.MaxMessageSize` for larger ones.
 - `WebSocketServer.Broadcast` no longer waits for the clients. One that is more
   than 8 MiB behind is disconnected.
+- The docs page loads a fixed version of Scalar, 1.86.2, and the browser checks
+  its hash. It loaded whatever was published last. Scalar's developer tools and
+  AI chat, which send the API document to its servers, are off.
 - The WebSocket and GraphQL servers time out a client that is slow to send its
   request or to read the answer.
 - In multiprocess mode the master runs the `OnShutdown` functions too.
@@ -68,6 +75,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   time limit.
 - A WebSocket upgrade through the proxy behind the `Timeout` middleware answered
   200 and dropped the connection. It now fails with an error in the log.
+- The docs page linked a stylesheet on a mistyped host, `cdn.cssdelivr.net`. Its
+  Content-Security-Policy kept browsers from loading it.
 - gRPC, GraphQL and WebSocket ignored the time limit when stopping, so one
   client with an open gRPC stream kept the process from ending.
 - The HTTP port stays open no longer than needed on shutdown: protocols and the
