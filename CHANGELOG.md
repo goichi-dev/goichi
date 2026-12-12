@@ -19,6 +19,18 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   network or a cloud metadata service. Time, answer size and redirects are
   limited, and tokens are not carried to another origin. `HTTP2: true` uses
   HTTP/2 through net/http with the same protection.
+- `middleware.RateLimiter` is `RateLimit` with more to choose: `Key` for who
+  shares a budget, `Store` to count for all instances together, `LimitReached`
+  for the answer and `Headers` for the `RateLimit-*` headers. A store that fails
+  leaves each instance counting for itself.
+- Module `github.com/goichi-dev/goichi/middleware/redislimit`: a store for it in
+  Redis. It has its own versions, `middleware/redislimit/vX.Y.Z`.
+
+### Fixed
+
+- `RateLimit` kept every client it had seen for up to two windows, so requests
+  from very many addresses, which one IPv6 network provides, could fill the
+  memory. It now holds at most 262144 clients.
 
 ## [0.19.0] - 2026-12-12
 
