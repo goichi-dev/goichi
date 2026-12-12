@@ -58,18 +58,20 @@ func CORS(cfg ...CORSConfig) core.Middleware {
 
 	return func(next core.Handler) core.Handler {
 		return func(ctx *core.Context) error {
-			origin := string(ctx.RequestCtx.Request.Header.Peek("Origin"))
+			origin := ctx.RequestCtx.Request.Header.Peek("Origin")
 
 			allowed := ""
 			for _, o := range c.AllowOrigins {
-				if o == "*" || o == origin {
+				if o == "*" || o == string(origin) {
 					allowed = o
 					break
 				}
 			}
 
-			if allowed == "" && c.AllowOriginFunc != nil && origin != "" && origin != "null" && c.AllowOriginFunc(origin) {
-				allowed = origin
+			if allowed == "" && c.AllowOriginFunc != nil && len(origin) > 0 && string(origin) != "null" {
+				if o := string(origin); c.AllowOriginFunc(o) {
+					allowed = o
+				}
 			}
 
 			// Responses vary by Origin whenever the allowlist is origin-specific,

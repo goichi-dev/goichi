@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/protocol"
 )
 
@@ -314,6 +315,7 @@ func (p *TCPProxy) acceptLoop(ctx context.Context, ln net.Listener) {
 }
 
 func (p *TCPProxy) handle(ctx context.Context, client net.Conn) {
+	defer guard.Log(p.config.Name + " connection hook")
 	tc := &TCPConn{Client: client}
 	defer client.Close()
 
@@ -413,7 +415,7 @@ func (p *TCPProxy) copy(tc *TCPConn, dst, src net.Conn, hook func(*TCPConn, []by
 		if n > 0 {
 			chunk := buf[:n]
 			if hook != nil {
-				out, err := hook(tc, chunk)
+				out, err := p.runHook(hook, tc, chunk)
 				if err != nil {
 					return total, err
 				}
@@ -439,11 +441,18 @@ func (p *TCPProxy) copy(tc *TCPConn, dst, src net.Conn, hook func(*TCPConn, []by
 	}
 }
 
+func (p *TCPProxy) runHook(hook func(*TCPConn, []byte) ([]byte, error), tc *TCPConn, b []byte) (out []byte, err error) {
+	defer guard.Log(p.config.Name + " data hook")
+	err = errHookPanic
+	return hook(tc, b)
+}
+
 func (p *TCPProxy) reportErr(tc *TCPConn, err error) {
 	if err == nil || isClosedConn(err) {
 		return
 	}
 	if p.config.ErrorHandler != nil {
+		defer guard.Log(p.config.Name + " error handler")
 		p.config.ErrorHandler(tc, err)
 		return
 	}

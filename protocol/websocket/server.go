@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/fasthttp/websocket"
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 	"log"
@@ -256,6 +257,8 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 	}
 
 	err := ws.upgrader.Upgrade(ctx, func(conn *websocket.Conn) {
+		defer guard.Log("WebSocket callback")
+
 		wsConn := &WebSocketConn{
 			ID:   fmt.Sprintf("%s-%d", ctx.RemoteAddr(), time.Now().UnixNano()),
 			Conn: conn,
@@ -265,10 +268,6 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 		ws.mu.Lock()
 		ws.connections[wsConn.ID] = wsConn
 		ws.mu.Unlock()
-
-		if ws.OnConnect != nil {
-			ws.OnConnect(wsConn)
-		}
 
 		connDone := make(chan struct{})
 
@@ -282,6 +281,10 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 				ws.OnDisconnect(wsConn, nil)
 			}
 		}()
+
+		if ws.OnConnect != nil {
+			ws.OnConnect(wsConn)
+		}
 
 		// Set up ping-pong read deadlines
 		pongWait := time.Duration(ws.config.PongWait) * time.Second

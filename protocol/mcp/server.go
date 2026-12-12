@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/middleware"
 	"io"
 	"log"
@@ -292,6 +293,7 @@ func (ms *MCPServer) acceptConnections() {
 }
 
 func (ms *MCPServer) handleConnection(conn net.Conn) {
+	defer guard.Log("MCP connection")
 	ctx, cancel := context.WithCancel(context.Background())
 	sessionID := fmt.Sprintf("session-%s", conn.RemoteAddr())
 
@@ -342,6 +344,12 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 			return
 		}
 	}
+}
+
+func runTool(ctx context.Context, tool *Tool, args map[string]any) (result any, err error) {
+	defer guard.Log("MCP tool " + tool.Name)
+	err = errors.New("internal error")
+	return tool.Handler(ctx, args)
 }
 
 func (ms *MCPServer) handleRequest(ctx context.Context, session *MCPSession, req JSONRPCRequest) JSONRPCResponse {
@@ -446,7 +454,7 @@ func (ms *MCPServer) handleRequest(ctx context.Context, session *MCPSession, req
 
 		// Call the handler WITHOUT holding the registry lock so a slow or
 		// re-entrant tool cannot stall connection handling or deadlock.
-		result, err := tool.Handler(ctx, params.Arguments)
+		result, err := runTool(ctx, tool, params.Arguments)
 		if err != nil {
 			resp.Error = map[string]any{"code": -32000, "message": err.Error()}
 			return resp

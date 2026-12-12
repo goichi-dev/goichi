@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/goichi-dev/goichi/internal/guard"
 	"log"
 	"net"
 	"strconv"
@@ -101,7 +102,14 @@ func (ms *MQTTServer) Publish(topic string, qos byte, retained bool, payload int
 }
 
 func (ms *MQTTServer) Subscribe(topic string, qos byte, callback mqtt.MessageHandler) error {
-	token := ms.client.Subscribe(topic, qos, callback)
+	guarded := callback
+	if callback != nil {
+		guarded = func(client mqtt.Client, msg mqtt.Message) {
+			defer guard.Log("MQTT subscriber")
+			callback(client, msg)
+		}
+	}
+	token := ms.client.Subscribe(topic, qos, guarded)
 	token.Wait()
 	return token.Error()
 }

@@ -2,11 +2,30 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/valyala/fasthttp"
+	"log"
+	"maps"
+	"runtime/debug"
 	"slices"
+	"sync/atomic"
 	"time"
 )
+
+type handlerPanic struct {
+	value any
+	stack []byte
+}
+
+func (p *handlerPanic) Error() string {
+	return fmt.Sprintf("%v\n%s", p.value, p.stack)
+}
+
+func (p *handlerPanic) Unwrap() error {
+	err, _ := p.value.(error)
+	return err
+}
 
 // Timeout aborts a request with 503 if the handler runs longer than d. The
 // handler's Context() is cancelled at that moment, so work that honours it,
@@ -18,14 +37,21 @@ import (
 // isolated context built from a *copy* of the request and writes into its own
 // response. Only if the handler finishes first do we copy that response back to
 // the real client; on timeout the detached work is simply discarded.
+//
+// Values the handler stores with Set reach the middleware around Timeout only
+// when the handler finishes first. A panic in the handler continues in that
+// middleware, as an error holding the original value and stack, or is logged
+// when the request has already timed out.
 func Timeout(d time.Duration) core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
 			type result struct {
-				err error
-				sub *fasthttp.RequestCtx
+				err      error
+				sub      *fasthttp.RequestCtx
+				panicked *handlerPanic
 			}
 			done := make(chan result, 1)
+			var settled atomic.Bool
 
 			// Snapshot the request so the goroutine never touches the shared ctx.
 			var reqCopy fasthttp.Request
@@ -38,27 +64,47 @@ func Timeout(d time.Duration) core.Middleware {
 			ctx, cancel := context.WithTimeout(base, d)
 			defer cancel()
 
-			subCtx := *c // shallow copy: Locals/JWTClaims are shared with the timeout path
+			subCtx := *c // shallow copy: JWTClaims is shared with the timeout path
 			subCtx.Params = slices.Clone(c.Params)
+			subCtx.Locals = maps.Clone(c.Locals)
 			subCtx.SetContext(ctx)
-			remote := c.RequestCtx.RemoteAddr()
+			sub := new(fasthttp.RequestCtx)
+			sub.Init(&reqCopy, c.RequestCtx.RemoteAddr(), nil)
+			subCtx.RequestCtx = sub
 			go func() {
-				var sub fasthttp.RequestCtx
-				sub.Init(&reqCopy, remote, nil)
-				subCtx.RequestCtx = &sub
+				defer func() {
+					r := recover()
+					if r == nil {
+						return
+					}
+					p := &handlerPanic{value: r, stack: debug.Stack()}
+					if settled.CompareAndSwap(false, true) {
+						done <- result{panicked: p}
+						return
+					}
+					log.Printf("[PANIC] after the request timed out: %v", p)
+				}()
 				err := next(&subCtx)
-				done <- result{err: err, sub: &sub}
+				done <- result{err: err, sub: sub}
 			}()
+
+			finish := func(r result) error {
+				if r.panicked != nil {
+					panic(r.panicked)
+				}
+				// Handler won: publish its response to the real context.
+				r.sub.Response.CopyTo(&c.RequestCtx.Response)
+				c.Locals = subCtx.Locals
+				return r.err
+			}
 
 			select {
 			case r := <-done:
-				// Handler won: publish its response to the real context.
-				r.sub.Response.CopyTo(&c.RequestCtx.Response)
-				if c.Locals == nil {
-					c.Locals = subCtx.Locals
-				}
-				return r.err
+				return finish(r)
 			case <-ctx.Done():
+				if !settled.CompareAndSwap(false, true) {
+					return finish(<-done)
+				}
 				return c.Status(core.StatusServiceUnavailable).
 					JSON(map[string]string{"error": "request timeout"})
 			}
