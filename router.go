@@ -52,6 +52,9 @@ type Router struct {
 	// JSONCodec, when set, is handed to every request's Context.
 	JSONCodec *core.JSONCodec
 
+	// Validator, when set, is handed to every request's Context for Bind.
+	Validator func(v any) error
+
 	// Proxies, when set, is handed to every request's Context for ClientIP.
 	Proxies *core.ProxyTrust
 
@@ -374,6 +377,7 @@ func releaseContext(pc *pooledContext) {
 func (r *Router) run(pc *pooledContext, ctx *fasthttp.RequestCtx, handler Handler, params []capture, allowed []string) {
 	c := &pc.ctx
 	c.RequestCtx, c.Params, c.Codec, c.Proxies = ctx, params, r.JSONCodec, r.Proxies
+	c.Validator = r.Validator
 	if len(allowed) > 0 {
 		c.Set(allowLocalsKey, strings.Join(allowed, ", "))
 	}
@@ -395,10 +399,14 @@ func (r *Router) handleError(c *Context, err error) {
 	}
 	ctx := c.RequestCtx
 	// Never leak the raw error to clients; log it server-side and return a
-	// generic message (validation errors are safe to show).
+	// generic message (goichi's own validation errors are safe to show).
 	if ve, ok := errors.AsType[*core.ValidationError](err); ok {
 		ctx.SetStatusCode(core.StatusUnprocessableEntity)
-		_ = core.WriteJSONError(ctx, ve.Error())
+		if ve.Err != nil {
+			_ = core.WriteJSONError(ctx, "validation failed")
+		} else {
+			_ = core.WriteJSONError(ctx, ve.Error())
+		}
 		return
 	}
 	if be, ok := errors.AsType[*core.BindError](err); ok {

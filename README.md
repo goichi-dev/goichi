@@ -140,6 +140,21 @@ without the parser's message. Both are typed, `*goichi.ValidationError` and
 `*goichi.BindError`, for an `ErrorHandler` that answers in its own format.
 `Validate` runs the same checks on a struct you filled yourself.
 
+To keep the rules and messages of another validation package, hand its function
+to the app. `Bind` then calls it instead of goichi's checks:
+
+```go
+validate := validator.New() // github.com/go-playground/validator/v10
+app := goichi.New(goichi.Config{Validator: validate.Struct})
+```
+
+Its error comes back as a `*goichi.ValidationError` with the same text. Clients
+see only `validation failed` unless the handler or the `ErrorHandler` sends more,
+because such messages can name Go types.
+
+`c.Query` returns an empty string both for `?active=` and for no `active` at
+all. Where that differs, `value, ok := c.LookupQuery("active")` tells them apart.
+
 ## Middleware
 
 Middleware is a `func(goichi.Handler) goichi.Handler`. Register it globally, per
@@ -159,6 +174,27 @@ to routes that were declared before it.
 [`middleware`](https://pkg.go.dev/github.com/goichi-dev/goichi/middleware) also
 has `Logger`, `RateLimit`, `Cache`, `Compress`, `CORS`, `CSRF`, `ETag`,
 `Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth` and `JWT`.
+
+### CORS
+
+No origin is allowed until you name it:
+
+```go
+app.Use(middleware.CORS(middleware.CORSConfig{
+	AllowOrigins: []string{"https://app.example.com"},
+	AllowOriginFunc: func(origin string) bool { // tenants, read from your own list
+		return tenants.Has(origin)
+	},
+	AllowMethods:     []string{"GET", "POST", "PATCH", "DELETE"},
+	AllowHeaders:     []string{"Content-Type", "Authorization"},
+	AllowCredentials: true, // only when the browser has to send cookies
+}))
+```
+
+With `AllowCredentials` every allowed origin can act as the signed-in user, so
+combining it with `"*"` or `"null"` panics at startup, and an `AllowOriginFunc`
+must compare the whole origin. Clients that send a token in `Authorization` do
+not need it.
 
 ### Logging
 

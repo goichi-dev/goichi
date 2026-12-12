@@ -60,12 +60,20 @@ type typePlan struct {
 	fields []fieldPlan
 }
 
-// ValidationError reports the fields that failed validation.
+// ValidationError reports the fields that failed validation. Err is the error
+// of the app's own validator, when it has one and that did not return a
+// *ValidationError itself; Fields is then empty.
 type ValidationError struct {
 	Fields []string
+	Err    error
 }
 
+func (e *ValidationError) Unwrap() error { return e.Err }
+
 func (e *ValidationError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
 	return "validation failed: " + strings.Join(e.Fields, "; ")
 }
 
