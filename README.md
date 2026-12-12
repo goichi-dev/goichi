@@ -184,6 +184,34 @@ to routes that were declared before it.
 has `Logger`, `RateLimit`, `Cache`, `Compress`, `CORS`, `CSRF`, `ETag`,
 `Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth` and `JWT`.
 
+### Rate limits
+
+`RateLimit` counts per client address. `RateLimiter` also counts per user, and
+for all instances of the app together:
+
+```go
+import "github.com/goichi-dev/goichi/middleware/redislimit" // a module of its own
+
+api := app.Group("/api", middleware.JWT(jwtConfig), middleware.RateLimiter(middleware.RateLimitConfig{
+	Limit:  100,
+	Window: time.Minute,
+	Key: func(c *goichi.Context) string {
+		user, _ := c.JWT()["sub"].(string)
+		return user
+	},
+	Name:  "api",
+	Store: redislimit.New(rdb),
+}))
+```
+
+A request without a key is counted by its address, so it is never unlimited. When
+Redis is down or slow, each instance counts for itself until it is back. Keys are
+hashed before they reach Redis. `LimitReached` replaces the answer, and `Headers`
+adds the `RateLimit-*` headers.
+
+Keep a plain `RateLimit` in front of authentication as well: a limit per user
+does not slow down someone guessing tokens or passwords.
+
 ### CORS
 
 No origin is allowed until you name it:
