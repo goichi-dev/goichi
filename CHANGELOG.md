@@ -29,6 +29,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `Upstreams`: one app in front of many tenants or versions. A name that is not
   listed is answered 404, so a client cannot steer the proxy to another address.
   `Proxy.SetUpstream` and `RemoveUpstream` change the list while it runs.
+- `proxy.Config.IdleTimeout` sets how long an unused upstream connection is
+  kept (10 seconds, as before). Keep it under the upstream's own keep-alive,
+  such as 5 seconds in Node.js or 2 in gunicorn: a POST sent on a connection the
+  upstream is closing at that moment is answered 502 and not sent twice.
 - `proxy.Config.PreserveHost` sends the inbound `Host` upstream.
 - `Context.SetPrivate` marks an answer as meant for one client, so `Cache` leaves
   it alone. Call it in authentication of your own; `JWT`, `KeyAuth` and
