@@ -31,9 +31,14 @@ type Ctx struct {
 	server   <-chan struct{}
 	values   []userValue
 	done     chan struct{}
+	afters   []*afterFunc
 	reg      *server
 	canceled bool
 	detached bool
+}
+
+type afterFunc struct {
+	f func()
 }
 
 type userValue struct {
@@ -70,11 +75,40 @@ func (c *Ctx) Done() <-chan struct{} {
 		c.done = make(chan struct{})
 		if c.canceled {
 			close(c.done)
-		} else if c.server != nil {
-			c.watch()
+		} else {
+			c.watchOnce()
 		}
 	}
 	return c.done
+}
+
+// AfterFunc runs f in a goroutine of its own once c ends, unless stop is
+// called first. With it, the context package derives contexts from c without
+// starting a goroutine to watch c.
+func (c *Ctx) AfterFunc(f func()) (stop func() bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled {
+		go f()
+		return func() bool { return false }
+	}
+	a := &afterFunc{f: f}
+	c.afters = append(c.afters, a)
+	c.watchOnce()
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for i, b := range c.afters {
+			if b == a {
+				last := len(c.afters) - 1
+				c.afters[i] = c.afters[last]
+				c.afters[last] = nil
+				c.afters = c.afters[:last]
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func (c *Ctx) Err() error {
@@ -142,14 +176,24 @@ func (c *Ctx) cancel() {
 	if c.done != nil {
 		close(c.done)
 	}
+	for _, a := range c.afters {
+		go a.f()
+	}
+	c.afters = nil
 	if c.reg != nil {
 		c.reg.forget(c)
 		c.reg = nil
 	}
 }
 
-// watch registers c with its server, to be cancelled when the server shuts
-// down. c.mu is held.
+// watchOnce registers c with its server, to be cancelled when the server
+// shuts down, unless that is done already. c.mu is held.
+func (c *Ctx) watchOnce() {
+	if c.reg == nil && c.server != nil {
+		c.watch()
+	}
+}
+
 func (c *Ctx) watch() {
 	s := serverOf(c.server)
 	s.mu.Lock()
