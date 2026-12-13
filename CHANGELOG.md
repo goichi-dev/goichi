@@ -11,6 +11,14 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- `WrapHTTP` serves a `net/http` handler, such as a gqlgen server, on a goichi
+  route behind its middleware. The handler sees the path the middleware checked,
+  the route parameters as `r.PathValue` and `Context.Context` as its context;
+  headers set by middleware stay unless it sets the same one, and a panic is
+  answered 500. Streaming and WebSocket work outside `middleware.Timeout`.
+
 ## [0.20.0] - 2026-12-13
 
 ### Added

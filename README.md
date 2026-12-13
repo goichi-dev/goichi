@@ -891,6 +891,34 @@ returned, not followed, unless `MaxRedirects` is set; on the way to another
 origin tokens, cookies and bodies stay behind. `HTTP2: true` is for a server that
 requires HTTP/2.
 
+## net/http handlers
+
+`WrapHTTP` serves a handler written for `net/http` on a goichi route, behind the
+route's middleware: a gqlgen server, `http.FileServer`, or a library that only
+speaks `net/http`:
+
+```go
+srv := handler.New(graph.NewExecutableSchema(graph.Config{Resolvers: resolver}))
+app.POST("/graphql", goichi.WrapHTTP(srv), middleware.JWT(jwtConfig))
+
+app.GET("/user/:id", goichi.WrapHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprint(w, r.PathValue("id"))
+})))
+```
+
+The handler gets the path goichi routed on and its middleware checked, so it
+cannot reach another one through `%2F` or `..`. Route parameters arrive as
+`r.PathValue`, and `r.Context()` is `Context.Context`: values set by middleware
+are there, and `middleware.Timeout` ends it. Headers set by middleware, such as
+the security headers, stay unless the handler sets the same one. A panic is
+logged and answered 500.
+
+Streaming with `http.Flusher` and WebSocket libraries that hijack the connection
+work, except behind `middleware.Timeout`, which holds the whole answer back:
+there the handler gets a writer without them. The body is read whole first,
+within `MaxRequestBodySize`. Each request costs about 6 µs and 20 allocations
+more than a goichi handler, so keep hot routes native.
+
 ## API reference
 
 `Docs` serves a reference generated from the routes. An app that already has
