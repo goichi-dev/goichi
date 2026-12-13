@@ -15,7 +15,7 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - `WrapHTTP` serves a `net/http` handler, such as a gqlgen server, on a goichi
   route behind its middleware. The handler sees the path, the query and the
-  URL-encoded form the middleware checked, the route parameters as
+  form (URL-encoded or multipart) the middleware checked, the route parameters as
   `r.PathValue`, and a context with the values and deadline of
   `Context.Context` that also ends when the server shuts down; headers set by
   middleware stay unless it sets the same one, and a panic is answered 500.
