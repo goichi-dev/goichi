@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.20.0] - 2026-12-13
+
 ### Added
 
 - Package `httpclient` calls other HTTP servers, on fasthttp. By default it
@@ -29,6 +31,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `Upstreams`: one app in front of many tenants or versions. A name that is not
   listed is answered 404, so a client cannot steer the proxy to another address.
   `Proxy.SetUpstream` and `RemoveUpstream` change the list while it runs.
+- `proxy.Config.IdleTimeout` sets how long an unused upstream connection is
+  kept (10 seconds, as before). Keep it under the upstream's own keep-alive,
+  such as 5 seconds in Node.js or 2 in gunicorn: a POST sent on a connection the
+  upstream is closing at that moment is answered 502 and not sent twice.
 - `proxy.Config.PreserveHost` sends the inbound `Host` upstream.
 - `Context.SetPrivate` marks an answer as meant for one client, so `Cache` leaves
   it alone. Call it in authentication of your own; `JWT`, `KeyAuth` and
@@ -1136,7 +1142,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.20.0
 [0.19.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.19.0
 [0.18.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.18.0
 [0.17.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.17.0
