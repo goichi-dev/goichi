@@ -18,7 +18,7 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   form (URL-encoded or multipart) and the cookies the middleware checked, the route parameters as
   `r.PathValue`, and a context with the values and deadline of
   `Context.Context` that also ends when the server shuts down; headers set by
-  middleware stay unless it sets the same one, and a panic is answered 500.
+  middleware stay unless it sets the same one, and a panic is answered 500 (or closes a hijacked connection).
   Streaming and WebSocket work outside `middleware.Timeout`.
 
 ## [0.20.0] - 2026-12-13

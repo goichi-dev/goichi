@@ -917,7 +917,8 @@ read, such as a path with a bad percent escape, is answered 400. Route
 parameters arrive as `r.PathValue`. `r.Context()` holds the values and the deadline of
 `Context.Context` and ends with it, when the server shuts down, or when the
 handler returns. Headers set by middleware, such as the security headers, stay
-unless the handler sets the same one. A panic is logged and answered 500.
+unless the handler sets the same one. A panic is logged and answered 500, or
+closes the connection once the handler has hijacked it.
 
 Streaming with `http.Flusher` and WebSocket libraries that hijack the connection
 work, except behind `middleware.Timeout`, which holds the whole answer back:
