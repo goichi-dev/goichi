@@ -45,7 +45,8 @@ import (
 //
 // A header set by middleware in front of the route, such as SecurityHeaders or
 // CORS, stays unless the handler sets the same one. A panic is logged and
-// answered 500, as in any goichi handler. Streaming (http.Flusher) and
+// answered 500, as in any goichi handler, or closes the connection once the
+// handler has hijacked it. Streaming (http.Flusher) and
 // WebSocket (http.Hijacker) work, but not behind middleware.Timeout, which
 // buffers the answer: there the handler gets a writer without them. Once the
 // handler hijacks the connection the server's timeouts no longer apply, as in
@@ -151,7 +152,7 @@ func (w *netWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, errors.New("goichi: the connection cannot be hijacked")
 	}
-	hc := &hijackedConn{ready: make(chan struct{}), done: make(chan struct{})}
+	hc := &hijackedConn{ready: make(chan struct{}), done: make(chan struct{}), returned: make(chan struct{})}
 	if w.req.hijacked == nil {
 		w.req.hijacked = hc
 	}
@@ -183,21 +184,25 @@ func (w *netWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // WebSocket message sent with the handshake. WrapHTTP installs serve as that
 // handler once the adaptor has returned, on the goroutine fasthttp reads it
 // from. fasthttp takes the connection back only after the last Read has
-// returned: its reader goes back to a pool shared by every connection.
+// returned, since its reader goes back to a pool shared by every connection,
+// and the request context only after the handler has returned, since the
+// request the handler holds is read from its memory.
 type hijackedConn struct {
 	net.Conn
-	from   net.Conn
-	ready  chan struct{}
-	done   chan struct{}
-	mu     sync.RWMutex
-	closed bool
-	once   sync.Once
+	from     net.Conn
+	ready    chan struct{}
+	done     chan struct{}
+	returned chan struct{}
+	mu       sync.RWMutex
+	closed   bool
+	once     sync.Once
 }
 
 func (c *hijackedConn) serve(from net.Conn) {
 	c.from = from
 	close(c.ready)
 	<-c.done
+	<-c.returned
 }
 
 func (c *hijackedConn) Read(p []byte) (int, error) {
@@ -254,11 +259,21 @@ func (n *netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	method, path := r.Method, r.URL.Path
 	defer func() {
-		if v := recover(); v != nil {
-			if v == http.ErrAbortHandler {
-				panic(v)
-			}
+		v := recover()
+		if v != nil && v != http.ErrAbortHandler {
 			log.Printf("[PANIC] %s %s: %v\n%s", method, logtext.Safe(path), logtext.Value(v), debug.Stack())
+		}
+		if hc := n.hijacked; hc != nil && hc.Conn != nil {
+			if v != nil {
+				_ = hc.Close()
+			}
+			close(hc.returned)
+			return
+		}
+		if v == http.ErrAbortHandler {
+			panic(v)
+		}
+		if v != nil {
 			panic(handlerPanicked{})
 		}
 	}()
