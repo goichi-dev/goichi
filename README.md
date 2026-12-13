@@ -907,9 +907,10 @@ app.GET("/user/:id", goichi.WrapHTTP(http.HandlerFunc(func(w http.ResponseWriter
 ```
 
 The handler gets the path goichi routed on and its middleware checked, so it
-cannot reach another one through `%2F` or `..`, and the query and a URL-encoded
-form as goichi parsed them, so a malformed or repeated parameter cannot read one
-way to the middleware and another to the handler. Route parameters arrive as
+cannot reach another one through `%2F` or `..`, and the query and the form,
+URL-encoded or multipart, as goichi reads them, so a malformed or repeated
+parameter or an odd `Content-Type` cannot read one way to the middleware and
+another to the handler. Route parameters arrive as
 `r.PathValue`. `r.Context()` holds the values and the deadline of
 `Context.Context` and ends with it, when the server shuts down, or when the
 handler returns. Headers set by middleware, such as the security headers, stay
@@ -917,8 +918,9 @@ unless the handler sets the same one. A panic is logged and answered 500.
 
 Streaming with `http.Flusher` and WebSocket libraries that hijack the connection
 work, except behind `middleware.Timeout`, which holds the whole answer back:
-there the handler gets a writer without them. A hijacked connection still counts
-toward `MaxConnsPerIP`. The body is read whole first, within
+there the handler gets a writer without them. After a hijack the server's
+timeouts no longer apply, as in `net/http`: give the connection read deadlines
+or pings, and set `MaxConnsPerIP`, which still counts it. The body is read whole first, within
 `MaxRequestBodySize`. Each request costs about 7 µs and 25 allocations more than
 a goichi handler, so keep hot routes native.
 

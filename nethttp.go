@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,8 +33,9 @@ import (
 // it, when the server shuts down, or when the handler returns. r.URL.Path is
 // the path goichi routed on and its middleware saw: decoded, with dot segments
 // and repeated slashes removed, so the handler cannot reach another path than
-// the one they checked. The query and a URL-encoded form are the ones goichi
-// parsed, so a malformed or repeated parameter reads the same on both sides.
+// the one they checked. The query and the form, URL-encoded or multipart, are
+// read as goichi reads them, so a malformed or repeated parameter or an odd
+// Content-Type means the same on both sides.
 // r.RemoteAddr is the address of the connection; Context.ClientIP knows about
 // trusted proxies and is the one to use for decisions.
 //
@@ -40,7 +43,10 @@ import (
 // CORS, stays unless the handler sets the same one. A panic is logged and
 // answered 500, as in any goichi handler. Streaming (http.Flusher) and
 // WebSocket (http.Hijacker) work, but not behind middleware.Timeout, which
-// buffers the answer: there the handler gets a writer without them.
+// buffers the answer: there the handler gets a writer without them. Once the
+// handler hijacks the connection the server's timeouts no longer apply, as in
+// net/http: give it read deadlines or pings, and set ServerConfig.MaxConnsPerIP,
+// which still counts it.
 //
 // The request body is read whole before the handler runs, within
 // ServerConfig.MaxRequestBodySize. Converting each request costs a few
@@ -68,6 +74,7 @@ type bufferedWriter struct{ http.ResponseWriter }
 
 type netWriter struct {
 	http.ResponseWriter
+	rc      *fasthttp.RequestCtx
 	status  int
 	flushed bool
 }
@@ -99,8 +106,12 @@ func (w *netWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, errors.New("goichi: the connection cannot be hijacked")
 	}
 	conn, rw, err := hj.Hijack()
-	if err != nil || w.status == 0 || w.flushed {
+	if err != nil {
 		return conn, rw, err
+	}
+	conn, rw = w.takeOver(conn, rw)
+	if w.status == 0 || w.flushed {
+		return conn, rw, nil
 	}
 	var head bytes.Buffer
 	fmt.Fprintf(&head, "HTTP/1.1 %d %s\r\n", w.status, http.StatusText(w.status))
@@ -111,6 +122,57 @@ func (w *netWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, err
 	}
 	return conn, rw, nil
+}
+
+// takeOver hands the handler the connection fasthttp gives a hijack handler,
+// which also returns the bytes it had read past the request, such as a first
+// WebSocket message sent with the handshake.
+func (w *netWriter) takeOver(conn net.Conn, rw *bufio.ReadWriter) (net.Conn, *bufio.ReadWriter) {
+	hc := &hijackedConn{Conn: conn, ready: make(chan struct{}), done: make(chan struct{})}
+	w.rc.Hijack(func(c net.Conn) {
+		hc.from = c
+		close(hc.ready)
+		<-hc.done
+	})
+	return hc, bufio.NewReadWriter(bufio.NewReader(hc), rw.Writer)
+}
+
+// hijackedConn lets fasthttp take the connection back only after the last
+// Read has returned: its reader goes back to a pool shared by every connection.
+type hijackedConn struct {
+	net.Conn
+	from   net.Conn
+	ready  chan struct{}
+	done   chan struct{}
+	mu     sync.RWMutex
+	closed bool
+	once   sync.Once
+}
+
+func (c *hijackedConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.ready:
+	case <-c.done:
+		return 0, net.ErrClosed
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return 0, net.ErrClosed
+	}
+	return c.from.Read(p)
+}
+
+func (c *hijackedConn) Close() error {
+	err := net.ErrClosed
+	c.once.Do(func() {
+		err = c.Conn.Close()
+		c.mu.Lock()
+		c.closed = true
+		c.mu.Unlock()
+		close(c.done)
+	})
+	return err
 }
 
 func (w *netWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -136,7 +198,7 @@ func (n netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if n.buffered {
 		w = bufferedWriter{w}
 	} else {
-		w = &netWriter{ResponseWriter: w}
+		w = &netWriter{ResponseWriter: w, rc: c.RequestCtx}
 	}
 	method, path := r.Method, r.URL.Path
 	defer func() {
@@ -201,14 +263,29 @@ func (h *handlerContext) Err() error {
 }
 
 // sameArgs makes the query and the form the handler reads the ones goichi
-// parsed, so a malformed or repeated parameter cannot mean one thing to the
-// middleware and another to the handler.
+// parsed, so a malformed or repeated parameter, or a Content-Type the two read
+// differently, cannot mean one thing to the middleware and another to the
+// handler. A multipart body is parsed by net/http with goichi's boundary.
 func sameArgs(c *Context, r *http.Request) {
 	rc := c.RequestCtx
 	if r.URL.RawQuery != "" {
 		r.URL.RawQuery = string(rc.QueryArgs().AppendBytes(nil))
 	}
-	if !bytes.HasPrefix(bytes.ToLower(rc.Request.Header.ContentType()), []byte("application/x-www-form-urlencoded")) {
+	ct := rc.Request.Header.ContentType()
+	if isMediaType(ct, "multipart/form-data") {
+		canonical := "multipart/form-data"
+		if b := rc.Request.Header.MultipartFormBoundary(); len(b) > 0 {
+			if v := mime.FormatMediaType(canonical, map[string]string{"boundary": string(b)}); v != "" {
+				canonical = v
+			}
+		}
+		r.Header.Set("Content-Type", canonical)
+		return
+	}
+	if mt, _, err := mime.ParseMediaType(string(ct)); err == nil && mt == "multipart/form-data" {
+		r.MultipartForm = &multipart.Form{Value: map[string][]string{}, File: map[string][]*multipart.FileHeader{}}
+	}
+	if !bytes.HasPrefix(bytes.ToLower(ct), []byte("application/x-www-form-urlencoded")) {
 		return
 	}
 	post := url.Values{}
@@ -223,6 +300,13 @@ func sameArgs(c *Context, r *http.Request) {
 		form[k] = append(form[k], v...)
 	}
 	r.PostForm, r.Form = post, form
+}
+
+func isMediaType(ct []byte, mt string) bool {
+	if len(ct) < len(mt) || !bytes.EqualFold(ct[:len(mt)], []byte(mt)) {
+		return false
+	}
+	return len(ct) == len(mt) || ct[len(mt)] == ';' || ct[len(mt)] == ' '
 }
 
 func ownHeader(key []byte) bool {
