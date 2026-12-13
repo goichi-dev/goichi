@@ -62,11 +62,7 @@ func Timeout(d time.Duration) core.Middleware {
 			c.RequestCtx.Request.CopyTo(&sub.Request)
 			c.RequestCtx.Response.CopyTo(&sub.Response)
 
-			base := context.Background()
-			if _, ok := c.Context().(*fasthttp.RequestCtx); !ok {
-				base = c.Context()
-			}
-			ctx, cancel := context.WithTimeout(base, d)
+			ctx, cancel := context.WithTimeout(c.Context(), d)
 			defer cancel()
 
 			subCtx := *c // shallow copy: JWTClaims is shared with the timeout path
