@@ -14,10 +14,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 ### Added
 
 - `WrapHTTP` serves a `net/http` handler, such as a gqlgen server, on a goichi
-  route behind its middleware. The handler sees the path the middleware checked,
-  the route parameters as `r.PathValue` and `Context.Context` as its context;
-  headers set by middleware stay unless it sets the same one, and a panic is
-  answered 500. Streaming and WebSocket work outside `middleware.Timeout`.
+  route behind its middleware. The handler sees the path, the query and the
+  URL-encoded form the middleware checked, the route parameters as
+  `r.PathValue`, and a context with the values and deadline of
+  `Context.Context` that also ends when the server shuts down; headers set by
+  middleware stay unless it sets the same one, and a panic is answered 500.
+  Streaming and WebSocket work outside `middleware.Timeout`.
 
 ## [0.20.0] - 2026-12-13
 

@@ -3,13 +3,16 @@ package goichi
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"sync"
+	"time"
 
 	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/goichi-dev/goichi/internal/logtext"
@@ -23,13 +26,15 @@ import (
 //	app.POST("/graphql", goichi.WrapHTTP(gqlServer), middleware.JWT(jwtConfig))
 //	app.GET("/static/*", goichi.WrapHTTP(http.StripPrefix("/static", http.FileServer(dir))))
 //
-// The request carries the route's parameters as path values (r.PathValue) and
-// Context.Context as its context, so a deadline set by middleware.Timeout ends
-// it. r.URL.Path is the path goichi routed on and its middleware saw: decoded,
-// with dot segments and repeated slashes removed, so the handler cannot reach
-// another path than the one they checked. r.RemoteAddr is the address of the
-// connection; Context.ClientIP knows about trusted proxies and is the one to use
-// for decisions.
+// The request carries the route's parameters as path values (r.PathValue). Its
+// context holds the values and the deadline of Context.Context and ends with
+// it, when the server shuts down, or when the handler returns. r.URL.Path is
+// the path goichi routed on and its middleware saw: decoded, with dot segments
+// and repeated slashes removed, so the handler cannot reach another path than
+// the one they checked. The query and a URL-encoded form are the ones goichi
+// parsed, so a malformed or repeated parameter reads the same on both sides.
+// r.RemoteAddr is the address of the connection; Context.ClientIP knows about
+// trusted proxies and is the one to use for decisions.
 //
 // A header set by middleware in front of the route, such as SecurityHeaders or
 // CORS, stays unless the handler sets the same one. A panic is logged and
@@ -116,12 +121,13 @@ func (handlerPanicked) String() string { return "see the [PANIC] line logged bef
 
 func (n netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c := n.c
-	if ctx := c.Context(); ctx != c.RequestCtx {
-		r = r.WithContext(ctx)
-	}
+	ctx, cancel := requestContext(c.Context())
+	defer cancel()
+	r = r.WithContext(ctx)
 	if p := c.RequestCtx.Path(); string(p) != r.URL.Path || r.URL.RawPath != "" {
 		r.URL.Path, r.URL.RawPath = string(p), ""
 	}
+	sameArgs(c, r)
 	for _, p := range c.Params {
 		if p.Key != "" {
 			r.SetPathValue(p.Key, p.Value)
@@ -143,6 +149,80 @@ func (n netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	n.h.ServeHTTP(w, r)
+}
+
+// requestContext gives the handler a context of its own with the values of
+// parent. A fasthttp RequestCtx cannot be its parent: when Shutdown finishes,
+// its Done turns nil again and its Err nil, and the context package panics,
+// in a goroutine nobody can recover, when a derived context sees that after
+// the close.
+func requestContext(parent context.Context) (context.Context, context.CancelFunc) {
+	inner, cancel := context.WithCancel(context.WithoutCancel(parent))
+	ctx := &handlerContext{Context: inner}
+	ctx.deadline, ctx.timed = parent.Deadline()
+	if done := doneOf(parent); done != nil {
+		go func() {
+			select {
+			case <-done:
+				cancel()
+			case <-inner.Done():
+			}
+		}()
+	}
+	return ctx, cancel
+}
+
+func doneOf(ctx context.Context) (done <-chan struct{}) {
+	defer func() {
+		if recover() != nil {
+			done = nil
+		}
+	}()
+	return ctx.Done()
+}
+
+// handlerContext reports the deadline of the context it was made from, which
+// ends it, without a timer of its own: the handler must not see the deadline
+// pass before middleware.Timeout does.
+type handlerContext struct {
+	context.Context
+	deadline time.Time
+	timed    bool
+}
+
+func (h *handlerContext) Deadline() (time.Time, bool) { return h.deadline, h.timed }
+
+func (h *handlerContext) Err() error {
+	err := h.Context.Err()
+	if err != nil && h.timed && !time.Now().Before(h.deadline) {
+		return context.DeadlineExceeded
+	}
+	return err
+}
+
+// sameArgs makes the query and the form the handler reads the ones goichi
+// parsed, so a malformed or repeated parameter cannot mean one thing to the
+// middleware and another to the handler.
+func sameArgs(c *Context, r *http.Request) {
+	rc := c.RequestCtx
+	if r.URL.RawQuery != "" {
+		r.URL.RawQuery = string(rc.QueryArgs().AppendBytes(nil))
+	}
+	if !bytes.HasPrefix(bytes.ToLower(rc.Request.Header.ContentType()), []byte("application/x-www-form-urlencoded")) {
+		return
+	}
+	post := url.Values{}
+	for k, v := range rc.PostArgs().All() {
+		post.Add(string(k), string(v))
+	}
+	form := make(url.Values, len(post))
+	for k, v := range post {
+		form[k] = append(form[k], v...)
+	}
+	for k, v := range r.URL.Query() {
+		form[k] = append(form[k], v...)
+	}
+	r.PostForm, r.Form = post, form
 }
 
 func ownHeader(key []byte) bool {
