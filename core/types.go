@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/utils"
 	"github.com/valyala/fasthttp"
 	"mime/multipart"
@@ -117,6 +118,7 @@ type Context struct {
 	ErrorHandler ErrorHandler
 
 	ctx     context.Context
+	base    *reqctx.Ctx
 	private bool
 }
 
@@ -271,14 +273,33 @@ func (c *Context) SaveFile(file *multipart.FileHeader, path string) error {
 }
 
 // Context returns the request's context, for cancellation and deadlines. It is
-// the one set by SetContext, or else the fasthttp request context. Under the
-// Timeout middleware it is cancelled when the timeout fires, so a handler can
-// pass it to database calls and stop work nobody will receive.
+// the one set by SetContext, or else one made for the request, which ends when
+// the server shuts down and when the request has been answered: not before an
+// answer that streams or a connection the handler took over is done with it.
+// Its values are the fasthttp request's user values, and they stay those of
+// this request in a goroutine that keeps the context after the request: use
+// context.WithoutCancel to keep work going past it. Under the Timeout middleware
+// it is cancelled when the timeout fires, so a handler can pass it to database
+// calls and stop work nobody will receive.
 func (c *Context) Context() context.Context {
 	if c.ctx != nil {
 		return c.ctx
 	}
-	return c.RequestCtx
+	if c.base == nil {
+		c.base = reqctx.New(c.RequestCtx)
+	}
+	return c.base
+}
+
+func init() {
+	reqctx.End = func(v any) {
+		c := v.(*Context)
+		if c.base == nil {
+			return
+		}
+		rc := c.RequestCtx
+		c.base.End(rc == nil || !rc.Hijacked() && !rc.Response.IsBodyStream())
+	}
 }
 
 // SetContext replaces the context Context returns for the rest of the request,
