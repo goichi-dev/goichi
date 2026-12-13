@@ -13,6 +13,7 @@ import (
 
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/valyala/fasthttp"
 )
 
@@ -390,6 +391,7 @@ func withRoute(route string, next Handler) Handler {
 }
 
 func releaseContext(pc *pooledContext) {
+	reqctx.End(&pc.ctx)
 	*pc = pooledContext{}
 	contextPool.Put(pc)
 }

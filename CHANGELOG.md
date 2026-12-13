@@ -21,6 +21,18 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   middleware stay unless it sets the same one, and a panic is answered 500 (or closes a hijacked connection).
   Streaming and WebSocket work outside `middleware.Timeout`.
 
+### Changed
+
+- `Context.Context` no longer returns the fasthttp request context, which
+  fasthttp reuses for later requests: a goroutine that kept it could read the
+  user values of another client's request. It returns a context of the request
+  that reads the request's user values while it runs and a copy of them after,
+  and that is cancelled when the request has been answered (not before a
+  streamed answer or a hijacked connection is done with it) or when the server
+  shuts down. Work meant to outlive the request should use
+  `context.WithoutCancel(c.Context())`. Middleware that built on it, such as
+  `Timeout` and the otel module, now keep the request's values too.
+
 ## [0.20.0] - 2026-12-13
 
 ### Added
