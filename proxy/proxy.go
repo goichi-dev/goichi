@@ -81,6 +81,10 @@ type Config struct {
 	PreserveHost bool
 	// Timeout is the deadline for one upstream request. Default 30s.
 	Timeout time.Duration
+	// IdleTimeout is how long an unused upstream connection is kept. It should be
+	// shorter than the upstream's own: a POST sent on a connection the upstream
+	// is closing at that moment fails, and is not sent twice. Default 10s.
+	IdleTimeout time.Duration
 	// MaxRetries is how many other targets are tried after a transport
 	// failure. Default 0. A request that may have reached a target is tried again
 	// only when its method is idempotent, so a POST is not carried out twice.
@@ -106,10 +110,13 @@ type Config struct {
 	ErrorHandler func(c *core.Context, err error)
 }
 
-// SetDefaults fills in the timeout and normalizes the configured targets.
+// SetDefaults fills in the timeouts and normalizes the configured targets.
 func (c *Config) SetDefaults() {
 	if c.Timeout <= 0 {
 		c.Timeout = 30 * time.Second
+	}
+	if c.IdleTimeout <= 0 {
+		c.IdleTimeout = 10 * time.Second
 	}
 	if c.Target != "" {
 		c.Target = normalizeURL(c.Target)
@@ -163,6 +170,7 @@ func NewProxy(cfg Config) *Proxy {
 		WriteTimeout:        cfg.Timeout,
 		MaxResponseBodySize: cfg.MaxResponseBodySize,
 		MaxConnWaitTimeout:  cfg.Timeout,
+		MaxIdleConnDuration: cfg.IdleTimeout,
 		ReadBufferSize:      maxHeader,
 		TLSConfig:           cfg.TLSConfig,
 		// The proxy rewrites the request URI itself, so fasthttp must not
