@@ -57,7 +57,11 @@ func WrapHTTP(h http.Handler) Handler {
 		if aside := setAside(&ctx.Response.Header); aside != nil {
 			defer putBack(&ctx.Response.Header, aside)
 		}
-		fasthttpadaptor.NewFastHTTPHandler(netHTTPRequest{h: h, c: c, buffered: detached.Is(c.Context())})(ctx)
+		req := &netHTTPRequest{h: h, c: c, buffered: detached.Is(c.Context())}
+		fasthttpadaptor.NewFastHTTPHandler(req)(ctx)
+		if hc := req.hijacked; hc != nil {
+			ctx.Hijack(hc.serve)
+		}
 		return nil
 	}
 }
@@ -68,13 +72,14 @@ type netHTTPRequest struct {
 	h        http.Handler
 	c        *Context
 	buffered bool
+	hijacked *hijackedConn
 }
 
 type bufferedWriter struct{ http.ResponseWriter }
 
 type netWriter struct {
 	http.ResponseWriter
-	rc      *fasthttp.RequestCtx
+	req     *netHTTPRequest
 	status  int
 	flushed bool
 }
@@ -105,11 +110,16 @@ func (w *netWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, errors.New("goichi: the connection cannot be hijacked")
 	}
+	hc := &hijackedConn{ready: make(chan struct{}), done: make(chan struct{})}
+	if w.req.hijacked == nil {
+		w.req.hijacked = hc
+	}
 	conn, rw, err := hj.Hijack()
 	if err != nil {
 		return conn, rw, err
 	}
-	conn, rw = w.takeOver(conn, rw)
+	hc.Conn = conn
+	conn, rw = hc, bufio.NewReadWriter(bufio.NewReader(hc), rw.Writer)
 	if w.status == 0 || w.flushed {
 		return conn, rw, nil
 	}
@@ -124,21 +134,12 @@ func (w *netWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, nil
 }
 
-// takeOver hands the handler the connection fasthttp gives a hijack handler,
+// hijackedConn is read through the connection fasthttp hands a hijack handler,
 // which also returns the bytes it had read past the request, such as a first
-// WebSocket message sent with the handshake.
-func (w *netWriter) takeOver(conn net.Conn, rw *bufio.ReadWriter) (net.Conn, *bufio.ReadWriter) {
-	hc := &hijackedConn{Conn: conn, ready: make(chan struct{}), done: make(chan struct{})}
-	w.rc.Hijack(func(c net.Conn) {
-		hc.from = c
-		close(hc.ready)
-		<-hc.done
-	})
-	return hc, bufio.NewReadWriter(bufio.NewReader(hc), rw.Writer)
-}
-
-// hijackedConn lets fasthttp take the connection back only after the last
-// Read has returned: its reader goes back to a pool shared by every connection.
+// WebSocket message sent with the handshake. WrapHTTP installs serve as that
+// handler once the adaptor has returned, on the goroutine fasthttp reads it
+// from. fasthttp takes the connection back only after the last Read has
+// returned: its reader goes back to a pool shared by every connection.
 type hijackedConn struct {
 	net.Conn
 	from   net.Conn
@@ -147,6 +148,12 @@ type hijackedConn struct {
 	mu     sync.RWMutex
 	closed bool
 	once   sync.Once
+}
+
+func (c *hijackedConn) serve(from net.Conn) {
+	c.from = from
+	close(c.ready)
+	<-c.done
 }
 
 func (c *hijackedConn) Read(p []byte) (int, error) {
@@ -181,7 +188,7 @@ type handlerPanicked struct{}
 
 func (handlerPanicked) String() string { return "see the [PANIC] line logged before" }
 
-func (n netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (n *netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c := n.c
 	ctx, cancel := requestContext(c.Context())
 	defer cancel()
@@ -198,7 +205,7 @@ func (n netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if n.buffered {
 		w = bufferedWriter{w}
 	} else {
-		w = &netWriter{ResponseWriter: w, rc: c.RequestCtx}
+		w = &netWriter{ResponseWriter: w, req: n}
 	}
 	method, path := r.Method, r.URL.Path
 	defer func() {
