@@ -6,8 +6,10 @@ package reqctx
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/valyala/fasthttp"
 )
@@ -18,7 +20,7 @@ var (
 	End func(c any)
 
 	serversMu sync.RWMutex
-	servers   = map[<-chan struct{}]context.Context{}
+	servers   = map[<-chan struct{}]*server{}
 )
 
 // Ctx is a request's context. It ends when the server shuts down or when End
@@ -28,13 +30,30 @@ type Ctx struct {
 	rc       *fasthttp.RequestCtx
 	server   <-chan struct{}
 	values   []userValue
-	inner    context.Context
-	cancel   context.CancelFunc
+	done     chan struct{}
+	reg      *server
 	canceled bool
+	detached bool
 }
 
 type userValue struct {
 	key, value any
+}
+
+// server holds the contexts of one server that are being watched, to cancel
+// them when it shuts down. A context End left running, for an answer that
+// streams or a connection the handler took over, is held weakly: once nothing
+// can reach it, it needs no cancelling and leaves nothing behind.
+type server struct {
+	mu       sync.Mutex
+	ctxs     map[*Ctx]struct{}
+	detached map[weak.Pointer[Ctx]]struct{}
+	closed   bool
+}
+
+type registration struct {
+	s *server
+	p weak.Pointer[Ctx]
 }
 
 // New returns the context of the request rc.
@@ -44,9 +63,35 @@ func New(rc *fasthttp.RequestCtx) *Ctx {
 
 func (c *Ctx) Deadline() (time.Time, bool) { return time.Time{}, false }
 
-func (c *Ctx) Done() <-chan struct{} { return c.cancelable().Done() }
+func (c *Ctx) Done() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.done == nil {
+		c.done = make(chan struct{})
+		if c.canceled {
+			close(c.done)
+		} else if c.server != nil {
+			c.watch()
+		}
+	}
+	return c.done
+}
 
-func (c *Ctx) Err() error { return c.cancelable().Err() }
+func (c *Ctx) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.canceled && c.server != nil {
+		select {
+		case <-c.server:
+			c.cancel()
+		default:
+		}
+	}
+	if c.canceled {
+		return context.Canceled
+	}
+	return nil
+}
 
 func (c *Ctx) Value(key any) any {
 	c.mu.RLock()
@@ -78,30 +123,77 @@ func (c *Ctx) End(cancel bool) {
 		})
 		c.rc = nil
 	}
-	if cancel && !c.canceled {
-		c.canceled = true
-		if c.cancel != nil {
-			c.cancel()
-		}
+	if cancel {
+		c.cancel()
+		return
+	}
+	c.detached = true
+	if c.reg != nil {
+		c.reg.detach(c)
 	}
 }
 
-func (c *Ctx) cancelable() context.Context {
-	c.mu.RLock()
-	inner := c.inner
-	c.mu.RUnlock()
-	if inner != nil {
-		return inner
+// cancel ends the context. c.mu is held.
+func (c *Ctx) cancel() {
+	if c.canceled {
+		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.inner == nil {
-		c.inner, c.cancel = context.WithCancel(serverContext(c.server))
-		if c.canceled {
-			c.cancel()
-		}
+	c.canceled = true
+	if c.done != nil {
+		close(c.done)
 	}
-	return c.inner
+	if c.reg != nil {
+		c.reg.forget(c)
+		c.reg = nil
+	}
+}
+
+// watch registers c with its server, to be cancelled when the server shuts
+// down. c.mu is held.
+func (c *Ctx) watch() {
+	s := serverOf(c.server)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		c.cancel()
+		return
+	}
+	s.ctxs[c] = struct{}{}
+	s.mu.Unlock()
+	c.reg = s
+	if c.detached {
+		s.detach(c)
+	}
+}
+
+// detach holds c weakly from now on and drops it once nothing can reach it.
+// c.mu is held.
+func (s *server) detach(c *Ctx) {
+	p := weak.Make(c)
+	s.mu.Lock()
+	delete(s.ctxs, c)
+	if !s.closed {
+		s.detached[p] = struct{}{}
+	}
+	s.mu.Unlock()
+	runtime.AddCleanup(c, func(r registration) { r.s.drop(r.p) }, registration{s, p})
+}
+
+// forget drops c, which has ended. c.mu is held.
+func (s *server) forget(c *Ctx) {
+	s.mu.Lock()
+	if c.detached {
+		delete(s.detached, weak.Make(c))
+	} else {
+		delete(s.ctxs, c)
+	}
+	s.mu.Unlock()
+}
+
+func (s *server) drop(p weak.Pointer[Ctx]) {
+	s.mu.Lock()
+	delete(s.detached, p)
+	s.mu.Unlock()
 }
 
 func serverDone(rc *fasthttp.RequestCtx) (done <-chan struct{}) {
@@ -116,32 +208,49 @@ func serverDone(rc *fasthttp.RequestCtx) (done <-chan struct{}) {
 	return rc.Done()
 }
 
-// serverContext is cancelled when done is closed, as fasthttp does when the
-// server shuts down. Every request of a server shares it, so a request whose
-// context is watched costs no goroutine of its own.
-func serverContext(done <-chan struct{}) context.Context {
-	if done == nil {
-		return context.Background()
-	}
+// serverOf returns the registry of the server whose done channel is done. The
+// first call for a server starts the one goroutine that cancels the server's
+// watched contexts when fasthttp closes the channel at shutdown.
+func serverOf(done <-chan struct{}) *server {
 	serversMu.RLock()
-	ctx := servers[done]
+	s := servers[done]
 	serversMu.RUnlock()
-	if ctx != nil {
-		return ctx
+	if s != nil {
+		return s
 	}
 	serversMu.Lock()
 	defer serversMu.Unlock()
-	if ctx = servers[done]; ctx != nil {
-		return ctx
+	if s = servers[done]; s != nil {
+		return s
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	servers[done] = ctx
-	go func() {
-		<-done
-		cancel()
-		serversMu.Lock()
-		delete(servers, done)
-		serversMu.Unlock()
-	}()
-	return ctx
+	s = &server{ctxs: map[*Ctx]struct{}{}, detached: map[weak.Pointer[Ctx]]struct{}{}}
+	servers[done] = s
+	go s.shutdownOn(done)
+	return s
+}
+
+func (s *server) shutdownOn(done <-chan struct{}) {
+	<-done
+	serversMu.Lock()
+	delete(servers, done)
+	serversMu.Unlock()
+	s.mu.Lock()
+	s.closed = true
+	live := make([]*Ctx, 0, len(s.ctxs)+len(s.detached))
+	for c := range s.ctxs {
+		live = append(live, c)
+	}
+	for p := range s.detached {
+		if c := p.Value(); c != nil {
+			live = append(live, c)
+		}
+	}
+	clear(s.ctxs)
+	clear(s.detached)
+	s.mu.Unlock()
+	for _, c := range live {
+		c.mu.Lock()
+		c.cancel()
+		c.mu.Unlock()
+	}
 }
