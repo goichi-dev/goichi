@@ -910,8 +910,11 @@ The handler gets the path goichi routed on and its middleware checked, so it
 cannot reach another one through `%2F` or `..`, and the query and the form,
 URL-encoded or multipart, as goichi reads them, so a malformed or repeated
 parameter or an odd `Content-Type` cannot read one way to the middleware and
-another to the handler. Route parameters arrive as
-`r.PathValue`. `r.Context()` holds the values and the deadline of
+another to the handler. Each cookie carries the value `Context.Cookie` gives;
+one `net/http` would read differently, such as a value it skips so that a later
+cookie of the same name wins, is left out. A request target `net/http` cannot
+read, such as a path with a bad percent escape, is answered 400. Route
+parameters arrive as `r.PathValue`. `r.Context()` holds the values and the deadline of
 `Context.Context` and ends with it, when the server shuts down, or when the
 handler returns. Headers set by middleware, such as the security headers, stay
 unless the handler sets the same one. A panic is logged and answered 500.

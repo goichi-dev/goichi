@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,7 +36,10 @@ import (
 // and repeated slashes removed, so the handler cannot reach another path than
 // the one they checked. The query and the form, URL-encoded or multipart, are
 // read as goichi reads them, so a malformed or repeated parameter or an odd
-// Content-Type means the same on both sides.
+// Content-Type means the same on both sides. Each cookie carries the value
+// Context.Cookie gives; one net/http would read differently is left out. A
+// request target net/http cannot read, such as a path with a bad percent
+// escape, is answered 400.
 // r.RemoteAddr is the address of the connection; Context.ClientIP knows about
 // trusted proxies and is the one to use for decisions.
 //
@@ -54,6 +58,9 @@ import (
 func WrapHTTP(h http.Handler) Handler {
 	return func(c *Context) error {
 		ctx := c.RequestCtx
+		if !convertible(ctx) {
+			return c.BadRequest("malformed request")
+		}
 		if aside := setAside(&ctx.Response.Header); aside != nil {
 			defer putBack(&ctx.Response.Header, aside)
 		}
@@ -64,6 +71,40 @@ func WrapHTTP(h http.Handler) Handler {
 		}
 		return nil
 	}
+}
+
+// convertible reports whether the adaptor can make a net/http request of the
+// request target, which net/url reads more strictly than fasthttp: a bad
+// percent escape in the path, for one. The adaptor would answer 500 and log
+// the target for each such request.
+func convertible(ctx *fasthttp.RequestCtx) bool {
+	t := ctx.RequestURI()
+	if i := bytes.IndexByte(t, '#'); i >= 0 {
+		t = t[:i]
+	}
+	if len(t) > 1 && t[0] == '/' && t[1] == '/' && len(ctx.Request.Header.Host()) == 0 {
+		return true
+	}
+	if len(t) > 0 && t[0] == '/' && plainTarget(t) {
+		return true
+	}
+	_, err := url.ParseRequestURI(string(t))
+	return err == nil
+}
+
+func plainTarget(t []byte) bool {
+	inPath := true
+	for _, b := range t {
+		switch {
+		case b < 0x20 || b == 0x7f:
+			return false
+		case b == '?':
+			inPath = false
+		case b == '%' && inPath:
+			return false
+		}
+	}
+	return true
 }
 
 var asidePool = sync.Pool{New: func() any { return new(fasthttp.ResponseHeader) }}
@@ -200,6 +241,7 @@ func (n *netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.URL.Path, r.URL.RawPath = string(p), ""
 	}
 	sameArgs(c, r)
+	sameCookies(c, r)
 	for _, p := range c.Params {
 		if p.Key != "" {
 			r.SetPathValue(p.Key, p.Value)
@@ -310,6 +352,40 @@ func sameArgs(c *Context, r *http.Request) {
 		form[k] = append(form[k], v...)
 	}
 	r.PostForm, r.Form = post, form
+}
+
+// sameCookies gives the handler each cookie with the value goichi reads for it,
+// the first of its name. A cookie net/http would read another value from, or
+// skip so that a later one of the same name wins, is left out.
+func sameCookies(c *Context, r *http.Request) {
+	if len(r.Header["Cookie"]) == 0 {
+		return
+	}
+	h := &c.RequestCtx.Request.Header
+	var b strings.Builder
+	seen := map[string]bool{}
+	for k := range h.Cookies() {
+		name := string(k)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		value := string(h.Cookie(name))
+		pair := name + "=" + value
+		got, err := http.ParseCookie(pair)
+		if err != nil || len(got) != 1 || got[0].Name != name || got[0].Value != value || got[0].Quoted {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(pair)
+	}
+	if b.Len() == 0 {
+		delete(r.Header, "Cookie")
+		return
+	}
+	r.Header["Cookie"] = []string{b.String()}
 }
 
 func isMediaType(ct []byte, mt string) bool {
