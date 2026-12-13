@@ -116,6 +116,9 @@ func (w *netWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	}
 	conn, rw, err := hj.Hijack()
 	if err != nil {
+		if w.req.hijacked == hc {
+			w.req.hijacked = nil
+		}
 		return conn, rw, err
 	}
 	hc.Conn = conn
