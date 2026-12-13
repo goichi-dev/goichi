@@ -274,8 +274,9 @@ func (c *Context) SaveFile(file *multipart.FileHeader, path string) error {
 
 // Context returns the request's context, for cancellation and deadlines. It is
 // the one set by SetContext, or else one made for the request, which ends when
-// the server shuts down and when the request has been answered: not before an
-// answer that streams or a connection the handler took over is done with it.
+// the server shuts down and when the request has been answered, except that an
+// answer that streams or a connection the handler took over keeps it until
+// shutdown.
 // Its values are the fasthttp request's user values, and they stay those of
 // this request in a goroutine that keeps the context after the request: use
 // context.WithoutCancel to keep work going past it. Under the Timeout middleware

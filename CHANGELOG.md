@@ -27,9 +27,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   fasthttp reuses for later requests: a goroutine that kept it could read the
   user values of another client's request. It returns a context of the request
   that reads the request's user values while it runs and a copy of them after,
-  and that is cancelled when the request has been answered (not before a
-  streamed answer or a hijacked connection is done with it) or when the server
-  shuts down. Work meant to outlive the request should use
+  and that is cancelled when the request has been answered or when the server
+  shuts down. A streamed answer or a hijacked connection keeps using it after
+  the answer, so for those only shutdown cancels it. Work meant to outlive the request should use
   `context.WithoutCancel(c.Context())`. Middleware that built on it, such as
   `Timeout` and the otel module, now keep the request's values too.
 
