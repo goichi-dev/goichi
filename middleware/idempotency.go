@@ -134,7 +134,7 @@ type IdempotencyConfig struct {
 // A retry while the first request runs gets 409, and the key reused for a
 // different request (method, host, path, query, content type or body) gets
 // 422. A missing key passes through unless Required, a malformed one gets 400.
-// An answer of 408, 429 or 5xx, an error from the handler and a panic are not
+// An answer of 1xx, 408, 429 or 5xx, an error from the handler and a panic are not
 // kept, so the client may try again. While the Store fails, or the memory store
 // holds only requests in flight, the request is answered 503 rather than run
 // without protection.
@@ -245,7 +245,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 
 			res := &ctx.Response
 			status := res.StatusCode()
-			if status >= 500 || status == core.StatusRequestTimeout || status == core.StatusTooManyRequests ||
+			if status < 200 || status >= 500 || status == core.StatusRequestTimeout || status == core.StatusTooManyRequests ||
 				res.IsBodyStream() || len(res.Body()) > cfg.MaxBodySize {
 				return nil
 			}
