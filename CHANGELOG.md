@@ -20,8 +20,26 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   most 1 MiB by default. The broker reconnects by itself and reports to
   `Config.OnError`.
 - Module `github.com/goichi-dev/goichi/pubsub/redisbroker`: a `pubsub.Broker`
-  on Redis pub/sub (`redis.UniversalClient`), one pattern subscription per
-  instance, skipping its own messages.
+  on Redis pub/sub (`*redis.Client` or `*redis.ClusterClient`), one pattern
+  subscription per instance, skipping its own messages.
+- `middleware.Idempotency`: a request with an `Idempotency-Key` header runs
+  once and a retry gets the first answer (`Idempotent-Replayed: true`); 409
+  while it runs, 422 for the key on a different request, 400 for a malformed
+  key or a missing one with `Required`. Keys are scoped to the token subject,
+  the `Authorization` header or the client address (`Scope`). A failing store
+  answers 503. The memory store drops its oldest answers when full.
+- Module `github.com/goichi-dev/goichi/middleware/redisidempotency`: an
+  `IdempotencyStore` in Redis for all instances of an app.
+- `CacheConfig.Store` and `StoreTimeout` keep cached responses outside the
+  process (`CacheStore`), with every rule of the memory cache. A store that
+  fails or is slow is left alone for a second while requests run uncached.
+- Module `github.com/goichi-dev/goichi/middleware/rediscache`: a `CacheStore`
+  in Redis.
+- `middleware.Webhook` checks the HMAC-SHA256 signature of a webhook body and
+  answers 401 otherwise, with schemes for Standard Webhooks (default), GitHub,
+  Stripe, Slack and LINE, or one of your own. Constant-time comparison,
+  several secrets for rotation, a header sent twice refused, signed timestamps
+  within `Tolerance` (five minutes).
 
 ## [0.21.0] - 2026-12-14
 

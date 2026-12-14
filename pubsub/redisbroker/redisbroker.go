@@ -9,13 +9,18 @@
 // out as Header, a 16-byte id of the sending Broker, then the data, so an
 // instance can skip its own messages: its subscribers already have them. A
 // message without Header, sent by another program, is delivered as it is.
+//
+// Run returns an error when the connection drops or Redis stops answering
+// its pings, so the Hub reports it to Config.OnError and subscribes again.
 package redisbroker
 
 import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"net"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -25,7 +30,12 @@ const (
 	// Header starts every message a Broker publishes.
 	Header = "\x00goichi\x01"
 	idSize = 16
+	// pingEvery is how long Run waits for a message before it pings Redis; a
+	// ping without an answer within another pingEvery ends Run.
+	pingEvery = 5 * time.Second
 )
+
+var errNoPong = errors.New("redisbroker: Redis did not answer a ping")
 
 // Broker implements goichi's pubsub.Broker on a Redis client.
 type Broker struct {
@@ -43,11 +53,16 @@ func WithPrefix(prefix string) Option {
 	return func(b *Broker) { b.prefix = prefix }
 }
 
-// New returns a Broker on client: a *redis.Client, *redis.ClusterClient or
-// *redis.Ring. It panics if client is nil.
+// New returns a Broker on client: a *redis.Client or *redis.ClusterClient.
+// It panics if client is nil or a *redis.Ring, which sends each PUBLISH to a
+// random shard while a subscription listens on one, so most messages would
+// never arrive.
 func New(client redis.UniversalClient, opts ...Option) *Broker {
 	if client == nil {
 		panic("redisbroker: client is nil")
+	}
+	if _, ring := client.(*redis.Ring); ring {
+		panic("redisbroker: a *redis.Ring cannot carry pub/sub; use a *redis.Client or *redis.ClusterClient")
 	}
 	id := make([]byte, idSize)
 	_, _ = rand.Read(id)
@@ -68,35 +83,47 @@ func (b *Broker) Publish(ctx context.Context, topic string, data []byte) error {
 }
 
 // Run subscribes to every channel under the prefix and passes the messages of
-// other instances to deliver until ctx ends.
+// other instances to deliver until ctx ends. It returns an error when the
+// connection drops or Redis stops answering.
 func (b *Broker) Run(ctx context.Context, deliver func(topic string, data []byte)) error {
 	ps := b.client.PSubscribe(ctx, glob(b.prefix)+"*")
 	defer ps.Close()
-	if _, err := ps.Receive(ctx); err != nil {
+	stop := context.AfterFunc(ctx, func() { _ = ps.Close() })
+	defer stop()
+	pinged := false
+	for {
+		msg, err := ps.ReceiveTimeout(ctx, pingEvery)
 		if ctx.Err() != nil {
 			return nil
 		}
-		return err
-	}
-	ch := ps.Channel()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case m, ok := <-ch:
-			if !ok {
-				return errors.New("redisbroker: subscription closed")
+		if err != nil {
+			var ne net.Error
+			if !errors.As(err, &ne) || !ne.Timeout() {
+				return err
 			}
-			topic, ok := strings.CutPrefix(m.Channel, b.prefix)
-			if !ok {
-				continue
+			if pinged {
+				return errNoPong
 			}
-			data, own := b.open(m.Payload)
-			if own {
-				continue
+			if err := ps.Ping(ctx); err != nil {
+				return err
 			}
-			deliver(topic, data)
+			pinged = true
+			continue
 		}
+		pinged = false
+		m, ok := msg.(*redis.Message)
+		if !ok {
+			continue
+		}
+		topic, ok := strings.CutPrefix(m.Channel, b.prefix)
+		if !ok {
+			continue
+		}
+		data, own := b.open(m.Payload)
+		if own {
+			continue
+		}
+		deliver(topic, data)
 	}
 }
 

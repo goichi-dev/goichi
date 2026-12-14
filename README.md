@@ -213,6 +213,77 @@ adds the `RateLimit-*` headers.
 Keep a plain `RateLimit` in front of authentication as well: a limit per user
 does not slow down someone guessing tokens or passwords.
 
+### A cache shared by every instance
+
+`Cache` keeps responses in memory. With several instances behind a balancer,
+give it a `Store` so they all serve the same ones:
+
+```go
+import "github.com/goichi-dev/goichi/middleware/rediscache" // a module of its own
+
+rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
+api.GET("/prices", prices, middleware.Cache(middleware.CacheConfig{
+	TTL:   time.Minute,
+	Store: rediscache.New(rdb, rediscache.WithPrefix("shop:")),
+}))
+```
+
+Every rule of the memory cache still holds: what is never cached stays
+uncached. Keys are hashes, so request URLs do not reach Redis. When Redis
+fails or takes longer than `StoreTimeout` (100ms), Cache leaves it alone for a
+second and requests run uncached, so a cache that is down never takes the app
+down with it. Anyone who can write to that Redis decides what the app
+answers from cache: keep it private to the app.
+
+### Retries with Idempotency-Key
+
+`Idempotency` lets a client retry a payment or an order safely: a request with
+an `Idempotency-Key` header runs once, and a retry with the same key gets the
+first answer again, with `Idempotent-Replayed: true`:
+
+```go
+import "github.com/goichi-dev/goichi/middleware/redisidempotency" // a module of its own
+
+app.POST("/payments", pay, middleware.JWT(jwtConfig), middleware.Idempotency(middleware.IdempotencyConfig{
+	Required: true,
+	Store:    redisidempotency.New(rdb), // leave out to keep keys in memory
+}))
+```
+
+A retry while the first request still runs gets 409, and the same key on a
+different request (method, host, path, query, content type or body) gets 422.
+Keys belong to whoever sent them: the subject of the token `JWT` checked, else
+the `Authorization` header, else the client address; set `Scope` to the user
+with sessions or API keys, so one user can never receive another's answer.
+Answers of 1xx, 408, 429 and 5xx, handler errors and panics are not kept, so the
+client can try again. Only the status, `Content-Type`, `Location` and body are
+replayed, for 24 hours (`TTL`). If the store fails the request is answered 503
+instead of running unprotected; the memory store makes room by dropping its
+oldest answers. A request that runs longer than `LockTimeout` (one minute) can
+be run again by a retry, so set it above the slowest handler.
+
+### Webhook signatures
+
+`Webhook` accepts a webhook only when its body is signed with your secret, and
+answers everything else with 401:
+
+```go
+app.POST("/hooks/line", onLINE, middleware.Webhook(middleware.WebhookConfig{
+	Secrets: []string{os.Getenv("LINE_CHANNEL_SECRET")},
+	Scheme:  middleware.WebhookLINE,
+}))
+```
+
+Schemes: `WebhookStandard` (Standard Webhooks, used by Svix and others; the
+default), `WebhookGitHub`, `WebhookStripe`, `WebhookSlack` and `WebhookLINE`; a
+`WebhookScheme` of your own covers any other sender. Signatures are compared in
+constant time, a request signed with any of `Secrets` passes so a secret can be
+rotated, and a header sent twice is refused. Signed timestamps must be within
+five minutes (`Tolerance`). GitHub and LINE sign no timestamp, so a captured
+request can be sent again: drop repeats by their delivery or event ID. Place
+`Webhook` before anything that changes the body; a multipart body cannot be
+checked.
+
 ### CORS
 
 No origin is allowed until you name it:
