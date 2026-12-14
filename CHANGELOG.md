@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.21.0] - 2026-12-14
+
 ### Added
 
 - `WrapHTTP` serves a `net/http` handler, such as a gqlgen server, on a goichi
@@ -1187,7 +1189,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.21.0
 [0.20.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.20.0
 [0.19.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.19.0
 [0.18.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.18.0
