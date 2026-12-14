@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/formbody"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/internal/reuse"
 	"github.com/valyala/fasthttp"
@@ -272,7 +273,11 @@ func (p *Proxy) Do(c *core.Context) error {
 	// headers must be stripped from the copy only. Request.CopyTo would also copy
 	// that the client came over TLS, and then dial every target with TLS.
 	ctx.Request.Header.CopyTo(&req.Header)
-	if body := ctx.Request.Body(); len(body) > 0 {
+	if len(ctx.Request.Header.MultipartFormBoundary()) > 0 {
+		if err := copyMultipart(ctx, req); err != nil {
+			return p.fail(c, err)
+		}
+	} else if body := ctx.Request.Body(); len(body) > 0 {
 		req.SetBody(body)
 	}
 	stripRequestHopByHop(&req.Header)
@@ -378,6 +383,26 @@ func canRetry(h *fasthttp.RequestHeader, err error) bool {
 // pick chooses a healthy target that has not been tried for this request.
 func pick(c *core.Context, bal *Balancer, tried map[*Target]bool) *Target {
 	return bal.pick(c.ClientIP().String(), tried)
+}
+
+// copyMultipart gives req the body of a multipart request. A form fasthttp
+// read with the request that cannot be written back with the sender's
+// boundary is sent with one of its own (see formbody).
+func copyMultipart(ctx *fasthttp.RequestCtx, req *fasthttp.Request) error {
+	if err := ctx.Request.BodyWriteTo(req.BodyWriter()); err == nil {
+		return nil
+	}
+	form, err := ctx.Request.MultipartForm()
+	if err != nil {
+		return err
+	}
+	body, ct, err := formbody.Write(form)
+	if err != nil {
+		return err
+	}
+	req.SetBody(body)
+	req.Header.SetContentType(ct)
+	return nil
 }
 
 func (p *Proxy) fail(c *core.Context, err error) error {

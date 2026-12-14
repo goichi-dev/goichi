@@ -2,7 +2,9 @@ package middleware
 
 import (
 	"fmt"
+
 	"github.com/goichi-dev/goichi/core"
+	"github.com/valyala/fasthttp"
 )
 
 // BodyLimit answers 413 when a request body is larger than maxBytes, for routes
@@ -12,7 +14,7 @@ import (
 func BodyLimit(maxBytes int) core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
-			if len(c.RequestCtx.Request.Body()) > maxBytes {
+			if bodySize(&c.RequestCtx.Request) > maxBytes {
 				c.RequestCtx.SetStatusCode(core.StatusRequestEntityTooLarge)
 				c.RequestCtx.SetContentType("application/json")
 				c.RequestCtx.SetBodyString(fmt.Sprintf(`{"error":"request body exceeds limit of %s"}`, formatBytes(maxBytes)))
@@ -21,6 +23,18 @@ func BodyLimit(maxBytes int) core.Middleware {
 			return next(c)
 		}
 	}
+}
+
+// bodySize is the size of the body the client sent. A multipart body is kept
+// by fasthttp as its form only, and Request.Body writes it again, which costs
+// a copy of every file and gives a short error message instead when a value
+// holds the boundary: its size is the Content-Length it was read with.
+func bodySize(r *fasthttp.Request) int {
+	n := r.Header.ContentLength()
+	if n >= 0 && len(r.Header.MultipartFormBoundary()) > 0 {
+		return n
+	}
+	return max(n, len(r.Body()))
 }
 
 func formatBytes(b int) string {

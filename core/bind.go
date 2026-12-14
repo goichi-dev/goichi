@@ -87,13 +87,12 @@ func (c *Context) Bind(v any) error {
 	}
 
 	var form *formValues
-	body := c.RequestCtx.PostBody()
 	ct := c.RequestCtx.Request.Header.ContentType()
 	switch {
 	case hasMediaType(ct, "application/x-www-form-urlencoded"):
 		args := fasthttp.AcquireArgs()
 		defer fasthttp.ReleaseArgs(args)
-		args.ParseBytes(body)
+		args.ParseBytes(c.RequestCtx.PostBody())
 		form = &formValues{args: args}
 	case hasMediaType(ct, "multipart/form-data"):
 		mf, err := c.RequestCtx.MultipartForm()
@@ -101,7 +100,11 @@ func (c *Context) Bind(v any) error {
 			return &BindError{Err: fmt.Errorf("invalid multipart form: %w", err)}
 		}
 		form = &formValues{mf: mf}
-	case len(body) > 0:
+	default:
+		body := c.RequestCtx.PostBody()
+		if len(body) == 0 {
+			break
+		}
 		unmarshal := json.Unmarshal
 		if c.Codec != nil && c.Codec.Unmarshal != nil {
 			unmarshal = c.Codec.Unmarshal
