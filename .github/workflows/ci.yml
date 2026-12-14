@@ -79,6 +79,14 @@ jobs:
           go mod verify
           go build ./...
           go vet ./...
+      - name: pubsub/redisbroker module
+        working-directory: pubsub/redisbroker
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          go mod verify
+          go build ./...
+          go vet ./...
 
   staticcheck:
     runs-on: ubuntu-latest
@@ -100,6 +108,9 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: staticcheck (middleware/redislimit)
         working-directory: middleware/redislimit
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: staticcheck (pubsub/redisbroker)
+        working-directory: pubsub/redisbroker
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
   alloc-gate:
