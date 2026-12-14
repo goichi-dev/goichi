@@ -213,6 +213,33 @@ adds the `RateLimit-*` headers.
 Keep a plain `RateLimit` in front of authentication as well: a limit per user
 does not slow down someone guessing tokens or passwords.
 
+### Retries with Idempotency-Key
+
+`Idempotency` lets a client retry a payment or an order safely: a request with
+an `Idempotency-Key` header runs once, and a retry with the same key gets the
+first answer again, with `Idempotent-Replayed: true`:
+
+```go
+import "github.com/goichi-dev/goichi/middleware/redisidempotency" // a module of its own
+
+app.POST("/payments", pay, middleware.JWT(jwtConfig), middleware.Idempotency(middleware.IdempotencyConfig{
+	Required: true,
+	Store:    redisidempotency.New(rdb), // leave out to keep keys in memory
+}))
+```
+
+A retry while the first request still runs gets 409, and the same key on a
+different request (method, host, path, query, content type or body) gets 422.
+Keys belong to whoever sent them: the subject of the token `JWT` checked, else
+the `Authorization` header, else the client address; set `Scope` to the user
+with sessions or API keys, so one user can never receive another's answer.
+Answers of 408, 429 and 5xx, handler errors and panics are not kept, so the
+client can try again. Only the status, `Content-Type`, `Location` and body are
+replayed, for 24 hours (`TTL`). If the store fails the request is answered 503
+instead of running unprotected; the memory store makes room by dropping its
+oldest answers. A request that runs longer than `LockTimeout` (one minute) can
+be run again by a retry, so set it above the slowest handler.
+
 ### CORS
 
 No origin is allowed until you name it:
