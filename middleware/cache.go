@@ -2,7 +2,11 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,9 +21,23 @@ var (
 )
 
 const (
-	defaultCacheMaxEntries = 10000
-	defaultCacheMaxBytes   = 64 << 20
+	defaultCacheMaxEntries   = 10000
+	defaultCacheMaxBytes     = 64 << 20
+	defaultCacheStoreTimeout = 100 * time.Millisecond
+	cacheStoreRest           = time.Second
+	cacheValueVersion        = 1
 )
+
+// CacheStore keeps cached responses outside the process, so every instance
+// of an app serves the same ones. Keys are hashes and values are opaque;
+// the module github.com/goichi-dev/goichi/middleware/rediscache implements it
+// on Redis.
+type CacheStore interface {
+	// Get returns the value of key, or nil without an error when it has none.
+	Get(ctx context.Context, key string) ([]byte, error)
+	// Set stores value under key for ttl.
+	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
+}
 
 type cacheEntry struct {
 	body        []byte
@@ -94,8 +112,16 @@ type CacheConfig struct {
 	Methods []string
 	// MaxEntries caps the number of cached responses. Defaults to 10000.
 	MaxEntries int
-	// MaxBytes caps the total size of cached bodies. Defaults to 64 MiB.
+	// MaxBytes caps the total size of cached bodies. Defaults to 64 MiB. With
+	// Store it caps each body instead.
 	MaxBytes int
+	// Store, when set, keeps responses there instead of in memory. A Store
+	// that fails or does not answer within StoreTimeout is left alone for a
+	// second and requests run uncached meanwhile, so a cache that is down
+	// slows nothing.
+	Store CacheStore
+	// StoreTimeout bounds each call to Store. Defaults to 100ms.
+	StoreTimeout time.Duration
 }
 
 // Cache keeps successful responses in memory and serves them again until their
@@ -110,6 +136,10 @@ type CacheConfig struct {
 // Compress and CORS outside Cache so they run on every response. Once
 // MaxEntries or MaxBytes is reached, new responses are not stored until
 // expired ones are removed.
+//
+// With Store, everything that can write to it can choose what the app
+// answers from cache: give it a database of its own and keep it out of reach
+// of clients.
 func Cache(cfg CacheConfig) core.Middleware {
 	if cfg.TTL <= 0 {
 		cfg.TTL = 30 * time.Second
@@ -122,6 +152,9 @@ func Cache(cfg CacheConfig) core.Middleware {
 	}
 	if cfg.MaxBytes <= 0 {
 		cfg.MaxBytes = defaultCacheMaxBytes
+	}
+	if cfg.StoreTimeout <= 0 {
+		cfg.StoreTimeout = defaultCacheStoreTimeout
 	}
 	defaultKey := cfg.KeyFunc == nil
 	if defaultKey {
@@ -143,6 +176,10 @@ func Cache(cfg CacheConfig) core.Middleware {
 		maxBytes: cfg.MaxBytes,
 	}
 	store.nextSweep.Store(time.Now().Add(time.Minute).UnixNano())
+	var remote *remoteCache
+	if cfg.Store != nil {
+		remote = &remoteCache{store: cfg.Store, timeout: cfg.StoreTimeout, maxBody: cfg.MaxBytes}
+	}
 	allowed := make(map[string]bool, len(cfg.Methods))
 	for _, m := range cfg.Methods {
 		allowed[m] = true
@@ -158,11 +195,19 @@ func Cache(cfg CacheConfig) core.Middleware {
 			}
 
 			now := time.Now()
-			store.maybeSweep(now)
 			key := cfg.KeyFunc(c)
 			res := &c.RequestCtx.Response
 
-			if entry, ok := store.get(key, now); ok {
+			var entry *cacheEntry
+			ok := false
+			if remote != nil {
+				key = remote.hash(key)
+				entry, ok = remote.get(key, now)
+			} else {
+				store.maybeSweep(now)
+				entry, ok = store.get(key, now)
+			}
+			if ok {
 				res.SetStatusCode(entry.status)
 				res.Header.Set("Content-Type", entry.contentType)
 				res.Header.Set("X-Cache", "HIT")
@@ -182,6 +227,10 @@ func Cache(cfg CacheConfig) core.Middleware {
 				len(res.Header.Peek("Content-Encoding")) > 0 ||
 				len(res.Header.Peek("Set-Cookie")) > 0 ||
 				noStore(res.Header.Peek("Cache-Control")) {
+				return nil
+			}
+			if remote != nil {
+				remote.set(key, status, res.Header.ContentType(), res.Body(), cfg.TTL, now)
 				return nil
 			}
 			store.set(key, &cacheEntry{
@@ -213,4 +262,85 @@ func noStore(cc []byte) bool {
 		}
 	}
 	return false
+}
+
+type remoteCache struct {
+	store     CacheStore
+	timeout   time.Duration
+	maxBody   int
+	restUntil atomic.Int64
+}
+
+func (r *remoteCache) hash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
+
+func (r *remoteCache) resting(now time.Time) bool {
+	return now.UnixNano() < r.restUntil.Load()
+}
+
+func (r *remoteCache) failed(now time.Time, err error) {
+	if r.restUntil.Swap(now.Add(cacheStoreRest).UnixNano()) < now.UnixNano() {
+		log.Printf("[ERROR] cache: store: %v", err)
+	}
+}
+
+func (r *remoteCache) get(key string, now time.Time) (*cacheEntry, bool) {
+	if r.resting(now) {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
+	raw, err := r.store.Get(ctx, key)
+	cancel()
+	if err != nil {
+		r.failed(now, err)
+		return nil, false
+	}
+	if raw == nil {
+		return nil, false
+	}
+	return decodeCacheEntry(raw)
+}
+
+func (r *remoteCache) set(key string, status int, contentType, body []byte, ttl time.Duration, now time.Time) {
+	if len(body) > r.maxBody || r.resting(now) {
+		return
+	}
+	value := make([]byte, 0, 1+binary.MaxVarintLen64*3+len(contentType)+len(body))
+	value = append(value, cacheValueVersion)
+	value = binary.AppendUvarint(value, uint64(status))
+	value = binary.AppendUvarint(value, uint64(len(contentType)))
+	value = append(value, contentType...)
+	value = append(value, body...)
+	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
+	err := r.store.Set(ctx, key, value, ttl)
+	cancel()
+	if err != nil {
+		r.failed(now, err)
+	}
+}
+
+func decodeCacheEntry(raw []byte) (*cacheEntry, bool) {
+	if len(raw) == 0 || raw[0] != cacheValueVersion {
+		return nil, false
+	}
+	raw = raw[1:]
+	status, n := binary.Uvarint(raw)
+	if n <= 0 || status < 200 || status > 299 || status == core.StatusPartialContent {
+		return nil, false
+	}
+	raw = raw[n:]
+	size, n := binary.Uvarint(raw)
+	if n <= 0 || size > uint64(len(raw)-n) {
+		return nil, false
+	}
+	raw = raw[n:]
+	contentType := raw[:size]
+	for _, b := range contentType {
+		if b < 0x20 || b == 0x7f {
+			return nil, false
+		}
+	}
+	return &cacheEntry{status: int(status), contentType: string(contentType), body: raw[size:]}, true
 }
