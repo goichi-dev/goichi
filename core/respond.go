@@ -51,7 +51,9 @@ func (c *Context) Path() string {
 }
 
 // Body returns the request body as it was sent. The bytes are reused once the
-// handler returns: copy them to keep them longer.
+// handler returns: copy them to keep them longer. A multipart body is kept as
+// its form only and written out again here, which fails when a value holds the
+// boundary: read a form with FormValue, FormFile or Bind.
 func (c *Context) Body() []byte {
 	return c.RequestCtx.PostBody()
 }

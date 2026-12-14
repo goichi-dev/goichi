@@ -87,7 +87,8 @@ type CacheConfig struct {
 	// KeyFunc names the cache slot of a request. Two requests with the same name
 	// get the same answer, so it must hold everything the answer depends on.
 	// Defaults to method, host, path and query string, and for methods other than
-	// GET and HEAD the body.
+	// GET and HEAD the body; with it a multipart request of those methods is not
+	// cached, since fasthttp keeps only the form of its body.
 	KeyFunc func(c *core.Context) string
 	// Methods are the request methods that may be cached. Defaults to GET and HEAD.
 	Methods []string
@@ -122,7 +123,8 @@ func Cache(cfg CacheConfig) core.Middleware {
 	if cfg.MaxBytes <= 0 {
 		cfg.MaxBytes = defaultCacheMaxBytes
 	}
-	if cfg.KeyFunc == nil {
+	defaultKey := cfg.KeyFunc == nil
+	if defaultKey {
 		cfg.KeyFunc = func(c *core.Context) string {
 			ctx := c.RequestCtx
 			key := string(ctx.Method()) + "\n" + string(ctx.Host()) + "\n" +
@@ -150,7 +152,8 @@ func Cache(cfg CacheConfig) core.Middleware {
 		return func(c *core.Context) error {
 			req := &c.RequestCtx.Request.Header
 			if !allowed[string(c.RequestCtx.Method())] || c.Private() ||
-				len(req.Peek("Authorization")) > 0 || len(req.Peek("Cookie")) > 0 || len(req.Peek("Range")) > 0 {
+				len(req.Peek("Authorization")) > 0 || len(req.Peek("Cookie")) > 0 || len(req.Peek("Range")) > 0 ||
+				defaultKey && !c.RequestCtx.IsGet() && !c.RequestCtx.IsHead() && len(req.MultipartFormBoundary()) > 0 {
 				return next(c)
 			}
 

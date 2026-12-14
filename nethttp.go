@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"mime"
 	"mime/multipart"
@@ -13,11 +14,13 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/goichi-dev/goichi/internal/detached"
+	"github.com/goichi-dev/goichi/internal/formbody"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
@@ -36,7 +39,8 @@ import (
 // and repeated slashes removed, so the handler cannot reach another path than
 // the one they checked. The query and the form, URL-encoded or multipart, are
 // read as goichi reads them, so a malformed or repeated parameter or an odd
-// Content-Type means the same on both sides. Each cookie carries the value
+// Content-Type means the same on both sides: a multipart body is written again
+// from the form goichi read. Each cookie carries the value
 // Context.Cookie gives; one net/http would read differently is left out. A
 // request target net/http cannot read, such as a path with a bad percent
 // escape, is answered 400.
@@ -332,7 +336,8 @@ func (h *handlerContext) Err() error {
 // sameArgs makes the query and the form the handler reads the ones goichi
 // parsed, so a malformed or repeated parameter, or a Content-Type the two read
 // differently, cannot mean one thing to the middleware and another to the
-// handler. A multipart body is parsed by net/http with goichi's boundary.
+// handler. A multipart body is written again from the form goichi read, with a
+// boundary of its own; one goichi cannot read gives the handler an empty form.
 func sameArgs(c *Context, r *http.Request) {
 	rc := c.RequestCtx
 	if r.URL.RawQuery != "" {
@@ -340,17 +345,11 @@ func sameArgs(c *Context, r *http.Request) {
 	}
 	ct := rc.Request.Header.ContentType()
 	if isMediaType(ct, "multipart/form-data") {
-		canonical := "multipart/form-data"
-		if b := rc.Request.Header.MultipartFormBoundary(); len(b) > 0 {
-			if v := mime.FormatMediaType(canonical, map[string]string{"boundary": string(b)}); v != "" {
-				canonical = v
-			}
-		}
-		r.Header.Set("Content-Type", canonical)
+		sameMultipart(rc, r)
 		return
 	}
 	if mt, _, err := mime.ParseMediaType(string(ct)); err == nil && mt == "multipart/form-data" {
-		r.MultipartForm = &multipart.Form{Value: map[string][]string{}, File: map[string][]*multipart.FileHeader{}}
+		emptyForm(r)
 	}
 	if !bytes.HasPrefix(bytes.ToLower(ct), []byte("application/x-www-form-urlencoded")) {
 		return
@@ -367,6 +366,33 @@ func sameArgs(c *Context, r *http.Request) {
 		form[k] = append(form[k], v...)
 	}
 	r.PostForm, r.Form = post, form
+}
+
+// sameMultipart hands the handler a body written from the form goichi read,
+// with a boundary of its own (see formbody). A compressed body is read
+// uncompressed by goichi and would reach net/http as it came.
+func sameMultipart(rc *fasthttp.RequestCtx, r *http.Request) {
+	form, err := rc.MultipartForm()
+	if err != nil {
+		emptyForm(r)
+		return
+	}
+	body, ct, err := formbody.Write(form)
+	if err != nil {
+		r.Body, r.ContentLength = http.NoBody, 0
+		emptyForm(r)
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.TransferEncoding = nil
+	r.Header.Del("Content-Encoding")
+	r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	r.Header.Set("Content-Type", ct)
+}
+
+func emptyForm(r *http.Request) {
+	r.MultipartForm = &multipart.Form{Value: map[string][]string{}, File: map[string][]*multipart.FileHeader{}}
 }
 
 // sameCookies gives the handler each cookie with the value goichi reads for it,

@@ -15,7 +15,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - `WrapHTTP` serves a `net/http` handler, such as a gqlgen server, on a goichi
   route behind its middleware. The handler sees the path, the query and the
-  form (URL-encoded or multipart) and the cookies the middleware checked, the route parameters as
+  form (URL-encoded, or multipart written again from the form goichi read, so a
+  value holding the boundary or a gzip body reads the same) and the cookies the middleware checked, the route parameters as
   `r.PathValue`, and a context with the values and deadline of
   `Context.Context` that also ends when the server shuts down; headers set by
   middleware stay unless it sets the same one, and a panic is answered 500 (or closes a hijacked connection).
@@ -32,6 +33,24 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   the answer, so for those only shutdown cancels it. Work meant to outlive the request should use
   `context.WithoutCancel(c.Context())`. Middleware that built on it, such as
   `Timeout` and the otel module, now keep the request's values too.
+
+### Fixed
+
+- **`middleware.BodyLimit` let a multipart body of any size in**, up to
+  `ServerConfig.MaxRequestBodySize`, when one of its values or files held the
+  boundary. fasthttp keeps only the form of a multipart body and writes it out
+  again when asked for the body; with the boundary inside a value that fails,
+  and the body it gives is a short error message. `BodyLimit` now takes the
+  size of a multipart body from the Content-Length it was read with, which
+  also spares writing every upload out again.
+- **`middleware.Cache` with `Methods` including POST could give one multipart
+  request the answer to another**: the default key hashed that same error
+  message for different forms. With the default key, multipart requests of
+  methods other than GET and HEAD are no longer cached.
+- The proxy sent such a multipart request to the upstream with the error
+  message as its body; it now sends the form with a boundary of its own.
+- `Context.Bind` no longer writes a multipart body out again before reading
+  its form.
 
 ## [0.20.0] - 2026-12-13
 
