@@ -11,6 +11,18 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- Package `pubsub`: `Hub` delivers messages by topic to subscriptions, within
+  one process or, with a `Broker`, across every instance of an app. Publish
+  never waits; a subscriber that falls `Config.Buffer` messages behind (64) is
+  ended with `ErrSlow`. Topics are at most 256 bytes of UTF-8 and messages at
+  most 1 MiB by default. The broker reconnects by itself and reports to
+  `Config.OnError`.
+- Module `github.com/goichi-dev/goichi/pubsub/redisbroker`: a `pubsub.Broker`
+  on Redis pub/sub (`redis.UniversalClient`), one pattern subscription per
+  instance, skipping its own messages.
+
 ## [0.21.0] - 2026-12-14
 
 ### Added

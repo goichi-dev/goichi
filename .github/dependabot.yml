@@ -4,6 +4,9 @@ updates:
     directories:
       - /
       - /otel
+      - /session/redisstore
+      - /middleware/redislimit
+      - /pubsub/redisbroker
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

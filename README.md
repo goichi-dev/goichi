@@ -29,6 +29,7 @@ whichever protocol the caller speaks.
 - **Unified middleware** — the same middleware chain (auth, logging, rate limiting, recovery, CORS, …) applies across protocols.
 - **Unified JWT auth** — configure a signing secret or an identity provider's public key once and every protocol enforces it. Built on `github.com/golang-jwt/jwt/v5`, pinned to the algorithms of the configured key and requiring an expiry.
 - **Safe uploads** — random names, type judged from content, size enforced on the bytes read, never written outside the directory.
+- **Publish and subscribe** — messages by topic for WebSocket and SSE clients, across every instance of the app through Redis; a slow subscriber is cut off instead of holding up the rest.
 - **Server-side sessions** — lazy creation, server-made 256-bit IDs that cannot be planted, ID rotation on login, idle and absolute timeouts.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
@@ -812,6 +813,65 @@ most 1 MiB, a route holds at most 10000 connections, and a client that stops
 answering pings or stops reading is dropped; `websocket.Config` changes each. The
 token is checked once, at the upgrade, so a connection outlives it unless the
 handler ends it. The `Timeout` middleware cannot wrap such a route.
+
+## Publish and subscribe
+
+`pubsub.Hub` delivers messages by topic to subscribers in this process. With a
+broker it also carries them between every instance of the app, so a message
+published on one pod reaches the WebSocket and SSE clients connected to the
+others:
+
+```go
+import (
+	"github.com/goichi-dev/goichi/pubsub"
+	"github.com/goichi-dev/goichi/pubsub/redisbroker" // a module of its own
+)
+
+hub := pubsub.New(pubsub.Config{Broker: redisbroker.New(rdb)})
+defer hub.Close()
+
+app.GET("/rooms/:room/events", func(c *goichi.Context) error {
+	sub, err := hub.Subscribe("room:" + c.Param("room"))
+	if err != nil {
+		return err
+	}
+	return c.SSE(func(s *goichi.SSEStream) error {
+		defer sub.Close()
+		for {
+			select {
+			case m, ok := <-sub.C():
+				if !ok {
+					return sub.Err() // fell behind or the hub closed
+				}
+				if err := s.Send(goichi.SSEEvent{Data: string(m.Data)}); err != nil {
+					return err
+				}
+			case <-s.Done():
+				return nil
+			}
+		}
+	})
+}, middleware.JWT(jwtConfig))
+
+app.POST("/rooms/:room", func(c *goichi.Context) error {
+	return hub.Publish(c.Context(), "room:"+c.Param("room"), c.Body())
+}, middleware.JWT(jwtConfig))
+```
+
+Publish never waits for a subscriber. One that falls 64 messages behind
+(`Config.Buffer`) is ended with `pubsub.ErrSlow`, so it never misses a message
+without knowing and cannot hold up the rest. `Publish` keeps a copy of the
+data; every subscriber shares that copy, so read `Message.Data`, do not change
+it. A topic is at most 256 bytes of UTF-8 and a message at most 1 MiB.
+
+Delivery is at most once. Local subscribers get a message even while Redis is
+down (`Publish` then returns the broker's error); messages from other instances
+are lost until the broker reconnects, which it does by itself and reports to
+`Config.OnError`. The zero `Hub` works within one process. A topic often comes
+from the URL, so check that the client may read it before subscribing. Each app
+sharing a Redis server needs its own prefix (`redisbroker.WithPrefix`). A
+message from another program on that channel is delivered as it is; the
+broker's own messages start with `redisbroker.Header` and the id of the sender.
 
 ## MCP for AI agents
 
