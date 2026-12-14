@@ -255,7 +255,7 @@ different request (method, host, path, query, content type or body) gets 422.
 Keys belong to whoever sent them: the subject of the token `JWT` checked, else
 the `Authorization` header, else the client address; set `Scope` to the user
 with sessions or API keys, so one user can never receive another's answer.
-Answers of 408, 429 and 5xx, handler errors and panics are not kept, so the
+Answers of 1xx, 408, 429 and 5xx, handler errors and panics are not kept, so the
 client can try again. Only the status, `Content-Type`, `Location` and body are
 replayed, for 24 hours (`TTL`). If the store fails the request is answered 503
 instead of running unprotected; the memory store makes room by dropping its
