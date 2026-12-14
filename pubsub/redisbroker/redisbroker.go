@@ -43,11 +43,16 @@ func WithPrefix(prefix string) Option {
 	return func(b *Broker) { b.prefix = prefix }
 }
 
-// New returns a Broker on client: a *redis.Client, *redis.ClusterClient or
-// *redis.Ring. It panics if client is nil.
+// New returns a Broker on client: a *redis.Client or *redis.ClusterClient.
+// It panics if client is nil or a *redis.Ring, which sends each PUBLISH to a
+// random shard while a subscription listens on one, so most messages would
+// never arrive.
 func New(client redis.UniversalClient, opts ...Option) *Broker {
 	if client == nil {
 		panic("redisbroker: client is nil")
+	}
+	if _, ring := client.(*redis.Ring); ring {
+		panic("redisbroker: a *redis.Ring cannot carry pub/sub; use a *redis.Client or *redis.ClusterClient")
 	}
 	id := make([]byte, idSize)
 	_, _ = rand.Read(id)
