@@ -42,7 +42,6 @@ import (
 	"log"
 	"runtime/debug"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -123,7 +122,6 @@ type Subscription struct {
 	hub    *Hub
 	topics []string
 	ch     chan Message
-	behind atomic.Bool
 	ended  bool
 	err    error
 }
@@ -196,13 +194,9 @@ func (h *Hub) deliver(topic string, data []byte) bool {
 	}
 	m := Message{Topic: topic, Data: data}
 	for s := range h.topics[topic] {
-		if s.behind.Load() {
-			continue
-		}
 		select {
 		case s.ch <- m:
 		default:
-			s.behind.Store(true)
 			slow = append(slow, s)
 		}
 	}
