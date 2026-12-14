@@ -20,8 +20,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   most 1 MiB by default. The broker reconnects by itself and reports to
   `Config.OnError`.
 - Module `github.com/goichi-dev/goichi/pubsub/redisbroker`: a `pubsub.Broker`
-  on Redis pub/sub (`redis.UniversalClient`), one pattern subscription per
-  instance, skipping its own messages.
+  on Redis pub/sub (`*redis.Client` or `*redis.ClusterClient`), one pattern
+  subscription per instance, skipping its own messages.
 - `middleware.Idempotency`: a request with an `Idempotency-Key` header runs
   once and a retry gets the first answer (`Idempotent-Replayed: true`); 409
   while it runs, 422 for the key on a different request, 400 for a malformed
