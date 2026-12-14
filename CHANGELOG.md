@@ -51,6 +51,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   message as its body; it now sends the form with a boundary of its own.
 - `Context.Bind` no longer writes a multipart body out again before reading
   its form.
+- A WebSocket client of `protocol/websocket` that finished its handshake just
+  as the server stopped was left open until it gave up: the server keeps a
+  connection only after the client has its 101, so `Stop` did not see it. Such
+  a connection now gets the going-away close.
 
 ## [0.20.0] - 2026-12-13
 
