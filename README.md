@@ -240,6 +240,28 @@ instead of running unprotected; the memory store makes room by dropping its
 oldest answers. A request that runs longer than `LockTimeout` (one minute) can
 be run again by a retry, so set it above the slowest handler.
 
+### Webhook signatures
+
+`Webhook` accepts a webhook only when its body is signed with your secret, and
+answers everything else with 401:
+
+```go
+app.POST("/hooks/line", onLINE, middleware.Webhook(middleware.WebhookConfig{
+	Secrets: []string{os.Getenv("LINE_CHANNEL_SECRET")},
+	Scheme:  middleware.WebhookLINE,
+}))
+```
+
+Schemes: `WebhookStandard` (Standard Webhooks, used by Svix and others; the
+default), `WebhookGitHub`, `WebhookStripe`, `WebhookSlack` and `WebhookLINE`; a
+`WebhookScheme` of your own covers any other sender. Signatures are compared in
+constant time, a request signed with any of `Secrets` passes so a secret can be
+rotated, and a header sent twice is refused. Signed timestamps must be within
+five minutes (`Tolerance`). GitHub and LINE sign no timestamp, so a captured
+request can be sent again: drop repeats by their delivery or event ID. Place
+`Webhook` before anything that changes the body; a multipart body cannot be
+checked.
+
 ### CORS
 
 No origin is allowed until you name it:

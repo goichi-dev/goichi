@@ -30,6 +30,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   answers 503. The memory store drops its oldest answers when full.
 - Module `github.com/goichi-dev/goichi/middleware/redisidempotency`: an
   `IdempotencyStore` in Redis for all instances of an app.
+- `middleware.Webhook` checks the HMAC-SHA256 signature of a webhook body and
+  answers 401 otherwise, with schemes for Standard Webhooks (default), GitHub,
+  Stripe, Slack and LINE, or one of your own. Constant-time comparison,
+  several secrets for rotation, a header sent twice refused, signed timestamps
+  within `Tolerance` (five minutes).
 
 ## [0.21.0] - 2026-12-14
 
