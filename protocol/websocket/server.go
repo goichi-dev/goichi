@@ -23,6 +23,7 @@ type WebSocketServer struct {
 	config      WebSocketConfig
 	upgrader    websocket.FastHTTPUpgrader
 	isRunning   bool
+	stopped     bool
 	mu          sync.RWMutex
 	connections map[string]*WebSocketConn
 	listener    net.Listener
@@ -235,6 +236,7 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 	ws.mu.Lock()
 	ws.listener = ln
 	ws.isRunning = true
+	ws.stopped = false
 	ws.mu.Unlock()
 
 	go func() {
@@ -287,15 +289,22 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 			out:  newOutbox(sock, time.Duration(ws.config.WriteTimeout)*time.Second),
 		}
 
+		// The client has its 101 before this runs: a Stop in between finds
+		// no connection to close, so one that arrives after it is closed here.
 		ws.mu.Lock()
-		full := len(ws.connections) >= ws.config.MaxConnections
-		if !full {
+		code := 0
+		switch {
+		case ws.stopped:
+			code = websocket.CloseGoingAway
+		case len(ws.connections) >= ws.config.MaxConnections:
+			code = websocket.CloseTryAgainLater
+		default:
 			ws.connections[wsConn.ID] = wsConn
 		}
 		ws.mu.Unlock()
-		if full {
+		if code != 0 {
 			_ = conn.WriteControl(websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, ""), time.Now().Add(time.Second))
+				websocket.FormatCloseMessage(code, ""), time.Now().Add(time.Second))
 			return
 		}
 
@@ -359,6 +368,7 @@ func (ws *WebSocketServer) Stop(ctx context.Context) error {
 	}
 
 	ws.isRunning = false
+	ws.stopped = true
 	server, ln := ws.server, ws.listener
 	ws.listener = nil
 	for _, conn := range ws.connections {
