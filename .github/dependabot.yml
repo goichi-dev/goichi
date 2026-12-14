@@ -8,6 +8,7 @@ updates:
       - /middleware/redislimit
       - /pubsub/redisbroker
       - /middleware/redisidempotency
+      - /middleware/rediscache
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

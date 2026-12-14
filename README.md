@@ -213,6 +213,28 @@ adds the `RateLimit-*` headers.
 Keep a plain `RateLimit` in front of authentication as well: a limit per user
 does not slow down someone guessing tokens or passwords.
 
+### A cache shared by every instance
+
+`Cache` keeps responses in memory. With several instances behind a balancer,
+give it a `Store` so they all serve the same ones:
+
+```go
+import "github.com/goichi-dev/goichi/middleware/rediscache" // a module of its own
+
+rdb := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
+api.GET("/prices", prices, middleware.Cache(middleware.CacheConfig{
+	TTL:   time.Minute,
+	Store: rediscache.New(rdb, rediscache.WithPrefix("shop:")),
+}))
+```
+
+Every rule of the memory cache still holds: what is never cached stays
+uncached. Keys are hashes, so request URLs do not reach Redis. When Redis
+fails or takes longer than `StoreTimeout` (100ms), Cache leaves it alone for a
+second and requests run uncached, so a cache that is down never takes the app
+down with it. Anyone who can write to that Redis decides what the app
+answers from cache: keep it private to the app.
+
 ### Retries with Idempotency-Key
 
 `Idempotency` lets a client retry a payment or an order safely: a request with
