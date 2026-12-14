@@ -110,7 +110,8 @@ type CacheConfig struct {
 	KeyFunc func(c *core.Context) string
 	// Methods are the request methods that may be cached. Defaults to GET and HEAD.
 	Methods []string
-	// MaxEntries caps the number of cached responses. Defaults to 10000.
+	// MaxEntries caps the number of responses cached in memory. Defaults to
+	// 10000; a Store keeps as many as it holds.
 	MaxEntries int
 	// MaxBytes caps the total size of cached bodies. Defaults to 64 MiB. With
 	// Store it caps each body instead.
