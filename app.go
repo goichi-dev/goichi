@@ -86,7 +86,8 @@ type ServerConfig struct {
 	// elsewhere, such as the autotls module, which gets them from Let's Encrypt.
 	// Set it or TLSCertFile and TLSKeyFile, not both. goichi serves a copy that
 	// accepts TLS 1.2 at the lowest and offers its own application protocols,
-	// keeping "acme-tls/1" when the configuration lists it.
+	// keeping "acme-tls/1" when the configuration lists it; the configurations
+	// GetConfigForClient returns get the same treatment.
 	TLSConfig *tls.Config
 }
 

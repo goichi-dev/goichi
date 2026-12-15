@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -81,7 +82,8 @@ type Config struct {
 	// AcceptTOS states that you accept the terms of service of the CA. Required:
 	// New refuses to start without it.
 	AcceptTOS bool
-	// DirectoryURL is the ACME directory of the CA. Empty means LetsEncrypt.
+	// DirectoryURL is the ACME directory of the CA, an https URL. Empty means
+	// LetsEncrypt.
 	DirectoryURL string
 	// RenewBefore is how long before expiry a certificate is renewed. Zero
 	// means 30 days.
@@ -145,6 +147,9 @@ func New(cfg Config) (*Manager, error) {
 	if dir == "" {
 		dir = LetsEncrypt
 	}
+	if u, err := url.Parse(dir); err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, errors.New("autotls: DirectoryURL must be an https URL")
+	}
 	m := &autocert.Manager{
 		Prompt:      autocert.AcceptTOS,
 		Cache:       autocert.DirCache(cfg.CacheDir),
@@ -176,6 +181,9 @@ func hostName(h string) (string, error) {
 	if !strings.Contains(name, ".") {
 		return "", fmt.Errorf("autotls: %q: certificates are issued only for names with a dot", h)
 	}
+	if len(name) > 253 || slices.ContainsFunc(strings.Split(name, "."), func(l string) bool { return l == "" || len(l) > 63 }) {
+		return "", fmt.Errorf("autotls: %q: not a valid DNS name", h)
+	}
 	return strings.ToLower(name), nil
 }
 
@@ -183,7 +191,8 @@ func hostName(h string) (string, error) {
 // serves the cached certificate for a listed name, gets one from the CA when
 // there is none or it is due for renewal, and answers the CA's TLS-ALPN-01
 // challenge. A handshake for any other name, or for none, fails with the same
-// error, which does not repeat the name the client sent.
+// error, which does not repeat the name the client sent. Certificates are ECDSA
+// P-256: a client that supports only RSA cannot connect.
 func (m *Manager) TLSConfig() *tls.Config {
 	return &tls.Config{
 		GetCertificate: m.getCertificate,
@@ -201,6 +210,7 @@ func (m *Manager) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 	if slices.Contains(hello.SupportedProtos, acme.ALPNProto) {
 		return m.m.GetCertificate(hello)
 	}
+	hello = ecdsaHello(name)
 	now := time.Now()
 	h.mu.Lock()
 	if now.Before(h.notAfter.Add(-time.Minute)) {
@@ -215,13 +225,7 @@ func (m *Manager) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 		h.mu.Unlock()
 		return nil, errBackingOff
 	}
-	done := m.start(h, &tls.ClientHelloInfo{
-		ServerName:        name,
-		CipherSuites:      slices.Clone(hello.CipherSuites),
-		SignatureSchemes:  slices.Clone(hello.SignatureSchemes),
-		SupportedCurves:   slices.Clone(hello.SupportedCurves),
-		SupportedVersions: slices.Clone(hello.SupportedVersions),
-	})
+	done := m.start(h, hello)
 	h.mu.Unlock()
 	wait := time.NewTimer(caWait)
 	defer wait.Stop()
@@ -237,6 +241,19 @@ func (m *Manager) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 		return nil, errBackingOff
 	}
 	return m.m.GetCertificate(hello)
+}
+
+// ecdsaHello asks autocert for the ECDSA P-256 certificate of name, whatever
+// the client offered. A client that supports only RSA would otherwise make
+// autocert order a second, RSA certificate on the handshake's goroutine, outside
+// the single request and the backoff of each name.
+func ecdsaHello(name string) *tls.ClientHelloInfo {
+	return &tls.ClientHelloInfo{
+		ServerName:       name,
+		CipherSuites:     []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
+		SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256},
+		SupportedCurves:  []tls.CurveID{tls.CurveP256},
+	}
 }
 
 // start returns the channel closed when the running request for h ends,
@@ -299,12 +316,7 @@ func (h *host) seen(cert *tls.Certificate) {
 // validations.
 func (m *Manager) Obtain(ctx context.Context) error {
 	for name, h := range m.hosts {
-		hello := &tls.ClientHelloInfo{
-			ServerName:       name,
-			CipherSuites:     []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
-			SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256},
-			SupportedCurves:  []tls.CurveID{tls.CurveP256},
-		}
+		hello := ecdsaHello(name)
 		h.mu.Lock()
 		if time.Now().Before(h.notAfter.Add(-time.Minute)) {
 			h.mu.Unlock()
