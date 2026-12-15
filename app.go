@@ -3,6 +3,7 @@ package goichi
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -79,12 +81,19 @@ type ServerConfig struct {
 	// is terminated upstream: Listen refuses one without the other.
 	TLSCertFile string
 	TLSKeyFile  string
+
+	// TLSConfig serves the main port over TLS with certificates that come from
+	// elsewhere, such as the autotls module, which gets them from Let's Encrypt.
+	// Set it or TLSCertFile and TLSKeyFile, not both. goichi serves a copy that
+	// accepts TLS 1.2 at the lowest and offers its own application protocols,
+	// keeping "acme-tls/1" when the configuration lists it.
+	TLSConfig *tls.Config
 }
 
-// TLSEnabled reports whether both a certificate and key were configured for the
-// main HTTP listener.
+// TLSEnabled reports whether the main HTTP listener serves TLS, from a
+// certificate and key file or from TLSConfig.
 func (c *ServerConfig) TLSEnabled() bool {
-	return c.TLSCertFile != "" && c.TLSKeyFile != ""
+	return c.TLSConfig != nil || c.TLSCertFile != "" && c.TLSKeyFile != ""
 }
 
 // SetDefaults fills in the timeouts, body limit and application name that were
@@ -441,6 +450,9 @@ func (a *App) checkMultiprocess() error {
 	if a.Config.Server.EnablePortMultiplexing {
 		return errors.New("server.multiprocess cannot be combined with server.enablePortMultiplexing: each child would demultiplex its own connections and run its own protocol servers, so broker subscriptions and sessions would be split across processes")
 	}
+	if c := a.Config.Server.TLSConfig; c != nil && slices.Contains(c.NextProtos, acmeALPN) {
+		return errors.New("server.multiprocess cannot be combined with a TLSConfig that gets certificates over ACME: every child would request and renew the certificates on its own and spend the CA's rate limits; run a single process")
+	}
 	if !multiprocessSupported {
 		return fmt.Errorf("server.multiprocess requires SO_REUSEPORT, which %s does not provide: run a single process, or put several instances behind a load balancer", runtime.GOOS)
 	}
@@ -667,6 +679,13 @@ func (a *App) serve(server *fasthttp.Server, ln net.Listener) error {
 	ln = newTimeoutListener(ln, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout)
 	if cfg.TLSEnabled() && cfg.EnablePortMultiplexing {
 		return server.Serve(tlsView{ln})
+	}
+	if cfg.TLSConfig != nil {
+		conf, err := a.mainTLS()
+		if err != nil {
+			return err
+		}
+		return server.Serve(tls.NewListener(ln, conf))
 	}
 	if cfg.TLSEnabled() {
 		return server.ServeTLS(ln, a.Config.Server.TLSCertFile, a.Config.Server.TLSKeyFile)
