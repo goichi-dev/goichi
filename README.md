@@ -463,6 +463,52 @@ it) and `MaxRequestBodySize` (30 MB by default). Zero keeps the defaults.
 Responses carry no `Server` header, which would tell a scanner what to look up;
 `ServerHeader` sets one.
 
+## HTTPS
+
+`TLSCertFile` and `TLSKeyFile` serve the main port over TLS from files.
+`TLSConfig` takes certificates from elsewhere, and the `autotls` module gets
+them from Let's Encrypt and renews them:
+
+```go
+import "github.com/goichi-dev/goichi/autotls" // a module of its own
+
+m, err := autotls.New(autotls.Config{
+	Hosts:     []string{"example.com", "www.example.com"},
+	CacheDir:  "/var/lib/myapp/certs",
+	Email:     "ops@example.com",
+	AcceptTOS: true, // the CA's terms of service
+})
+if err != nil {
+	log.Fatal(err)
+}
+app := goichi.New(goichi.Config{Server: goichi.ServerConfig{TLSConfig: m.TLSConfig()}})
+
+go m.ListenHTTP(context.Background(), ":80") // optional: HTTP-01, and http -> https
+go func() {
+	if err := m.Obtain(context.Background()); err != nil {
+		log.Printf("certificates: %v", err)
+	}
+}()
+log.Fatal(app.Listen(":443"))
+```
+
+The CA proves each name on port 443 itself (TLS-ALPN-01), so port 80 may stay
+closed; `ListenHTTP` also answers the HTTP-01 challenge there and redirects other
+requests for the listed names to https. Only the names in `Hosts` get a
+certificate: a handshake for any other name fails before anything is sent to the
+CA, and the port-80 handler answers it 404, so strangers cannot spend the CA's
+rate limits or use the redirect. While a name has no certificate, one request to
+the CA runs at a time and handshakes wait for it at most 20 seconds; after a
+failed request the next waits from a minute, doubling up to an hour. `CacheDir`
+is required, since every restart without it would ask the CA again. `Obtain` gets
+the certificates at startup instead of on the first handshake; start it right
+before `Listen`, as above, so the CA can reach port 443. Try new settings against
+`autotls.LetsEncryptStaging` first, whose limits are far higher.
+
+goichi serves a copy of `TLSConfig` that accepts TLS 1.2 at the lowest. Run one
+process per `CacheDir`: `Multiprocess` is refused with a configuration from an
+ACME manager, since each child would request and renew the certificates itself.
+
 ## Stopping the server
 
 `Listen` and `ListenGraceful` stop on SIGINT and SIGTERM. `Shutdown` does the

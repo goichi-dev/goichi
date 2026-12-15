@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,12 +15,15 @@ import (
 	"github.com/soheilhy/cmux"
 )
 
-const maxSniff = 64 << 10
+const (
+	maxSniff = 64 << 10
+	acmeALPN = "acme-tls/1"
+)
 
 // serveOn serves the app on the port open until it is stopped, after splitting
 // it between the protocols when multiplexing is on.
 func (a *App) serveOn(open func() (net.Listener, error), addr string, timeout time.Duration) error {
-	conf, err := netutil.LoadTLS(a.Config.Server.TLSCertFile, a.Config.Server.TLSKeyFile)
+	conf, err := a.mainTLS()
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
 	}
@@ -35,11 +39,34 @@ func (a *App) serveOn(open func() (net.Listener, error), addr string, timeout ti
 	return a.serveUntilStopped(ln, httpLn, m, a.shutdownTimeout(timeout))
 }
 
+// mainTLS returns the TLS configuration of the main port, or nil when it serves
+// clear text. A TLSConfig is copied, raised to TLS 1.2 at the lowest and offers
+// HTTP/1.1, plus the ACME challenge protocol when it listed it.
+func (a *App) mainTLS() (*tls.Config, error) {
+	cfg := &a.Config.Server
+	if cfg.TLSConfig == nil {
+		return netutil.LoadTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
+	}
+	conf := cfg.TLSConfig.Clone()
+	conf.MinVersion = max(conf.MinVersion, tls.VersionTLS12)
+	conf.NextProtos = append([]string{"http/1.1"}, acmeProtos(conf.NextProtos)...)
+	return conf, nil
+}
+
+// acmeProtos keeps the ACME TLS-ALPN-01 protocol from protos, which a
+// certificate manager lists so the CA can prove the name on this port.
+func acmeProtos(protos []string) []string {
+	if slices.Contains(protos, acmeALPN) {
+		return []string{acmeALPN}
+	}
+	return nil
+}
+
 // sharePort splits root between gRPC, MQTT and HTTP. With TLS the handshake
 // comes first, so every protocol on the port is encrypted.
 func (a *App) sharePort(root net.Listener, conf *tls.Config) (httpLn net.Listener, m cmux.CMux) {
 	if conf != nil {
-		conf.NextProtos = []string{"http/1.1", "h2", "mqtt"}
+		conf.NextProtos = append([]string{"http/1.1", "h2", "mqtt"}, acmeProtos(conf.NextProtos)...)
 		root = tls.NewListener(root, conf)
 	}
 	m = cmux.New(root)

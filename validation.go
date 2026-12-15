@@ -24,6 +24,15 @@ func (a *App) ValidateConfig() error {
 		errs = append(errs, err)
 	}
 
+	if c := a.Config.Server.TLSConfig; c != nil {
+		if a.Config.Server.TLSCertFile != "" || a.Config.Server.TLSKeyFile != "" {
+			errs = append(errs, errors.New("TLSConfig is set together with TLSCertFile or TLSKeyFile: set one of them"))
+		}
+		if len(c.Certificates) == 0 && c.GetCertificate == nil && c.GetConfigForClient == nil {
+			errs = append(errs, errors.New("TLSConfig has no certificate: set Certificates, GetCertificate or GetConfigForClient"))
+		}
+	}
+
 	if a.Config.Server.Multiprocess {
 		if a.Config.Server.NumChildren < 0 {
 			errs = append(errs, errors.New("numChildren cannot be negative"))

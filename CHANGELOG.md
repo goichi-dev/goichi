@@ -40,6 +40,19 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   Stripe, Slack and LINE, or one of your own. Constant-time comparison,
   several secrets for rotation, a header sent twice refused, signed timestamps
   within `Tolerance` (five minutes).
+- `ServerConfig.TLSConfig` serves the main port over TLS with certificates from
+  a `tls.Config`, such as one with `GetCertificate`, instead of
+  `TLSCertFile`/`TLSKeyFile` (setting both is refused). goichi serves a copy
+  with TLS 1.2 at the lowest and keeps the ACME `acme-tls/1` protocol when the
+  configuration lists it. `Multiprocess` is refused with such an ACME
+  configuration.
+- Module `github.com/goichi-dev/goichi/autotls`: certificates from Let's Encrypt
+  or another ACME CA, obtained on the first handshake or with `Obtain` and
+  renewed before they expire, over TLS-ALPN-01 on the main port or HTTP-01
+  with `ListenHTTP`. Only the names in `Hosts` are requested; one request per
+  name runs at a time, handshakes wait for it at most 20 seconds, and a failed
+  request backs off from a minute up to an hour. `CacheDir` and `AcceptTOS` are
+  required.
 
 ## [0.21.0] - 2026-12-14
 
