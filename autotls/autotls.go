@@ -366,7 +366,10 @@ func (m *Manager) HTTPHandler() http.Handler {
 // listed returns the name of a Host header without its port, and whether it
 // is one of the hosts.
 func (m *Manager) listed(reqHost string) (string, bool) {
-	if h, _, err := net.SplitHostPort(reqHost); err == nil {
+	if h, port, err := net.SplitHostPort(reqHost); err == nil {
+		if len(port) > 5 || strings.Trim(port, "0123456789") != "" {
+			return "", false
+		}
 		reqHost = h
 	}
 	name, err := hostName(reqHost)
@@ -378,8 +381,12 @@ func (m *Manager) redirect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "use https", http.StatusBadRequest)
 		return
 	}
+	uri := r.URL.RequestURI()
+	if !strings.HasPrefix(uri, "/") {
+		uri = "/"
+	}
 	w.Header().Set("Connection", "close")
-	http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently)
+	http.Redirect(w, r, "https://"+r.Host+uri, http.StatusMovedPermanently)
 }
 
 // ListenHTTP serves HTTPHandler on addr, normally ":80", until ctx is done.
