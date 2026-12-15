@@ -503,9 +503,11 @@ failed request the next waits from a minute, doubling up to an hour. `CacheDir`
 is required, since every restart without it would ask the CA again. `Obtain` gets
 the certificates at startup instead of on the first handshake; start it right
 before `Listen`, as above, so the CA can reach port 443. Try new settings against
-`autotls.LetsEncryptStaging` first, whose limits are far higher.
+`autotls.LetsEncryptStaging` first, whose limits are far higher. Certificates
+are ECDSA P-256; clients that support only RSA cannot connect.
 
-goichi serves a copy of `TLSConfig` that accepts TLS 1.2 at the lowest. Run one
+goichi serves a copy of `TLSConfig` that accepts TLS 1.2 at the lowest, also
+for what its `GetConfigForClient` returns. Run one
 process per `CacheDir`: `Multiprocess` is refused with a configuration from an
 ACME manager, since each child would request and renew the certificates itself.
 

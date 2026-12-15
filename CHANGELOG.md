@@ -21,12 +21,16 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   `Config.OnError`.
 - Module `github.com/goichi-dev/goichi/pubsub/redisbroker`: a `pubsub.Broker`
   on Redis pub/sub (`*redis.Client` or `*redis.ClusterClient`), one pattern
-  subscription per instance, skipping its own messages.
+  subscription per instance, skipping its own messages. It pings Redis every
+  five seconds, so a dropped or silent connection reaches `Config.OnError` and
+  is subscribed again; `New` panics on a `*redis.Ring`, which cannot carry
+  pub/sub.
 - `middleware.Idempotency`: a request with an `Idempotency-Key` header runs
   once and a retry gets the first answer (`Idempotent-Replayed: true`); 409
   while it runs, 422 for the key on a different request, 400 for a malformed
   key or a missing one with `Required`. Keys are scoped to the token subject,
-  the `Authorization` header or the client address (`Scope`). A failing store
+  the `Authorization` header or the client address (`Scope`). Answers of 1xx,
+  408, 429 and 5xx, handler errors and panics are not kept. A failing store
   answers 503. The memory store drops its oldest answers when full.
 - Module `github.com/goichi-dev/goichi/middleware/redisidempotency`: an
   `IdempotencyStore` in Redis for all instances of an app.
@@ -43,16 +47,22 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `ServerConfig.TLSConfig` serves the main port over TLS with certificates from
   a `tls.Config`, such as one with `GetCertificate`, instead of
   `TLSCertFile`/`TLSKeyFile` (setting both is refused). goichi serves a copy
-  with TLS 1.2 at the lowest and keeps the ACME `acme-tls/1` protocol when the
-  configuration lists it. `Multiprocess` is refused with such an ACME
-  configuration.
+  with TLS 1.2 at the lowest, also for the configurations `GetConfigForClient`
+  returns, and keeps the ACME `acme-tls/1` protocol when the configuration
+  lists it. `Multiprocess` is refused with such an ACME configuration.
 - Module `github.com/goichi-dev/goichi/autotls`: certificates from Let's Encrypt
   or another ACME CA, obtained on the first handshake or with `Obtain` and
   renewed before they expire, over TLS-ALPN-01 on the main port or HTTP-01
   with `ListenHTTP`. Only the names in `Hosts` are requested; one request per
   name runs at a time, handshakes wait for it at most 20 seconds, and a failed
-  request backs off from a minute up to an hour. `CacheDir` and `AcceptTOS` are
-  required.
+  request backs off from a minute up to an hour. Certificates are ECDSA P-256,
+  so a client that offers only RSA cannot make it order a second one.
+  `CacheDir` and `AcceptTOS` are required, and `DirectoryURL` must be https.
+
+### Changed
+
+- **Dependencies updated.** `github.com/vektah/gqlparser/v2` moves from v2.5.64
+  to v2.5.65. No goichi behaviour changes.
 
 ## [0.21.0] - 2026-12-14
 
