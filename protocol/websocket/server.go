@@ -311,9 +311,14 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 		// The writer must be gone before this function returns: the buffer it
 		// writes with then goes to another connection.
 		written := make(chan struct{})
+		pongWait := time.Duration(ws.config.PongWait) * time.Second
+		ping := time.Duration(ws.config.PingInterval) * time.Second
+		if ping <= 0 {
+			ping = pongWait * 9 / 10
+		}
 		go func() {
 			defer close(written)
-			wsConn.out.run(time.Duration(ws.config.PingInterval) * time.Second)
+			wsConn.out.run(ping)
 		}()
 
 		var cause error
@@ -330,7 +335,6 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 		}()
 
 		conn.SetReadLimit(ws.config.MaxMessageSize)
-		pongWait := time.Duration(ws.config.PongWait) * time.Second
 		wsConn.sock.readWithin(pongWait)
 		conn.SetPongHandler(func(string) error {
 			wsConn.sock.readWithin(pongWait)
