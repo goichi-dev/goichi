@@ -18,7 +18,7 @@ type WebSocketConfig struct {
 	ReadBufferSize   int    // default 1024
 	WriteBufferSize  int    // default 1024
 	HandshakeTimeout int    // seconds, default 5
-	PingInterval     int    // seconds, default 54
+	PingInterval     int    // seconds, default nine tenths of PongWait
 	PongWait         int    // seconds, default 60
 	WriteTimeout     int    // seconds a write may wait for a client, default 10
 
@@ -66,10 +66,10 @@ func (c *WebSocketConfig) SetDefaults() {
 	if c.MaxMessageSize <= 0 {
 		c.MaxMessageSize = defaultMaxMessageSize
 	}
-	if c.PongWait == 0 {
+	if c.PongWait <= 0 {
 		c.PongWait = 60
 	}
-	if c.PingInterval == 0 {
+	if c.PingInterval <= 0 {
 		c.PingInterval = (c.PongWait * 9) / 10
 	}
 }

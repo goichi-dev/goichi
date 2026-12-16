@@ -69,7 +69,7 @@ func (c *Config) setDefaults() {
 		c.PongWait = time.Minute
 	}
 	if c.PingInterval <= 0 {
-		c.PingInterval = c.PongWait * 9 / 10
+		c.PingInterval = max(c.PongWait*9/10, time.Millisecond)
 	}
 	if c.WriteTimeout <= 0 {
 		c.WriteTimeout = defaultWriteTimeout
