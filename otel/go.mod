@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/goichi-dev/goichi v0.16.0
-	github.com/valyala/fasthttp v1.82.0
+	github.com/valyala/fasthttp v1.83.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 	google.golang.org/grpc v1.86.0
