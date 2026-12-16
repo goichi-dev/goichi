@@ -3,9 +3,9 @@ package goichi
 import (
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/protocol"
 	"github.com/valyala/fasthttp"
-	"github.com/valyala/fasthttp/fasthttpadaptor"
 	"log"
 	"sync"
 )
@@ -43,6 +43,7 @@ func (a *App) mountProtocol(h fasthttp.RequestHandler, paths []string) {
 	}
 	for _, p := range paths {
 		a.Router.ANY(p, func(c *Context) error {
+			reqctx.Hand(c.RequestCtx, c.Context())
 			wrapped()(c.RequestCtx)
 			return nil
 		}).HideDoc()
@@ -74,7 +75,7 @@ func (a *App) registerProtocolHooks(handler protocol.ProtocolHandler) {
 		if fa, ok := handler.(protocol.FastHTTPHandlerAware); ok {
 			a.mountProtocol(fa.Handler(), handler.GetPaths())
 		} else if ha, ok := handler.(protocol.HTTPHandlerAware); ok {
-			a.mountProtocol(fasthttpadaptor.NewFastHTTPHandler(ha.HTTPHandler()), handler.GetPaths())
+			a.mountProtocol(reqctx.Handler(ha.HTTPHandler(), nil), handler.GetPaths())
 		}
 	}
 

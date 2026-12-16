@@ -18,6 +18,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/netutil"
+	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
@@ -30,6 +31,7 @@ type GraphQLServer struct {
 	isRunning bool
 	mu        sync.RWMutex
 	server    *fasthttp.Server
+	requests  *reqctx.Server
 
 	outerMW func(next fasthttp.RequestHandler) fasthttp.RequestHandler
 
@@ -93,8 +95,9 @@ func (gs *GraphQLServer) SetFastHTTPOuterMiddleware(wrap func(next fasthttp.Requ
 }
 
 // buildGQLHandler constructs the query handler with complexity limiting,
-// introspection gating and unified-auth enforcement applied.
-func (gs *GraphQLServer) buildGQLHandler() fasthttp.RequestHandler {
+// introspection gating and unified-auth enforcement applied. requests ends the
+// contexts of the queries of a server of its own.
+func (gs *GraphQLServer) buildGQLHandler(requests *reqctx.Server) fasthttp.RequestHandler {
 	schema := gs.Schema
 	var base fasthttp.RequestHandler
 	if schema == nil {
@@ -118,7 +121,7 @@ func (gs *GraphQLServer) buildGQLHandler() fasthttp.RequestHandler {
 				return next(ctx)
 			})
 		}
-		base = fasthttpadaptor.NewFastHTTPHandler(srv)
+		base = reqctx.Handler(srv, requests)
 	}
 	return gs.withAuth(base)
 }
@@ -174,7 +177,7 @@ func (gs *GraphQLServer) withAuth(next fasthttp.RequestHandler) fasthttp.Request
 }
 
 func (gs *GraphQLServer) Handler() func(c *fasthttp.RequestCtx) {
-	gqlHandler := gs.buildGQLHandler()
+	gqlHandler := gs.buildGQLHandler(nil)
 
 	var playHandler fasthttp.RequestHandler
 	if gs.config.EnablePlayground {
@@ -224,7 +227,8 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 	if gs.Schema == nil {
 		log.Printf("[GraphQL] No schema provided, using simple responder")
 	}
-	gqlHandler := gs.buildGQLHandler()
+	requests := reqctx.NewServer()
+	gqlHandler := gs.buildGQLHandler(requests)
 
 	var playHandler fasthttp.RequestHandler
 	if gs.config.EnablePlayground {
@@ -274,6 +278,7 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 
 	gs.mu.Lock()
 	gs.listener = ln
+	gs.requests = requests
 	gs.isRunning = true
 	gs.mu.Unlock()
 
@@ -290,20 +295,19 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 
 func (gs *GraphQLServer) Stop(ctx context.Context) error {
 	gs.mu.Lock()
-	defer gs.mu.Unlock()
-
 	if !gs.isRunning {
+		gs.mu.Unlock()
 		return nil
 	}
-
-	var err error
-	if gs.server != nil {
-		err = gs.server.ShutdownWithContext(ctx)
-	}
-	_ = gs.listener.Close()
+	server, ln, requests := gs.server, gs.listener, gs.requests
 	gs.listener = nil
-
 	gs.isRunning = false
+	gs.mu.Unlock()
+
+	requests.Close()
+	err := server.ShutdownWithContext(ctx)
+	requests.Expire()
+	_ = ln.Close()
 	log.Printf("[GraphQL] Server stopped")
 	return err
 }
