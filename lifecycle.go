@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/soheilhy/cmux"
 	"github.com/valyala/fasthttp"
 )
@@ -28,10 +29,12 @@ type lifecycle struct {
 	stop    chan struct{}
 	stopped chan struct{}
 	err     error
+	// requests holds the contexts of the requests being served.
+	requests *reqctx.Server
 }
 
 func newLifecycle() *lifecycle {
-	return &lifecycle{stop: make(chan struct{}), stopped: make(chan struct{})}
+	return &lifecycle{stop: make(chan struct{}), stopped: make(chan struct{}), requests: reqctx.NewServer()}
 }
 
 func (l *lifecycle) enter() bool {
@@ -197,7 +200,9 @@ func (a *App) drain(ctx context.Context, server *fasthttp.Server, root net.Liste
 		}
 	}()
 
+	a.life.requests.Close()
 	err := server.ShutdownWithContext(ctx)
+	a.life.requests.Expire()
 	_ = root.Close()
 
 	select {
