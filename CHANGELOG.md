@@ -8,6 +8,11 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.22.1] - 2026-12-16
+
 ### Fixed
 
 - **A request running at shutdown can finish.** `Context.Context` ended the moment
@@ -17,9 +22,6 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   that stream and connections a handler took over still end at once. A handler
   that waits on its context before it answers now holds the shutdown until then;
   `c.RequestCtx.Done()` closes when it starts.
-
-OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
-with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.22.0] - 2026-12-16
 
@@ -1267,6 +1269,7 @@ upgrade from.
   is no path to configure.
 
 [Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.22.0...HEAD
+[0.22.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.1
 [0.22.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.0
 [0.21.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.21.0
 [0.20.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.20.0
