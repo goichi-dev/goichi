@@ -8,6 +8,16 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A request running at shutdown can finish.** `Context.Context` ended the moment
+  the shutdown started, so a handler that gave it to a database, as it should,
+  answered 500 at every deploy. It now ends when the time to finish is over
+  (`ServerConfig.ShutdownTimeout`, or the context given to `App.Shutdown`). Answers
+  that stream and connections a handler took over still end at once. A handler
+  that waits on its context before it answers now holds the shutdown until then;
+  `c.RequestCtx.Done()` closes when it starts.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 

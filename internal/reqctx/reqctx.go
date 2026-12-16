@@ -20,19 +20,20 @@ var (
 	End func(c any)
 
 	serversMu sync.RWMutex
-	servers   = map[<-chan struct{}]*server{}
+	servers   = map[<-chan struct{}]*Server{}
 )
 
-// Ctx is a request's context. It ends when the server shuts down or when End
-// is called with cancel set.
+// Ctx is a request's context. It ends when End is called with cancel set, or
+// when its server says so.
 type Ctx struct {
 	mu       sync.RWMutex
 	rc       *fasthttp.RequestCtx
 	server   <-chan struct{}
+	app      *Server
 	values   []userValue
 	done     chan struct{}
 	afters   []*afterFunc
-	reg      *server
+	reg      *Server
 	canceled bool
 	detached bool
 }
@@ -45,24 +46,36 @@ type userValue struct {
 	key, value any
 }
 
-// server holds the contexts of one server that are being watched, to cancel
-// them when it shuts down. A context End left running, for an answer that
+// Server holds the contexts of one server that are being watched, to cancel
+// them when it shuts down: Close ends those of answers that stream and
+// connections a handler took over, which would not end by themselves, and
+// Expire the rest, for the requests that did not finish in time. A context End left running, for an answer that
 // streams or a connection the handler took over, is held weakly: once nothing
 // can reach it, it needs no cancelling and leaves nothing behind.
-type server struct {
+type Server struct {
 	mu       sync.Mutex
 	ctxs     map[*Ctx]struct{}
 	detached map[weak.Pointer[Ctx]]struct{}
 	closed   bool
+	expired  bool
 }
 
 type registration struct {
-	s *server
+	s *Server
 	p weak.Pointer[Ctx]
 }
 
-// New returns the context of the request rc.
-func New(rc *fasthttp.RequestCtx) *Ctx {
+// NewServer returns the Server of an app that calls Close and Expire itself.
+func NewServer() *Server {
+	return &Server{ctxs: map[*Ctx]struct{}{}, detached: map[weak.Pointer[Ctx]]struct{}{}}
+}
+
+// New returns the context of the request rc of app. Without an app it ends as
+// soon as the fasthttp server shuts down.
+func New(rc *fasthttp.RequestCtx, app *Server) *Ctx {
+	if app != nil {
+		return &Ctx{rc: rc, app: app}
+	}
 	return &Ctx{rc: rc, server: serverDone(rc)}
 }
 
@@ -121,6 +134,9 @@ func (c *Ctx) Err() error {
 		default:
 		}
 	}
+	if !c.canceled && c.app != nil && c.app.ended(c.detached) {
+		c.cancel()
+	}
 	if c.canceled {
 		return context.Canceled
 	}
@@ -162,8 +178,8 @@ func (c *Ctx) End(cancel bool) {
 		return
 	}
 	c.detached = true
-	if c.reg != nil {
-		c.reg.detach(c)
+	if c.reg != nil && !c.reg.detach(c) {
+		c.cancel()
 	}
 }
 
@@ -189,15 +205,18 @@ func (c *Ctx) cancel() {
 // watchOnce registers c with its server, to be cancelled when the server
 // shuts down, unless that is done already. c.mu is held.
 func (c *Ctx) watchOnce() {
-	if c.reg == nil && c.server != nil {
+	if c.reg == nil && (c.server != nil || c.app != nil) {
 		c.watch()
 	}
 }
 
 func (c *Ctx) watch() {
-	s := serverOf(c.server)
+	s := c.app
+	if s == nil {
+		s = serverOf(c.server)
+	}
 	s.mu.Lock()
-	if s.closed {
+	if s.expired || s.closed && c.detached {
 		s.mu.Unlock()
 		c.cancel()
 		return
@@ -205,26 +224,32 @@ func (c *Ctx) watch() {
 	s.ctxs[c] = struct{}{}
 	s.mu.Unlock()
 	c.reg = s
-	if c.detached {
-		s.detach(c)
+	if c.detached && !s.detach(c) {
+		c.cancel()
 	}
 }
 
-// detach holds c weakly from now on and drops it once nothing can reach it.
-// c.mu is held.
-func (s *server) detach(c *Ctx) {
+// detach holds c weakly from now on and drops it once nothing can reach it. It
+// returns false when the server is closed, so that c must be cancelled. c.mu is
+// held.
+func (s *Server) detach(c *Ctx) bool {
 	p := weak.Make(c)
 	s.mu.Lock()
 	delete(s.ctxs, c)
-	if !s.closed {
+	closed := s.closed
+	if !closed {
 		s.detached[p] = struct{}{}
 	}
 	s.mu.Unlock()
+	if closed {
+		return false
+	}
 	runtime.AddCleanup(c, func(r registration) { r.s.drop(r.p) }, registration{s, p})
+	return true
 }
 
 // forget drops c, which has ended. c.mu is held.
-func (s *server) forget(c *Ctx) {
+func (s *Server) forget(c *Ctx) {
 	s.mu.Lock()
 	if c.detached {
 		delete(s.detached, weak.Make(c))
@@ -234,7 +259,7 @@ func (s *server) forget(c *Ctx) {
 	s.mu.Unlock()
 }
 
-func (s *server) drop(p weak.Pointer[Ctx]) {
+func (s *Server) drop(p weak.Pointer[Ctx]) {
 	s.mu.Lock()
 	delete(s.detached, p)
 	s.mu.Unlock()
@@ -255,7 +280,7 @@ func serverDone(rc *fasthttp.RequestCtx) (done <-chan struct{}) {
 // serverOf returns the registry of the server whose done channel is done. The
 // first call for a server starts the one goroutine that cancels the server's
 // watched contexts when fasthttp closes the channel at shutdown.
-func serverOf(done <-chan struct{}) *server {
+func serverOf(done <-chan struct{}) *Server {
 	serversMu.RLock()
 	s := servers[done]
 	serversMu.RUnlock()
@@ -267,30 +292,49 @@ func serverOf(done <-chan struct{}) *server {
 	if s = servers[done]; s != nil {
 		return s
 	}
-	s = &server{ctxs: map[*Ctx]struct{}{}, detached: map[weak.Pointer[Ctx]]struct{}{}}
+	s = NewServer()
 	servers[done] = s
 	go s.shutdownOn(done)
 	return s
 }
 
-func (s *server) shutdownOn(done <-chan struct{}) {
+func (s *Server) shutdownOn(done <-chan struct{}) {
 	<-done
 	serversMu.Lock()
 	delete(servers, done)
 	serversMu.Unlock()
+	s.Expire()
+}
+
+// Close cancels the contexts End left running, now and from now on.
+func (s *Server) Close() { s.cancel(false) }
+
+// Expire cancels every context, now and from now on.
+func (s *Server) Expire() { s.cancel(true) }
+
+func (s *Server) ended(detached bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.expired || s.closed && detached
+}
+
+func (s *Server) cancel(all bool) {
 	s.mu.Lock()
 	s.closed = true
-	live := make([]*Ctx, 0, len(s.ctxs)+len(s.detached))
-	for c := range s.ctxs {
-		live = append(live, c)
-	}
+	live := make([]*Ctx, 0, len(s.detached))
 	for p := range s.detached {
 		if c := p.Value(); c != nil {
 			live = append(live, c)
 		}
 	}
-	clear(s.ctxs)
 	clear(s.detached)
+	if all {
+		s.expired = true
+		for c := range s.ctxs {
+			live = append(live, c)
+		}
+		clear(s.ctxs)
+	}
 	s.mu.Unlock()
 	for _, c := range live {
 		c.mu.Lock()

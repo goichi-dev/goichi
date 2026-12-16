@@ -116,6 +116,9 @@ type Context struct {
 	// ErrorHandler turns an error into the response; the router sets it for
 	// every request. AnswerError calls it.
 	ErrorHandler ErrorHandler
+	// Requests, when set, ends what Context returns at shutdown; the router
+	// sets it.
+	Requests *reqctx.Server
 
 	ctx     context.Context
 	base    *reqctx.Ctx
@@ -274,9 +277,10 @@ func (c *Context) SaveFile(file *multipart.FileHeader, path string) error {
 
 // Context returns the request's context, for cancellation and deadlines. It is
 // the one set by SetContext, or else one made for the request, which ends when
-// the server shuts down and when the request has been answered, except that an
-// answer that streams or a connection the handler took over keeps it until
-// shutdown.
+// the request has been answered. At shutdown a request that is running keeps it
+// until the time to finish is over; an answer that streams or a connection the
+// handler took over, which have no end of their own, keep it until shutdown
+// starts.
 // Its values are the fasthttp request's user values, and they stay those of
 // this request in a goroutine that keeps the context after the request: use
 // context.WithoutCancel to keep work going past it. Under the Timeout middleware
@@ -287,7 +291,7 @@ func (c *Context) Context() context.Context {
 		return c.ctx
 	}
 	if c.base == nil {
-		c.base = reqctx.New(c.RequestCtx)
+		c.base = reqctx.New(c.RequestCtx, c.Requests)
 	}
 	return c.base
 }

@@ -531,6 +531,12 @@ New connections are refused at once, running requests may finish until `ctx`
 ends, and then the `OnShutdown` functions run. `ServerConfig.ShutdownTimeout`
 sets the limit for a signal.
 
+`c.Context()` follows that: a query of a running request goes on and is cancelled
+only when the time is over, while an answer that streams (`SSE`) or a WebSocket,
+which would never finish, is told at once. A handler that waits for something
+before it answers, such as a long poll, can watch `c.RequestCtx.Done()` too, which
+closes as soon as the shutdown starts.
+
 ## Authentication
 
 One secret protects every protocol:
@@ -1097,8 +1103,7 @@ one `net/http` would read differently, such as a value it skips so that a later
 cookie of the same name wins, is left out. A request target `net/http` cannot
 read, such as a path with a bad percent escape, is answered 400. Route
 parameters arrive as `r.PathValue`. `r.Context()` holds the values and the deadline of
-`Context.Context` and ends with it, when the server shuts down, or when the
-handler returns. Headers set by middleware, such as the security headers, stay
+`Context.Context` and ends with it, or when the handler returns. Headers set by middleware, such as the security headers, stay
 unless the handler sets the same one. A panic is logged and answered 500, or
 closes the connection once the handler has hijacked it.
 

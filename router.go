@@ -79,6 +79,7 @@ type Router struct {
 	buildOnce sync.Once
 	fallback  *fallbackHandlers
 	answer    core.ErrorHandler
+	requests  *reqctx.Server
 }
 
 type pooledContext struct {
@@ -403,7 +404,7 @@ func (r *Router) run(pc *pooledContext, ctx *fasthttp.RequestCtx, handler Handle
 	if len(allowed) > 0 {
 		c.Set(allowLocalsKey, strings.Join(allowed, ", "))
 	}
-	c.ErrorHandler = r.answer
+	c.ErrorHandler, c.Requests = r.answer, r.requests
 	if err := handler(c); err != nil {
 		c.AnswerError(err)
 	}

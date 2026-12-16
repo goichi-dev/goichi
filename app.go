@@ -614,6 +614,7 @@ func (a *App) prepare() error {
 
 // newServer builds the fasthttp server for the main listener.
 func (a *App) newServer() *fasthttp.Server {
+	a.Router.requests = a.life.requests
 	return &fasthttp.Server{
 		Handler:               panicGuard(a.Router.HandleRequest),
 		SecureErrorLogMessage: true,
