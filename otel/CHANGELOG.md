@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `google.golang.org/grpc` moves from v1.85.1 to v1.86.0.
+
 ## [0.2.1] - 2026-12-11
 
 Requires goichi v0.16.0 or later.
