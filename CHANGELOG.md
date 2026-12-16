@@ -64,7 +64,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 ### Changed
 
 - **Dependencies updated.** `github.com/vektah/gqlparser/v2` moves from v2.5.64
-  to v2.5.65. No goichi behaviour changes.
+  to v2.5.65 and `google.golang.org/grpc` from v1.85.1 to v1.86.0. No goichi
+  behaviour changes.
 
 ### Deprecated
 
