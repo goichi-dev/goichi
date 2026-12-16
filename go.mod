@@ -13,7 +13,7 @@ require (
 	github.com/valyala/fasthttp v1.82.0
 	github.com/vektah/gqlparser/v2 v2.5.65
 	golang.org/x/sys v0.51.0
-	google.golang.org/grpc v1.85.1
+	google.golang.org/grpc v1.86.0
 )
 
 require github.com/coder/websocket v1.8.16 // indirect
