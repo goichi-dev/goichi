@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"slices"
 	"strings"
@@ -76,8 +77,11 @@ type Config struct {
 	// allows only a few certificates for the same names each week. The
 	// directory is created with mode 0700 and its files written 0600.
 	CacheDir string
-	// Email is passed to the CA, which writes to it about the account, such as
-	// a certificate that is about to expire. Optional.
+	// Email is the contact address of the account at the CA, such as
+	// "ops@example.com". Optional. It is sent once, when the account is created:
+	// changing it later changes nothing while CacheDir keeps the account key.
+	// Do not count on mail about certificates that expire; Let's Encrypt no
+	// longer sends it.
 	Email string
 	// AcceptTOS states that you accept the terms of service of the CA. Required:
 	// New refuses to start without it.
@@ -85,15 +89,14 @@ type Config struct {
 	// DirectoryURL is the ACME directory of the CA, an https URL. Empty means
 	// LetsEncrypt.
 	DirectoryURL string
-	// RenewBefore is how long before expiry a certificate is renewed. Zero
-	// means 30 days.
-	RenewBefore time.Duration
 	// HTTPClient talks to the CA. Nil means a client of the net/http package
 	// defaults; set one to trust the private root of a CA such as step-ca.
 	HTTPClient *http.Client
 }
 
-// Manager gets, caches and renews the certificates of one Config.
+// Manager gets, caches and renews the certificates of one Config. A certificate
+// is renewed when a third of its lifetime is left, at most 30 days before it
+// expires.
 type Manager struct {
 	m     *autocert.Manager
 	hosts map[string]*host
@@ -128,8 +131,10 @@ func New(cfg Config) (*Manager, error) {
 	if len(cfg.Hosts) == 0 {
 		return nil, errors.New("autotls: Hosts is required: list the names to get certificates for")
 	}
-	if cfg.RenewBefore < 0 {
-		return nil, errors.New("autotls: RenewBefore cannot be negative")
+	if cfg.Email != "" {
+		if a, err := mail.ParseAddress(cfg.Email); err != nil || a.Address != cfg.Email {
+			return nil, errors.New("autotls: Email must be a plain address such as ops@example.com")
+		}
 	}
 	hosts := make(map[string]*host, len(cfg.Hosts))
 	names := make([]string, 0, len(cfg.Hosts))
@@ -151,12 +156,11 @@ func New(cfg Config) (*Manager, error) {
 		return nil, errors.New("autotls: DirectoryURL must be an https URL")
 	}
 	m := &autocert.Manager{
-		Prompt:      autocert.AcceptTOS,
-		Cache:       autocert.DirCache(cfg.CacheDir),
-		HostPolicy:  autocert.HostWhitelist(names...),
-		RenewBefore: cfg.RenewBefore,
-		Email:       cfg.Email,
-		Client:      &acme.Client{DirectoryURL: dir, HTTPClient: cfg.HTTPClient},
+		Prompt:     autocert.AcceptTOS,
+		Cache:      autocert.DirCache(cfg.CacheDir),
+		HostPolicy: autocert.HostWhitelist(names...),
+		Email:      cfg.Email,
+		Client:     &acme.Client{DirectoryURL: dir, HTTPClient: cfg.HTTPClient},
 	}
 	return &Manager{m: m, hosts: hosts}, nil
 }

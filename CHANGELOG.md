@@ -54,7 +54,7 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   lists it. `Multiprocess` is refused with such an ACME configuration.
 - Module `github.com/goichi-dev/goichi/autotls`: certificates from Let's Encrypt
   or another ACME CA, obtained on the first handshake or with `Obtain` and
-  renewed before they expire, over TLS-ALPN-01 on the main port or HTTP-01
+  renewed when a third of their lifetime is left (at most 30 days), over TLS-ALPN-01 on the main port or HTTP-01
   with `ListenHTTP`. Only the names in `Hosts` are requested; one request per
   name runs at a time, handshakes wait for it at most 20 seconds, and a failed
   request backs off from a minute up to an hour. Certificates are ECDSA P-256,
