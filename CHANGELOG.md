@@ -22,6 +22,13 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   that stream and connections a handler took over still end at once. A handler
   that waits on its context before it answers now holds the shutdown until then;
   `c.RequestCtx.Done()` closes when it starts.
+- **GraphQL and Connect requests running at shutdown can finish too.** Resolvers and
+  Connect handlers were cancelled as the shutdown started, on the shared port and
+  for GraphQL on its own; a GraphQL client got `200` with `null`. A Connect server on
+  its own port did the opposite and left calls running after the time was over; it
+  now cancels them.
+- Stopping the GraphQL or Connect server no longer makes a request that arrives
+  meanwhile wait for the whole shutdown.
 
 ## [0.22.0] - 2026-12-16
 
@@ -1268,7 +1275,7 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.22.1...HEAD
 [0.22.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.1
 [0.22.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.0
 [0.21.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.21.0

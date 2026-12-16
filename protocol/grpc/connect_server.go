@@ -21,6 +21,8 @@ type ConnectServer struct {
 	listener  net.Listener
 	mux       *http.ServeMux
 	server    *http.Server
+	// endCalls ends the context of every call being served.
+	endCalls context.CancelFunc
 
 	authVerify middleware.TokenVerifier
 	authLookup string
@@ -108,17 +110,20 @@ func (cs *ConnectServer) Start(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(cs.config.Address, strconv.Itoa(cs.config.Port))
+	calls, endCalls := context.WithCancel(context.Background())
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           cs.authMiddleware(cs.mux),
 		ReadHeaderTimeout: netutil.FirstBytes,
 		IdleTimeout:       120 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return calls },
 	}
-	cs.server = server
+	cs.server, cs.endCalls = server, endCalls
 
 	ln, err := netutil.Open(cs.listener, addr, cs.config.TLSCertFile, cs.config.TLSKeyFile)
 	if err != nil {
 		cs.mu.Unlock()
+		endCalls()
 		return fmt.Errorf("connect: %w", err)
 	}
 	cs.listener = ln
@@ -138,16 +143,21 @@ func (cs *ConnectServer) Start(ctx context.Context) error {
 
 func (cs *ConnectServer) Stop(ctx context.Context) error {
 	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
 	if !cs.isRunning {
+		cs.mu.Unlock()
 		return nil
 	}
-
+	server, ln, endCalls := cs.server, cs.listener, cs.endCalls
 	cs.isRunning = false
-	err := cs.server.Shutdown(ctx)
-	_ = cs.listener.Close()
 	cs.listener = nil
+	cs.mu.Unlock()
+
+	err := server.Shutdown(ctx)
+	endCalls()
+	if err != nil {
+		_ = server.Close()
+	}
+	_ = ln.Close()
 	return err
 }
 
