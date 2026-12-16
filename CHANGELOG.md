@@ -65,12 +65,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - **Dependencies updated.** `github.com/vektah/gqlparser/v2` moves from v2.5.64
   to v2.5.65. No goichi behaviour changes.
+
 ### Deprecated
 
 - `utils.UUID4` to `utils.UUID8`: Go 1.27 has a `uuid` package. Use `uuid.NewV4`,
   or `uuid.NewV7` for keys that sort by time. `UUID5` and `UUID6` were never the
   versions their names say. They go away in a later release.
-
 
 ## [0.21.0] - 2026-12-14
 
