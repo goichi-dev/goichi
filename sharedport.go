@@ -47,10 +47,29 @@ func (a *App) mainTLS() (*tls.Config, error) {
 	if cfg.TLSConfig == nil {
 		return netutil.LoadTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
 	}
-	conf := cfg.TLSConfig.Clone()
+	conf := floorTLS(cfg.TLSConfig)
+	if get := conf.GetConfigForClient; get != nil {
+		conf.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			c, err := get(hello)
+			if c == nil || err != nil {
+				return c, err
+			}
+			c = floorTLS(c)
+			c.NextProtos = conf.NextProtos
+			c.GetConfigForClient = nil
+			return c, nil
+		}
+	}
+	return conf, nil
+}
+
+// floorTLS returns a copy of c that accepts TLS 1.2 at the lowest and offers
+// HTTP/1.1, plus the ACME challenge protocol when c listed it.
+func floorTLS(c *tls.Config) *tls.Config {
+	conf := c.Clone()
 	conf.MinVersion = max(conf.MinVersion, tls.VersionTLS12)
 	conf.NextProtos = append([]string{"http/1.1"}, acmeProtos(conf.NextProtos)...)
-	return conf, nil
+	return conf
 }
 
 // acmeProtos keeps the ACME TLS-ALPN-01 protocol from protos, which a

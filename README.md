@@ -30,6 +30,9 @@ whichever protocol the caller speaks.
 - **Unified JWT auth** — configure a signing secret or an identity provider's public key once and every protocol enforces it. Built on `github.com/golang-jwt/jwt/v5`, pinned to the algorithms of the configured key and requiring an expiry.
 - **Safe uploads** — random names, type judged from content, size enforced on the bytes read, never written outside the directory.
 - **Publish and subscribe** — messages by topic for WebSocket and SSE clients, across every instance of the app through Redis; a slow subscriber is cut off instead of holding up the rest.
+- **Automatic HTTPS** — certificates from Let's Encrypt, obtained and renewed by the `autotls` module; only your own names are ever sent to the CA, and a broken setup backs off instead of spending its rate limits.
+- **Retries and webhooks** — an `Idempotency-Key` request runs once and its retries get the same answer; webhook signatures checked for Standard Webhooks, GitHub, Stripe, Slack and LINE.
+- **Many instances, one app** — rate limits, sessions, cached responses, idempotency keys and pub/sub can live in Redis, so every instance behind a balancer behaves as one, and each documents what it does while Redis is down.
 - **Server-side sessions** — lazy creation, server-made 256-bit IDs that cannot be planted, ID rotation on login, idle and absolute timeouts.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
@@ -503,9 +506,11 @@ failed request the next waits from a minute, doubling up to an hour. `CacheDir`
 is required, since every restart without it would ask the CA again. `Obtain` gets
 the certificates at startup instead of on the first handshake; start it right
 before `Listen`, as above, so the CA can reach port 443. Try new settings against
-`autotls.LetsEncryptStaging` first, whose limits are far higher.
+`autotls.LetsEncryptStaging` first, whose limits are far higher. Certificates
+are ECDSA P-256; clients that support only RSA cannot connect.
 
-goichi serves a copy of `TLSConfig` that accepts TLS 1.2 at the lowest. Run one
+goichi serves a copy of `TLSConfig` that accepts TLS 1.2 at the lowest, also
+for what its `GetConfigForClient` returns. Run one
 process per `CacheDir`: `Multiprocess` is refused with a configuration from an
 ACME manager, since each child would request and renew the certificates itself.
 
