@@ -162,8 +162,12 @@ type DocsConfig struct {
 	Security    openapi.SecurityScheme
 	Filter      func(*RouteInfo) bool
 
+	// Version is the version of the API shown in the document. Empty takes the
+	// version of the module the program was built from, as go build stamps it,
+	// or 1.0.0 when there is none, as under go run.
+	Version string
 	// Spec is an existing Swagger 2.0 or OpenAPI 3 document in JSON, such as the
-	// swagger.json swag writes. The page shows it as it is, so Title, Desc,
+	// swagger.json swag writes. The page shows it as it is, so Title, Desc, Version,
 	// Security and Filter have no effect. Anything else panics at startup.
 	Spec []byte
 	// Auto builds the document as OpenAPI 3.1 from the routes added with Get,
@@ -829,7 +833,7 @@ func (a *App) autoSchema(config DocsConfig) ([]byte, error) {
 	if security == openapi.SecurityNone {
 		security = a.Config.Security
 	}
-	return autodoc.Build(autodoc.Options{Title: config.Title, Desc: config.Desc, Security: string(security), ErrorBody: errorBody}, routes)
+	return autodoc.Build(autodoc.Options{Title: config.Title, Desc: config.Desc, Version: docsVersion(config.Version), Security: string(security), ErrorBody: errorBody}, routes)
 }
 
 func (a *App) generateSchema(config DocsConfig) string {
@@ -863,5 +867,20 @@ func (a *App) generateSchema(config DocsConfig) string {
 	if security == openapi.SecurityNone {
 		security = a.Config.Security
 	}
-	return openapi.GenerateSchema(config.Title, config.Desc, raw, security)
+	spec := openapi.GenerateSchema(config.Title, config.Desc, raw, security)
+	if v := docsVersion(config.Version); v != "1.0.0" {
+		quoted, _ := json.Marshal(v)
+		spec = strings.Replace(spec, `,"version":"1.0.0"},`, `,"version":`+string(quoted)+`},`, 1)
+	}
+	return spec
+}
+
+func docsVersion(v string) string {
+	if v != "" {
+		return v
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "1.0.0"
 }

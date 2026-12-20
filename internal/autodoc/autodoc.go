@@ -77,6 +77,7 @@ type Route struct {
 type Options struct {
 	Title     string
 	Desc      string
+	Version   string
 	Security  string
 	ErrorBody bool
 }
@@ -178,7 +179,7 @@ func Build(opts Options, routes []Route) ([]byte, error) {
 	if opts.Desc != "" {
 		info = append(info, kv{"description", opts.Desc})
 	}
-	info = append(info, kv{"version", "1.0.0"})
+	info = append(info, kv{"version", opts.Version})
 	doc := obj{{"openapi", "3.1.0"}, {"info", info}, {"paths", paths}}
 	var components obj
 	if len(g.order) > 0 {
