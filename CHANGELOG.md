@@ -8,6 +8,22 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Security
+
+- **fasthttp v1.83.0.** Its security fixes reach goichi:
+  - A request's trailers no longer stand in for its headers. A client could send a
+    header that a proxy in front of goichi had removed, such as one used for
+    authentication or the client's address, as a trailer, and middleware read it as
+    if the proxy had passed it.
+  - `WrapHTTP`, GraphQL and Connect no longer hand handlers request strings in
+    buffers fasthttp reuses, which a net/http HTTP/2 client could keep and leak
+    between requests.
+  - Malformed header lines no longer appear in the error log.
+
+  Since the same release, a net/http handler under `WrapHTTP` gets a context that
+  wraps the `RequestCtx`: read it with
+  `r.Context().Value(fasthttpadaptor.RequestCtxKey)` instead of a type assertion.
+
 ### Fixed
 
 - **A streamed answer or a hijacked connection is told of a shutdown again.** Their
