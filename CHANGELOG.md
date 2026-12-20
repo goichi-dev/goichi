@@ -28,6 +28,14 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   Since the same release, a net/http handler under `WrapHTTP` gets a context that
   wraps the `RequestCtx`: read it with
   `r.Context().Value(fasthttpadaptor.RequestCtxKey)` instead of a type assertion.
+- **`Bind` filled header, query and param fields from a JSON body.** A field
+  tagged `header`, `query` or `param` and without a `json` tag took a body key of
+  the same name, in any letter case, whenever the request did not carry that
+  header or parameter. A client could so set `UserID string \`header:"X-User-ID"\``
+  to any value on a request that a proxy in front of goichi had left without
+  the header. Such a field now takes its value only from where its tag says, or
+  keeps the value it had before `Bind`. A field that should also be read from the
+  body needs a `json` tag.
 
 ### Fixed
 
