@@ -81,9 +81,9 @@ func (t typedRoute) record(r *Route) *Route {
 // body, a Reply with its own status, and anything else as JSON with status 200.
 // An error from Bind or h is answered as if a plain handler had returned it:
 // return an *HTTPError for a status and message of your own, such as 404. When
-// the error is nil, Out is always the answer and replaces any status or body h
-// set through the Context, so a Context helper such as NotFound still ends in
-// Out with its status; write the answer yourself in a plain handler.
+// the error is nil, Out is the answer, unless h already answered with a status
+// of 400 or more through the Context, such as with NotFound: that answer stands
+// and Out is dropped.
 func Get[In, Out any](r Registrar, path string, h func(*Context, In) (Out, error), m ...Middleware) *Route {
 	t := newTypedRoute("GET", path, h)
 	return t.record(r.GET(path, t.handler, m...))
@@ -192,6 +192,9 @@ func outKindOf(t reflect.Type) outKind {
 }
 
 func writeOut[T any](c *Context, status int, kind outKind, v T) error {
+	if c.RequestCtx.Response.StatusCode() >= 400 {
+		return nil
+	}
 	switch kind {
 	case outText:
 		c.RequestCtx.SetStatusCode(status)

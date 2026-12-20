@@ -84,8 +84,9 @@ type ErrorHandler func(c *Context, err error) error
 
 // HTTPError is an error answered with a status of its own. Returned from a
 // handler, alone or wrapped, the router answers Status with a JSON body
-// {"error": Message}, or the status text when Message is empty. A Status
-// outside 400-599 is answered as any other error: 500 without the message.
+// {"error": Message}, or the status text in lower case when Message is empty,
+// and logs a Status of 500 or more. A Status outside 400-599 is answered as any
+// other error: 500 without the message.
 type HTTPError struct {
 	Status  int
 	Message string

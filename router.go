@@ -427,12 +427,15 @@ func (r *Router) handleError(c *Context, err error) {
 	// Never leak the raw error to clients; log it server-side and return a
 	// generic message (goichi's own validation errors are safe to show).
 	if he, ok := errors.AsType[*core.HTTPError](err); ok && he != nil && he.Status >= 400 && he.Status <= 599 {
-		ctx.SetStatusCode(he.Status)
-		if he.Message != "" {
-			_ = core.WriteJSONError(ctx, he.Message)
-		} else {
-			_ = core.WriteJSONError(ctx, fasthttp.StatusMessage(he.Status))
+		if he.Status >= 500 {
+			log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
 		}
+		ctx.SetStatusCode(he.Status)
+		msg := he.Message
+		if msg == "" {
+			msg = statusText(he.Status)
+		}
+		_ = core.WriteJSONError(ctx, msg)
 		return
 	}
 	if ve, ok := errors.AsType[*core.ValidationError](err); ok {
@@ -456,6 +459,13 @@ func (r *Router) handleError(c *Context, err error) {
 	log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
 	ctx.SetStatusCode(core.StatusInternalServerError)
 	_ = core.WriteJSONError(ctx, "internal server error")
+}
+
+func statusText(status int) string {
+	if t := fasthttp.StatusMessage(status); t != "Unknown Status Code" {
+		return strings.ToLower(t)
+	}
+	return "error"
 }
 
 func appendIfMissing(list []string, s string) []string {
