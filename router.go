@@ -426,6 +426,15 @@ func (r *Router) handleError(c *Context, err error) {
 	ctx := c.RequestCtx
 	// Never leak the raw error to clients; log it server-side and return a
 	// generic message (goichi's own validation errors are safe to show).
+	if he, ok := errors.AsType[*core.HTTPError](err); ok && he != nil && he.Status >= 400 && he.Status <= 599 {
+		ctx.SetStatusCode(he.Status)
+		if he.Message != "" {
+			_ = core.WriteJSONError(ctx, he.Message)
+		} else {
+			_ = core.WriteJSONError(ctx, fasthttp.StatusMessage(he.Status))
+		}
+		return
+	}
 	if ve, ok := errors.AsType[*core.ValidationError](err); ok {
 		ctx.SetStatusCode(core.StatusUnprocessableEntity)
 		if ve.Err != nil {

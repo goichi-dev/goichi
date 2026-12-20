@@ -8,6 +8,7 @@ import (
 	"github.com/goichi-dev/goichi/utils"
 	"github.com/valyala/fasthttp"
 	"mime/multipart"
+	"strconv"
 )
 
 const (
@@ -80,6 +81,25 @@ type Handler func(c *Context) error
 
 // ErrorHandler turns an error returned by a Handler into a response.
 type ErrorHandler func(c *Context, err error) error
+
+// HTTPError is an error answered with a status of its own. Returned from a
+// handler, alone or wrapped, the router answers Status with a JSON body
+// {"error": Message}, or the status text when Message is empty. A Status
+// outside 400-599 is answered as any other error: 500 without the message.
+type HTTPError struct {
+	Status  int
+	Message string
+}
+
+func (e *HTTPError) Error() string {
+	if e == nil {
+		return "http error"
+	}
+	if e.Message == "" {
+		return "http " + strconv.Itoa(e.Status)
+	}
+	return "http " + strconv.Itoa(e.Status) + ": " + e.Message
+}
 
 // Middleware wraps a Handler to run code before and after it.
 type Middleware func(Handler) Handler

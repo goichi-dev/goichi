@@ -79,9 +79,11 @@ func (t typedRoute) record(r *Route) *Route {
 // fields such as struct{}. Out is the answer: a string is sent as text/plain, a
 // []byte as application/octet-stream, a struct without fields as 204 with no
 // body, a Reply with its own status, and anything else as JSON with status 200.
-// Out replaces any status or body h set through the Context; write the answer
-// yourself in a plain handler. An error from Bind or h is answered as if a
-// plain handler had returned it.
+// An error from Bind or h is answered as if a plain handler had returned it:
+// return an *HTTPError for a status and message of your own, such as 404. When
+// the error is nil, Out is always the answer and replaces any status or body h
+// set through the Context, so a Context helper such as NotFound still ends in
+// Out with its status; write the answer yourself in a plain handler.
 func Get[In, Out any](r Registrar, path string, h func(*Context, In) (Out, error), m ...Middleware) *Route {
 	t := newTypedRoute("GET", path, h)
 	return t.record(r.GET(path, t.handler, m...))
