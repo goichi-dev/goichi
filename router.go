@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -116,6 +117,8 @@ type RouteInfo struct {
 	NoAuth        bool
 	HideDoc       bool
 	ContentType   string
+
+	in, out reflect.Type
 }
 
 // NewRouter returns a Router. See Router.StrictSlash and Router.CaseSensitive
