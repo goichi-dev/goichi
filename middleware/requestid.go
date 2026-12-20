@@ -1,8 +1,8 @@
 package middleware
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"uuid"
+
 	"github.com/goichi-dev/goichi/core"
 )
 
@@ -11,7 +11,7 @@ const maxRequestIDLen = 128
 // RequestID gives every request an X-Request-ID, on the request and on the
 // response. An incoming X-Request-ID is kept only when it is at most 128
 // characters of letters, digits and "-_.:"; anything else is replaced with a
-// new random ID, so the header cannot carry arbitrary text into logs.
+// new UUIDv7, so the header cannot carry arbitrary text into logs.
 func RequestID() core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
@@ -29,12 +29,7 @@ func RequestID() core.Middleware {
 }
 
 func newRequestID() string {
-	b := make([]byte, 16)
-	_, err := rand.Read(b)
-	if err != nil {
-		return "00000000000000000000000000000000"
-	}
-	return hex.EncodeToString(b)
+	return uuid.NewV7().String()
 }
 
 func validRequestID(id string) bool {

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Go 1.27.5 or later is required.
 - `google.golang.org/grpc` moves from v1.85.1 to v1.86.0.
 
 ## [0.2.1] - 2026-12-11

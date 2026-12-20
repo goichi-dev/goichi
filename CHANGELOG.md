@@ -24,6 +24,20 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   wraps the `RequestCtx`: read it with
   `r.Context().Value(fasthttpadaptor.RequestCtxKey)` instead of a type assertion.
 
+### Changed
+
+- **Go 1.27.5 or later is required.** Go 1.26 is no longer supported, and every
+  module of goichi says `go 1.27.5` in its `go.mod`.
+- The X-Request-ID that `RequestID` makes is now a UUIDv7 from Go's `uuid`
+  package, such as `01a293e0-8bee-7f4e-a1ca-385c353362e6`. It starts with the
+  time, so IDs sort in the order they were made. It was 32 random hex digits. An
+  incoming X-Request-ID is kept by the same rule as before.
+
+### Removed
+
+- `utils.UUID4` to `utils.UUID8`, deprecated since v0.22.0. Use `uuid.NewV4` of
+  Go's `uuid` package, or `uuid.NewV7` for IDs that sort by time.
+
 ### Fixed
 
 - **A streamed answer or a hijacked connection is told of a shutdown again.** Their

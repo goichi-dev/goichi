@@ -1,6 +1,6 @@
 module github.com/goichi-dev/goichi/middleware/rediscache
 
-go 1.26.0
+go 1.27.5
 
 require github.com/redis/go-redis/v9 v9.24.1
 

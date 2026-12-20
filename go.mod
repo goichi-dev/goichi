@@ -1,6 +1,6 @@
 module github.com/goichi-dev/goichi
 
-go 1.26.0
+go 1.27.5
 
 require (
 	github.com/99designs/gqlgen v0.17.98
@@ -16,10 +16,9 @@ require (
 	google.golang.org/grpc v1.86.0
 )
 
-require github.com/coder/websocket v1.8.16 // indirect
-
 require (
 	github.com/agnivade/levenshtein v1.2.2 // indirect
+	github.com/coder/websocket v1.8.16 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 // indirect
