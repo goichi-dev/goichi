@@ -130,11 +130,12 @@ app.POST("/orders", func(c *goichi.Context) error {
 ```
 
 The rules are `required`, `omitempty`, `email`, `numeric`, `alpha`, `alphanum`,
-`url` (http and https only), `uuid`, `min`, `max`, `len`, `gt`, `gte`, `lt`,
-`lte` and `oneof`. `min`, `max` and `len` count characters on strings, so
-`min=3` accepts a three-letter Thai name, and items on slices. Nested structs and
-slices of structs are checked too. A rule goichi does not know panics on the
-first use of the type, so a typo such as `requried` cannot switch a check off.
+`url` (http and https only, no control characters), `uuid`, `min`, `max`, `len`,
+`gt`, `gte`, `lt`, `lte` and `oneof`. `min`, `max` and `len` count characters on
+strings, so `min=3` accepts a three-letter Thai name, and items on slices.
+Nested structs and slices of structs are checked too. A rule goichi does not
+know panics on the first use of the type, so a typo such as `requried` cannot
+switch a check off.
 
 For an upload, give the struct a `*multipart.FileHeader` (or a slice of them)
 tagged `form`:
@@ -533,9 +534,10 @@ sets the limit for a signal.
 
 `c.Context()` follows that: a query of a running request goes on and is cancelled
 only when the time is over, while an answer that streams (`SSE`) or a WebSocket,
-which would never finish, is told at once. A handler that waits for something
-before it answers, such as a long poll, can watch `c.RequestCtx.Done()` too, which
-closes as soon as the shutdown starts.
+which would never finish, is told at once. Outside a shutdown, such an answer's
+context ends when the stream is written or the WebSocket handler returns. A
+handler that waits for something before it answers, such as a long poll, can
+watch `c.RequestCtx.Done()` too, which closes as soon as the shutdown starts.
 
 ## Authentication
 

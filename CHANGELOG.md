@@ -8,6 +8,17 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A streamed answer or a hijacked connection is told of a shutdown again.** Their
+  `Context.Context` was held weakly, so once a garbage collection found nothing but a
+  goroutine waiting on its `Done` channel, the shutdown no longer ended it: the
+  stream ran on until its own end and held the shutdown for its whole time. The
+  context now ends when the stream is written or the connection's handler returns,
+  or at shutdown, whichever is first.
+- The `url` validation rule refused control characters only before the `#`: a
+  fragment could hold a line break or a DEL. It now refuses them anywhere.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
