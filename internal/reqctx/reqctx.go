@@ -6,10 +6,8 @@ package reqctx
 
 import (
 	"context"
-	"runtime"
 	"sync"
 	"time"
-	"weak"
 
 	"github.com/valyala/fasthttp"
 )
@@ -49,25 +47,35 @@ type userValue struct {
 // Server holds the contexts of one server that are being watched, to cancel
 // them when it shuts down: Close ends those of answers that stream and
 // connections a handler took over, which would not end by themselves, and
-// Expire the rest, for the requests that did not finish in time. A context End left running, for an answer that
-// streams or a connection the handler took over, is held weakly: once nothing
-// can reach it, it needs no cancelling and leaves nothing behind.
+// Expire the rest, for the requests that did not finish in time. A context End
+// left running, for an answer that streams or a connection the handler took
+// over, ends when fasthttp is done with the request, so it is held until then.
 type Server struct {
 	mu       sync.Mutex
 	ctxs     map[*Ctx]struct{}
-	detached map[weak.Pointer[Ctx]]struct{}
+	detached map[*Ctx]struct{}
 	closed   bool
 	expired  bool
 }
 
-type registration struct {
-	s *Server
-	p weak.Pointer[Ctx]
+type endKey struct{}
+
+// ender ends a context End left running once fasthttp is done with its
+// request: fasthttp closes the user values that are an io.Closer then, after
+// the streamed body was written or the handler of a hijacked connection
+// returned.
+type ender struct{ c *Ctx }
+
+func (e ender) Close() error {
+	e.c.mu.Lock()
+	e.c.cancel()
+	e.c.mu.Unlock()
+	return nil
 }
 
 // NewServer returns the Server of an app that calls Close and Expire itself.
 func NewServer() *Server {
-	return &Server{ctxs: map[*Ctx]struct{}{}, detached: map[weak.Pointer[Ctx]]struct{}{}}
+	return &Server{ctxs: map[*Ctx]struct{}{}, detached: map[*Ctx]struct{}{}}
 }
 
 // New returns the context of the request rc of app. Without an app it ends as
@@ -163,7 +171,8 @@ func (c *Ctx) Value(key any) any {
 func (c *Ctx) String() string { return "goichi request context" }
 
 // End copies the request's user values and stops reading the request, which
-// fasthttp may reuse from now on. With cancel the context also ends.
+// fasthttp may reuse from now on. With cancel the context also ends; without,
+// it ends when fasthttp is done with the request.
 func (c *Ctx) End(cancel bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -171,6 +180,9 @@ func (c *Ctx) End(cancel bool) {
 		c.rc.VisitUserValuesAll(func(k, v any) {
 			c.values = append(c.values, userValue{k, v})
 		})
+		if !cancel {
+			c.rc.SetUserValue(endKey{}, ender{c})
+		}
 		c.rc = nil
 	}
 	if cancel {
@@ -229,39 +241,24 @@ func (c *Ctx) watch() {
 	}
 }
 
-// detach holds c weakly from now on and drops it once nothing can reach it. It
-// returns false when the server is closed, so that c must be cancelled. c.mu is
-// held.
+// detach moves c among the contexts Close ends. It returns false when the
+// server is closed, so that c must be cancelled. c.mu is held.
 func (s *Server) detach(c *Ctx) bool {
-	p := weak.Make(c)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.ctxs, c)
-	closed := s.closed
-	if !closed {
-		s.detached[p] = struct{}{}
-	}
-	s.mu.Unlock()
-	if closed {
+	if s.closed {
 		return false
 	}
-	runtime.AddCleanup(c, func(r registration) { r.s.drop(r.p) }, registration{s, p})
+	s.detached[c] = struct{}{}
 	return true
 }
 
 // forget drops c, which has ended. c.mu is held.
 func (s *Server) forget(c *Ctx) {
 	s.mu.Lock()
-	if c.detached {
-		delete(s.detached, weak.Make(c))
-	} else {
-		delete(s.ctxs, c)
-	}
-	s.mu.Unlock()
-}
-
-func (s *Server) drop(p weak.Pointer[Ctx]) {
-	s.mu.Lock()
-	delete(s.detached, p)
+	delete(s.ctxs, c)
+	delete(s.detached, c)
 	s.mu.Unlock()
 }
 
@@ -322,10 +319,8 @@ func (s *Server) cancel(all bool) {
 	s.mu.Lock()
 	s.closed = true
 	live := make([]*Ctx, 0, len(s.detached))
-	for p := range s.detached {
-		if c := p.Value(); c != nil {
-			live = append(live, c)
-		}
+	for c := range s.detached {
+		live = append(live, c)
 	}
 	clear(s.detached)
 	if all {

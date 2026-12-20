@@ -279,8 +279,8 @@ func (c *Context) SaveFile(file *multipart.FileHeader, path string) error {
 // the one set by SetContext, or else one made for the request, which ends when
 // the request has been answered. At shutdown a request that is running keeps it
 // until the time to finish is over; an answer that streams or a connection the
-// handler took over, which have no end of their own, keep it until shutdown
-// starts.
+// handler took over keep it until the stream is written or the connection's
+// handler returns, and no longer than until shutdown starts.
 // Its values are the fasthttp request's user values, and they stay those of
 // this request in a goroutine that keeps the context after the request: use
 // context.WithoutCancel to keep work going past it. Under the Timeout middleware
