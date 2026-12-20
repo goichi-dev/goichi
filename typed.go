@@ -136,13 +136,7 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 		panic(fmt.Sprintf("goichi: %s %s: the output %s cannot be sent", method, path, bodyT))
 	}
 	kind := outKindOf(bodyT)
-	status := core.StatusOK
-	switch {
-	case kind == outEmpty:
-		status = core.StatusNoContent
-	case method == "POST":
-		status = core.StatusCreated
-	}
+	status := defaultStatus(method, kind)
 
 	t := typedRoute{in: inT, out: outT}
 	if isReply {
@@ -177,6 +171,16 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 func isReplyType(t reflect.Type) bool {
 	return t.Kind() == reflect.Struct && t.PkgPath() == replyPkg &&
 		strings.HasPrefix(t.Name(), "Reply[") && t.Implements(replierType)
+}
+
+func defaultStatus(method string, kind outKind) int {
+	switch {
+	case kind == outEmpty:
+		return core.StatusNoContent
+	case method == "POST":
+		return core.StatusCreated
+	}
+	return core.StatusOK
 }
 
 func outKindOf(t reflect.Type) outKind {
