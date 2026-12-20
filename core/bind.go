@@ -9,11 +9,14 @@ import (
 	"mime/multipart"
 	"reflect"
 	"strconv"
+	"sync"
+	"unsafe"
 )
 
 var (
 	fileHeaderType  = reflect.TypeFor[*multipart.FileHeader]()
 	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
+	sourceFields    sync.Map
 )
 
 // BindError reports a request Bind could not read: a malformed body, or a
@@ -65,7 +68,9 @@ func (f *formValues) files(key string) []*multipart.FileHeader {
 // Bind fills v from the request. The body is read according to its
 // Content-Type: application/x-www-form-urlencoded and multipart/form-data fill
 // the fields tagged form, and any other non-empty body is decoded as JSON. Then
-// the fields tagged query, param or header are filled.
+// the fields tagged query, param or header are filled. Such a field without a
+// json tag is never filled from the body, so a client cannot supply in the body
+// a header or query parameter the request did not carry.
 //
 // A slice field takes every value of a repeated form field, query parameter or
 // header, and a pointer field is allocated only when its value is present. A
@@ -109,9 +114,11 @@ func (c *Context) Bind(v any) error {
 		if c.Codec != nil && c.Codec.Unmarshal != nil {
 			unmarshal = c.Codec.Unmarshal
 		}
+		keep := keepSourceFields(rv)
 		if err := unmarshal(body, v); err != nil {
 			return &BindError{Err: fmt.Errorf("invalid JSON: %w", err)}
 		}
+		restoreSourceFields(rv, keep)
 	}
 
 	if err := c.bindRecursive(rv, form); err != nil {
@@ -135,6 +142,101 @@ func (c *Context) Bind(v any) error {
 		return err
 	}
 	return &ValidationError{Err: err}
+}
+
+// sourceFieldsOf lists the fields of t, embedded structs included, that are
+// tagged query, param or header and have no json tag: they take their value
+// only from where their tag says, never from a JSON body.
+func sourceFieldsOf(t reflect.Type) [][]int {
+	if v, ok := sourceFields.Load(t); ok {
+		return v.([][]int)
+	}
+	var list [][]int
+	seen := map[reflect.Type]bool{}
+	var walk func(t reflect.Type, prefix []int)
+	walk = func(t reflect.Type, prefix []int) {
+		if seen[t] {
+			return
+		}
+		seen[t] = true
+		defer delete(seen, t)
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			index := append(append([]int(nil), prefix...), i)
+			if f.Anonymous {
+				ft := f.Type
+				if ft.Kind() == reflect.Pointer {
+					ft = ft.Elem()
+				}
+				if ft.Kind() == reflect.Struct {
+					walk(ft, index)
+					continue
+				}
+			}
+			if !f.IsExported() {
+				continue
+			}
+			if _, ok := f.Tag.Lookup("json"); ok {
+				continue
+			}
+			if f.Tag.Get("query") != "" || f.Tag.Get("param") != "" || f.Tag.Get("header") != "" {
+				list = append(list, index)
+			}
+		}
+	}
+	walk(t, nil)
+	v, _ := sourceFields.LoadOrStore(t, list)
+	return v.([][]int)
+}
+
+// keepSourceFields copies the fields sourceFieldsOf lists before a JSON body is
+// decoded into rv, so that restoreSourceFields can undo what the body set.
+func keepSourceFields(rv reflect.Value) []reflect.Value {
+	fields := sourceFieldsOf(rv.Type())
+	if len(fields) == 0 {
+		return nil
+	}
+	kept := make([]reflect.Value, len(fields))
+	for i, index := range fields {
+		f, err := rv.FieldByIndexErr(index)
+		if err != nil {
+			continue
+		}
+		f = settable(f)
+		kept[i] = reflect.New(f.Type()).Elem()
+		kept[i].Set(f)
+	}
+	return kept
+}
+
+// restoreSourceFields puts back what keepSourceFields copied, and zeroes such a
+// field in an embedded struct the body's decoding allocated.
+func restoreSourceFields(rv reflect.Value, kept []reflect.Value) {
+	for i, index := range sourceFieldsOf(rv.Type()) {
+		if i >= len(kept) {
+			return
+		}
+		f, err := rv.FieldByIndexErr(index)
+		if err != nil {
+			continue
+		}
+		f = settable(f)
+		if kept[i].IsValid() {
+			f.Set(kept[i])
+		} else {
+			f.SetZero()
+		}
+	}
+}
+
+// settable returns f itself, or, for an exported field reached through an
+// unexported embedded struct, which a JSON decoder fills all the same, a
+// settable view of it.
+func settable(f reflect.Value) reflect.Value {
+	if f.CanSet() {
+		return f
+	}
+	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
 }
 
 func (c *Context) bindRecursive(rv reflect.Value, form *formValues) error {
