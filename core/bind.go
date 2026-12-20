@@ -144,9 +144,10 @@ func (c *Context) Bind(v any) error {
 	return &ValidationError{Err: err}
 }
 
-// sourceFieldsOf lists the fields of t, embedded structs included, that are
-// tagged query, param or header and have no json tag: they take their value
-// only from where their tag says, never from a JSON body.
+// sourceFieldsOf lists the fields of t, embedded structs included, that never
+// take a value from a JSON body: those tagged query, param or header without a
+// json tag, which take it only from where their tag says, and uploaded files,
+// which only a multipart form carries.
 func sourceFieldsOf(t reflect.Type) [][]int {
 	if v, ok := sourceFields.Load(t); ok {
 		return v.([][]int)
@@ -174,6 +175,10 @@ func sourceFieldsOf(t reflect.Type) [][]int {
 				}
 			}
 			if !f.IsExported() {
+				continue
+			}
+			if f.Type == fileHeaderType || f.Type == fileHeadersType {
+				list = append(list, index)
 				continue
 			}
 			if _, ok := f.Tag.Lookup("json"); ok {
