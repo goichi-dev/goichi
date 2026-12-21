@@ -8,6 +8,11 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.22.3] - 2026-12-21
+
 ### Security
 
 - **`Bind` filled upload fields from a JSON body.** A `*multipart.FileHeader` or
@@ -20,9 +25,6 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 - `Bind` looks up which fields a JSON body may not fill once per call instead of
   twice, which 0.22.2 started doing on every JSON body.
-
-OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
-with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.22.2] - 2026-12-20
 
@@ -1325,7 +1327,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.22.2...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.22.3...HEAD
+[0.22.3]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.3
 [0.22.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.2
 [0.22.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.1
 [0.22.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.0
