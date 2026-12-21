@@ -124,7 +124,7 @@ func (c *Context) Bind(v any) error {
 		restoreSourceFields(rv, plan.source, keep)
 	}
 
-	if err := c.bindRecursive(rv, plan.fields, form); err != nil {
+	if _, err := c.bindRecursive(rv, plan.fields, form); err != nil {
 		return err
 	}
 
@@ -180,6 +180,7 @@ type bindField struct {
 	file                       reflect.Type
 	multi                      bool
 	embedded                   []bindField
+	pointer                    reflect.Type
 }
 
 func bindPlanOf(t reflect.Type) *bindPlan {
@@ -191,16 +192,32 @@ func bindPlanOf(t reflect.Type) *bindPlan {
 }
 
 // bindFieldsOf lists the settable fields of t that carry a form, query, param
-// or header tag, and the embedded structs, whose fields are filled the same way.
+// or header tag, and the embedded structs and struct pointers, exported or not,
+// whose fields are filled the same way.
 func bindFieldsOf(t reflect.Type) []bindField {
+	return bindFieldsIn(t, map[reflect.Type]bool{})
+}
+
+func bindFieldsIn(t reflect.Type, open map[reflect.Type]bool) []bindField {
+	if open[t] {
+		return nil
+	}
+	open[t] = true
+	defer delete(open, t)
 	var list []bindField
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			list = append(list, bindField{index: i, embedded: bindFieldsIn(f.Type, open)})
 			continue
 		}
-		if f.Anonymous && f.Type.Kind() == reflect.Struct {
-			list = append(list, bindField{index: i, embedded: bindFieldsOf(f.Type)})
+		if f.Anonymous && f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct {
+			if inner := bindFieldsIn(f.Type.Elem(), open); inner != nil {
+				list = append(list, bindField{index: i, embedded: inner, pointer: f.Type.Elem()})
+			}
+			continue
+		}
+		if !f.IsExported() {
 			continue
 		}
 		bf := bindField{
@@ -318,15 +335,37 @@ func settable(f reflect.Value) reflect.Value {
 	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
 }
 
-func (c *Context) bindRecursive(rv reflect.Value, fields []bindField, form *formValues) error {
+// bindRecursive fills fields of rv and reports whether the request had a value
+// for any of them. An embedded struct pointer that is nil is allocated only
+// when it does.
+func (c *Context) bindRecursive(rv reflect.Value, fields []bindField, form *formValues) (bool, error) {
+	found := false
 	for i := range fields {
 		bf := &fields[i]
 		fv := rv.Field(bf.index)
 
-		if bf.embedded != nil {
-			if err := c.bindRecursive(fv, bf.embedded, form); err != nil {
-				return err
+		if bf.pointer != nil {
+			fv = settable(fv)
+			target := fv
+			if fv.IsNil() {
+				target = reflect.New(bf.pointer)
 			}
+			set, err := c.bindRecursive(target.Elem(), bf.embedded, form)
+			if err != nil {
+				return found, err
+			}
+			if set && fv.IsNil() {
+				fv.Set(target)
+			}
+			found = found || set
+			continue
+		}
+		if bf.embedded != nil {
+			set, err := c.bindRecursive(settable(fv), bf.embedded, form)
+			if err != nil {
+				return found, err
+			}
+			found = found || set
 			continue
 		}
 
@@ -338,11 +377,13 @@ func (c *Context) bindRecursive(rv reflect.Value, fields []bindField, form *form
 			case fileHeaderType:
 				if files := form.files(bf.form); len(files) > 0 {
 					fv.Set(reflect.ValueOf(files[0]))
+					found = true
 				}
 				continue
 			case fileHeadersType:
 				if files := form.files(bf.form); len(files) > 0 {
 					fv.Set(reflect.ValueOf(files))
+					found = true
 				}
 				continue
 			}
@@ -380,15 +421,17 @@ func (c *Context) bindRecursive(rv reflect.Value, fields []bindField, form *form
 			}
 			if err == nil {
 				fv.Set(s)
+				found = true
 			}
 		case !bf.multi && raw != "":
 			err = setField(fv, raw)
+			found = true
 		}
 		if err != nil {
-			return &BindError{Field: bf.key, Err: err}
+			return found, &BindError{Field: bf.key, Err: err}
 		}
 	}
-	return nil
+	return found, nil
 }
 
 func bindKey(field reflect.StructField) string {
