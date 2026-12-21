@@ -16,7 +16,7 @@ import (
 var (
 	fileHeaderType  = reflect.TypeFor[*multipart.FileHeader]()
 	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
-	sourceFields    sync.Map
+	bindPlans       sync.Map
 )
 
 // BindError reports a request Bind could not read: a malformed body, or a
@@ -90,6 +90,7 @@ func (c *Context) Bind(v any) error {
 	if rv.Kind() != reflect.Struct {
 		return fmt.Errorf("bind: v must be a pointer to struct")
 	}
+	plan := bindPlanOf(rv.Type())
 
 	var form *formValues
 	ct := c.RequestCtx.Request.Header.ContentType()
@@ -114,15 +115,14 @@ func (c *Context) Bind(v any) error {
 		if c.Codec != nil && c.Codec.Unmarshal != nil {
 			unmarshal = c.Codec.Unmarshal
 		}
-		fields := sourceFieldsOf(rv.Type())
-		keep := keepSourceFields(rv, fields)
+		keep := keepSourceFields(rv, plan.source)
 		if err := unmarshal(body, v); err != nil {
 			return &BindError{Err: fmt.Errorf("invalid JSON: %w", err)}
 		}
-		restoreSourceFields(rv, fields, keep)
+		restoreSourceFields(rv, plan.source, keep)
 	}
 
-	if err := c.bindRecursive(rv, form); err != nil {
+	if err := c.bindRecursive(rv, plan.fields, form); err != nil {
 		return err
 	}
 
@@ -145,14 +145,68 @@ func (c *Context) Bind(v any) error {
 	return &ValidationError{Err: err}
 }
 
+// bindPlan is what Bind needs from a struct type's tags, read once per type:
+// the fields to fill from the request, and the fields a JSON body may not fill.
+type bindPlan struct {
+	fields []bindField
+	source [][]int
+}
+
+type bindField struct {
+	index                      int
+	form, query, param, header string
+	key                        string
+	file                       reflect.Type
+	multi                      bool
+	embedded                   []bindField
+}
+
+func bindPlanOf(t reflect.Type) *bindPlan {
+	if v, ok := bindPlans.Load(t); ok {
+		return v.(*bindPlan)
+	}
+	v, _ := bindPlans.LoadOrStore(t, &bindPlan{fields: bindFieldsOf(t), source: sourceFieldsOf(t)})
+	return v.(*bindPlan)
+}
+
+// bindFieldsOf lists the settable fields of t that carry a form, query, param
+// or header tag, and the embedded structs, whose fields are filled the same way.
+func bindFieldsOf(t reflect.Type) []bindField {
+	var list []bindField
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			list = append(list, bindField{index: i, embedded: bindFieldsOf(f.Type)})
+			continue
+		}
+		bf := bindField{
+			index:  i,
+			form:   f.Tag.Get("form"),
+			query:  f.Tag.Get("query"),
+			param:  f.Tag.Get("param"),
+			header: f.Tag.Get("header"),
+			key:    bindKey(f),
+			multi:  f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() != reflect.Uint8,
+		}
+		if bf.form == "" && bf.query == "" && bf.param == "" && bf.header == "" {
+			continue
+		}
+		if f.Type == fileHeaderType || f.Type == fileHeadersType {
+			bf.file = f.Type
+		}
+		list = append(list, bf)
+	}
+	return list
+}
+
 // sourceFieldsOf lists the fields of t, embedded structs included, that never
 // take a value from a JSON body: those tagged query, param or header without a
 // json tag, which take it only from where their tag says, and uploaded files,
 // which only a multipart form carries.
 func sourceFieldsOf(t reflect.Type) [][]int {
-	if v, ok := sourceFields.Load(t); ok {
-		return v.([][]int)
-	}
 	var list [][]int
 	seen := map[reflect.Type]bool{}
 	var walk func(t reflect.Type, prefix []int)
@@ -191,8 +245,7 @@ func sourceFieldsOf(t reflect.Type) [][]int {
 		}
 	}
 	walk(t, nil)
-	v, _ := sourceFields.LoadOrStore(t, list)
-	return v.([][]int)
+	return list
 }
 
 // keepSourceFields copies the fields sourceFieldsOf lists before a JSON body is
@@ -244,58 +297,52 @@ func settable(f reflect.Value) reflect.Value {
 	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem()
 }
 
-func (c *Context) bindRecursive(rv reflect.Value, form *formValues) error {
-	rt := rv.Type()
-	for i := 0; i < rt.NumField(); i++ {
-		field := rt.Field(i)
-		fv := rv.Field(i)
+func (c *Context) bindRecursive(rv reflect.Value, fields []bindField, form *formValues) error {
+	for i := range fields {
+		bf := &fields[i]
+		fv := rv.Field(bf.index)
 
-		if !fv.CanSet() {
-			continue
-		}
-
-		if field.Anonymous && fv.Kind() == reflect.Struct {
-			if err := c.bindRecursive(fv, form); err != nil {
+		if bf.embedded != nil {
+			if err := c.bindRecursive(fv, bf.embedded, form); err != nil {
 				return err
 			}
 			continue
 		}
 
-		multi := fv.Kind() == reflect.Slice && fv.Type().Elem().Kind() != reflect.Uint8
 		var raw string
 		var vals []string
 
-		if key := field.Tag.Get("form"); key != "" && form != nil {
-			switch fv.Type() {
+		if bf.form != "" && form != nil {
+			switch bf.file {
 			case fileHeaderType:
-				if files := form.files(key); len(files) > 0 {
+				if files := form.files(bf.form); len(files) > 0 {
 					fv.Set(reflect.ValueOf(files[0]))
 				}
 				continue
 			case fileHeadersType:
-				if files := form.files(key); len(files) > 0 {
+				if files := form.files(bf.form); len(files) > 0 {
 					fv.Set(reflect.ValueOf(files))
 				}
 				continue
 			}
-			if multi {
-				vals = form.all(key)
+			if bf.multi {
+				vals = form.all(bf.form)
 			} else {
-				raw = form.first(key)
+				raw = form.first(bf.form)
 			}
-		} else if key := field.Tag.Get("query"); key != "" {
-			if multi {
-				vals = toStrings(c.RequestCtx.QueryArgs().PeekMulti(key))
+		} else if bf.query != "" {
+			if bf.multi {
+				vals = toStrings(c.RequestCtx.QueryArgs().PeekMulti(bf.query))
 			} else {
-				raw = c.Query(key)
+				raw = c.Query(bf.query)
 			}
-		} else if key := field.Tag.Get("param"); key != "" {
-			raw = c.Param(key)
-		} else if key := field.Tag.Get("header"); key != "" {
-			if multi {
-				vals = toStrings(c.RequestCtx.Request.Header.PeekAll(key))
+		} else if bf.param != "" {
+			raw = c.Param(bf.param)
+		} else if bf.header != "" {
+			if bf.multi {
+				vals = toStrings(c.RequestCtx.Request.Header.PeekAll(bf.header))
 			} else {
-				raw = c.Header(key)
+				raw = c.Header(bf.header)
 			}
 		} else {
 			continue
@@ -303,7 +350,7 @@ func (c *Context) bindRecursive(rv reflect.Value, form *formValues) error {
 
 		var err error
 		switch {
-		case multi && len(vals) > 0:
+		case bf.multi && len(vals) > 0:
 			s := reflect.MakeSlice(fv.Type(), len(vals), len(vals))
 			for j, val := range vals {
 				if err = setField(s.Index(j), val); err != nil {
@@ -313,11 +360,11 @@ func (c *Context) bindRecursive(rv reflect.Value, form *formValues) error {
 			if err == nil {
 				fv.Set(s)
 			}
-		case !multi && raw != "":
+		case !bf.multi && raw != "":
 			err = setField(fv, raw)
 		}
 		if err != nil {
-			return &BindError{Field: bindKey(field), Err: err}
+			return &BindError{Field: bf.key, Err: err}
 		}
 	}
 	return nil
