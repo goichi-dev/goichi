@@ -479,11 +479,11 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 	walk = func(t reflect.Type) {
 		for i := 0; i < t.NumField(); i++ {
 			sf := t.Field(i)
-			if !sf.IsExported() {
-				continue
-			}
 			if sf.Anonymous && sf.Type.Kind() == reflect.Struct {
 				walk(sf.Type)
+				continue
+			}
+			if !sf.IsExported() {
 				continue
 			}
 			if sf.Tag.Get("form") != "" {

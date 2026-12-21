@@ -185,13 +185,13 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 func unbindable(t reflect.Type) (string, string, reflect.Type) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
-			continue
-		}
 		if f.Anonymous && f.Type.Kind() == reflect.Struct {
 			if name, tag, ft := unbindable(f.Type); name != "" {
 				return f.Name + "." + name, tag, ft
 			}
+			continue
+		}
+		if !f.IsExported() {
 			continue
 		}
 		for _, key := range [...]string{"form", "query", "param", "header"} {

@@ -191,16 +191,17 @@ func bindPlanOf(t reflect.Type) *bindPlan {
 }
 
 // bindFieldsOf lists the settable fields of t that carry a form, query, param
-// or header tag, and the embedded structs, whose fields are filled the same way.
+// or header tag, and the embedded structs, exported or not, whose fields are
+// filled the same way.
 func bindFieldsOf(t reflect.Type) []bindField {
 	var list []bindField
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
-			continue
-		}
 		if f.Anonymous && f.Type.Kind() == reflect.Struct {
 			list = append(list, bindField{index: i, embedded: bindFieldsOf(f.Type)})
+			continue
+		}
+		if !f.IsExported() {
 			continue
 		}
 		bf := bindField{
@@ -324,7 +325,7 @@ func (c *Context) bindRecursive(rv reflect.Value, fields []bindField, form *form
 		fv := rv.Field(bf.index)
 
 		if bf.embedded != nil {
-			if err := c.bindRecursive(fv, bf.embedded, form); err != nil {
+			if err := c.bindRecursive(settable(fv), bf.embedded, form); err != nil {
 				return err
 			}
 			continue
