@@ -16,7 +16,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   The request is bound and validated before the handler runs; the result is sent
   as JSON (`201` for `Post`), text, bytes or `204`. They take an app, a group or
   a router, and cost the allocations of the hand-written route with `Bind`.
-- `goichi.Reply[T]` lets a typed handler choose the status of its answer.
+- `goichi.Reply[T]` lets a typed handler choose the status of its answer, from 200
+  to 599; any other status is answered `500`.
 - `goichi.HTTPError` is an error with a status and a message of its own, such as
   `&goichi.HTTPError{Status: 404, Message: "order not found"}`, answered as
   `{"error": "order not found"}` from any handler. A status outside 400-599 is
