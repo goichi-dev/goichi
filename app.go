@@ -208,9 +208,18 @@ type App struct {
 }
 
 // New returns an App configured by config, with panic recovery and security
-// headers already installed. When config.JWT.Secret is set, unified JWT auth is
+// headers already installed. Without a config it uses the zero Config; more
+// than one config panics. When config.JWT.Secret is set, unified JWT auth is
 // enabled for every protocol; so it is when config.JWT.PublicKey or Keys is set.
-func New(config Config) *App {
+func New(configs ...Config) *App {
+	var config Config
+	switch len(configs) {
+	case 0:
+	case 1:
+		config = configs[0]
+	default:
+		panic("goichi: New takes at most one Config")
+	}
 	config.Server.SetDefaults()
 
 	if config.Docs.Enable {

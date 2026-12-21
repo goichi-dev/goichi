@@ -7,6 +7,7 @@ import (
 type Pagination = core.Pagination
 type ValidationError = core.ValidationError
 type BindError = core.BindError
+type HTTPError = core.HTTPError
 
 func Send(c *core.Context, data any) error {
 	return c.Ok(data)

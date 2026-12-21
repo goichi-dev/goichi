@@ -8,8 +8,24 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **Typed handlers.** `goichi.Get`, `Post`, `Put`, `Patch` and `Delete` add a route
+  whose handler takes the request as a struct and returns the answer:
+  `goichi.Post(app, "/orders", func(c *goichi.Context, in CreateOrder) (Order, error) {...})`.
+  The request is bound and validated before the handler runs; the result is sent
+  as JSON (`201` for `Post`), text, bytes or `204`. They take an app, a group or
+  a router, and cost the allocations of the hand-written route with `Bind`.
+- `goichi.Reply[T]` lets a typed handler choose the status of its answer.
+- `goichi.HTTPError` is an error with a status and a message of its own, such as
+  `&goichi.HTTPError{Status: 404, Message: "order not found"}`, answered as
+  `{"error": "order not found"}` from any handler. A status outside 400-599 is
+  answered `500` without the message.
+
 ### Changed
 
+- `goichi.New` takes the `Config` as an optional argument: `goichi.New()` is an app
+  with the defaults. `goichi.New(goichi.Config{...})` is unchanged.
 - **fasthttp v1.84.0.** Closing a hijacked connection, such as a WebSocket, now
   frees its place under `MaxConnsPerIP` at once instead of when its handler
   returns. With 128 or more open connections, fasthttp now hands an idle keep-alive
