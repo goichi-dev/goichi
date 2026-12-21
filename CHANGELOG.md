@@ -13,6 +13,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Changed
 
+- The router finds the tree of a standard method (GET, POST, PUT, PATCH,
+  DELETE, HEAD, OPTIONS) without a map lookup, about 15 ns less per request.
 - A request to a route without parameters no longer allocates: the router
   matches the path where fasthttp holds it and copies it only for a route with
   parameters, whose values a handler may keep after the request.

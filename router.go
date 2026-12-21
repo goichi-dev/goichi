@@ -20,8 +20,9 @@ import (
 )
 
 var (
-	contextPool = sync.Pool{New: func() any { return new(pooledContext) }}
-	anyMethods  = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"}
+	contextPool     = sync.Pool{New: func() any { return new(pooledContext) }}
+	anyMethods      = []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"}
+	standardMethods = [...]string{"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
 )
 
 const (
@@ -38,6 +39,7 @@ const (
 // applies to it.
 type Router struct {
 	trees       map[string]*node
+	standard    [len(standardMethods)]*node
 	middlewares []Middleware
 
 	// authMiddleware is kept out of middlewares so that routes marked NoAuth
@@ -241,7 +243,32 @@ func (r *Router) build() {
 		}
 	}
 
+	for i, m := range standardMethods {
+		r.standard[i] = r.trees[m]
+	}
 	r.fallback = r.buildFallbacks()
+}
+
+// root returns the tree of method. The standard methods are found without
+// hashing; any other method a route was registered for comes from the map.
+func (r *Router) root(method []byte) *node {
+	switch string(method) {
+	case "GET":
+		return r.standard[0]
+	case "POST":
+		return r.standard[1]
+	case "PUT":
+		return r.standard[2]
+	case "DELETE":
+		return r.standard[3]
+	case "PATCH":
+		return r.standard[4]
+	case "HEAD":
+		return r.standard[5]
+	case "OPTIONS":
+		return r.standard[6]
+	}
+	return r.trees[string(method)]
 }
 
 // buildFallbacks compiles the 404 / 405 / OPTIONS responders through the global
@@ -336,14 +363,13 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 	pc := contextPool.Get().(*pooledContext)
 	defer releaseContext(pc)
 
-	method := string(ctx.Method())
 	raw := ctx.Path()
 	path := r.matchPath(unsafe.String(unsafe.SliceData(raw), len(raw)))
 	if path == "" {
 		path = "/"
 	}
 
-	if root := r.trees[method]; root != nil {
+	if root := r.root(ctx.Method()); root != nil {
 		var handler Handler
 		var params []capture
 		if path == "/" {
@@ -360,13 +386,14 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 	// The path exists under other methods: answer OPTIONS ourselves and return
 	// 405 (with an Allow header) instead of a misleading 404.
 	if allowed := r.allowedMethods(path); len(allowed) > 0 {
+		method := string(ctx.Method())
 		if method == "OPTIONS" {
 			allowed = appendIfMissing(allowed, "OPTIONS")
 			r.run(pc, ctx, r.fallback.options, nil, allowed)
 			return
 		}
 		if method == "HEAD" && slices.Contains(allowed, "GET") {
-			if root := r.trees["GET"]; root != nil {
+			if root := r.standard[0]; root != nil {
 				var handler Handler
 				var params []capture
 				if path == "/" {
