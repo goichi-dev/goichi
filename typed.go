@@ -88,6 +88,8 @@ func (t typedRoute) record(r *Route) *Route {
 // fields such as struct{}. Out is the answer: a string is sent as text/plain, a
 // []byte as application/octet-stream, a struct without fields as 204 with no
 // body, a Reply with its own status, and anything else as JSON with status 200.
+// A query, param, header or form field of In whose type Bind cannot fill, such
+// as time.Time, panics here instead of staying empty on every request.
 // An error from Bind or h is answered as if a plain handler had returned it:
 // return an *HTTPError for a status and message of your own, such as 404. When
 // the error is nil, Out is the answer, unless h already wrote an answer with a

@@ -15,7 +15,9 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   `goichi.Post(app, "/orders", func(c *goichi.Context, in CreateOrder) (Order, error) {...})`.
   The request is bound and validated before the handler runs; the result is sent
   as JSON (`201` for `Post`), text, bytes or `204`. They take an app, a group or
-  a router, and cost the allocations of the hand-written route with `Bind`.
+  a router, and cost the allocations of the hand-written route with `Bind`. A
+  `query`, `param`, `header` or `form` field of a type `Bind` cannot fill, such as
+  `time.Time`, panics when the route is added.
 - `goichi.Reply[T]` lets a typed handler choose the status of its answer, from 200
   to 599; any other status is answered `500`.
 - `goichi.HTTPError` is an error with a status and a message of its own, such as
@@ -50,6 +52,12 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 - `Bind` reads a struct type's tags once and keeps what it found, instead of on
   every request: a JSON body with header, query and param fields binds about a
   fifth faster, with the same allocations.
+
+### Fixed
+
+- `Validate` skipped `required` on a nil pointer field when another rule came
+  before it, as in `validate:"min=1,required"`: a request without the field
+  passed. A nil pointer now fails `required` wherever it stands.
 
 ### Removed
 
