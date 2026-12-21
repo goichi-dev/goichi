@@ -1214,6 +1214,18 @@ app.AddDocs(goichi.DocsConfig{
 })
 ```
 
+With `Auto`, the document is built from the [typed handlers](#typed-handlers)
+when the app starts, as OpenAPI 3.1: paths, parameters, request bodies and
+answers come from `In` and `Out` and their `json`, `query`, `param`, `header`,
+`form`, `validate` and `doc` tags, so the document says what the route checks.
+Routes added with `GET`, `POST` and the other methods are left out. With `Spec`
+too, the typed routes are added to that OpenAPI 3.1 document:
+
+```go
+app := goichi.New(goichi.Config{Docs: goichi.DocsConfig{Enable: true, Auto: true, Title: "Orders"}})
+goichi.Get(app, "/orders/:id", getOrder).Summary("Read an order")
+```
+
 Without `Middleware` anyone who reaches the server can read the page and the
 document. The page loads a fixed version of [Scalar](https://scalar.com) from a
 CDN and the browser checks its hash; `ScalarJSURL` points to a copy of your own.
