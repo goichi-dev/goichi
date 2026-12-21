@@ -6,13 +6,21 @@
 //
 // # Getting started
 //
-//	app := goichi.New(goichi.Config{})
+//	type Hello struct {
+//		Name string `param:"name"`
+//	}
 //
-//	app.GET("/hello/:name", func(c *goichi.Context) error {
-//		return c.JSON(map[string]string{"message": "Hello, " + c.Param("name")})
+//	app := goichi.New()
+//
+//	goichi.Get(app, "/hello/:name", func(c *goichi.Context, in Hello) (map[string]string, error) {
+//		return map[string]string{"message": "Hello, " + in.Name}, nil
 //	})
 //
 //	app.Listen(":3000")
+//
+// [Get], [Post], [Put], [Patch] and [Delete] bind and validate the request into
+// the handler's input and send its result; a handler that writes the answer
+// itself, such as a stream, is added with App.GET and the other methods.
 //
 // # Routing
 //

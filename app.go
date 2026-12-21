@@ -13,12 +13,14 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/autodoc"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/goichi-dev/goichi/openapi"
@@ -160,10 +162,26 @@ type DocsConfig struct {
 	Security    openapi.SecurityScheme
 	Filter      func(*RouteInfo) bool
 
+	// Version is the version of the API shown in the document. Empty takes the
+	// version of the module the program was built from, as go build stamps it,
+	// or 1.0.0 when there is none, as under go run.
+	Version string
 	// Spec is an existing Swagger 2.0 or OpenAPI 3 document in JSON, such as the
-	// swagger.json swag writes. The page shows it as it is, so Title, Desc,
+	// swagger.json swag writes. The page shows it as it is, so Title, Desc, Version,
 	// Security and Filter have no effect. Anything else panics at startup.
 	Spec []byte
+	// Auto builds the document as OpenAPI 3.1 from the routes added with Get,
+	// Post, Put, Patch and Delete, once, when the app starts: their paths,
+	// parameters, bodies and answers come from the types In and Out and from
+	// their json, query, param, header, form, validate and doc tags. Each
+	// operation's operationId is its method and path, such as get-users-by-id for
+	// GET /users/:id, with -2, -3 added when two would be the same. Routes
+	// added with GET, POST and the other methods of App, Group and Router are
+	// left out, and so are those Filter rejects. With Spec, which must then be
+	// OpenAPI 3.1, the routes are added to Spec: a path and method both describe
+	// stops the start with an error, and a schema name Spec already uses stays
+	// Spec's, the routes' schema taking another name.
+	Auto bool
 	// Middleware guards the page and the document, which anyone can read
 	// otherwise.
 	Middleware []Middleware
@@ -179,6 +197,9 @@ func (d *DocsConfig) checkSpec() {
 	}
 	if doc.Swagger == "" && doc.OpenAPI == "" {
 		panic(fmt.Sprintf("goichi: the Spec of the docs at %q is no Swagger or OpenAPI document", d.Path))
+	}
+	if d.Auto && !strings.HasPrefix(doc.OpenAPI, "3.1.") {
+		panic(fmt.Sprintf("goichi: Auto adds to an OpenAPI 3.1 Spec only; serve the Spec of the docs at %q on a page of its own", d.Path))
 	}
 	d.Spec = bytes.Clone(d.Spec)
 }
@@ -208,9 +229,18 @@ type App struct {
 }
 
 // New returns an App configured by config, with panic recovery and security
-// headers already installed. When config.JWT.Secret is set, unified JWT auth is
+// headers already installed. Without a config it uses the zero Config; more
+// than one config panics. When config.JWT.Secret is set, unified JWT auth is
 // enabled for every protocol; so it is when config.JWT.PublicKey or Keys is set.
-func New(config Config) *App {
+func New(configs ...Config) *App {
+	var config Config
+	switch len(configs) {
+	case 0:
+	case 1:
+		config = configs[0]
+	default:
+		panic("goichi: New takes at most one Config")
+	}
 	config.Server.SetDefaults()
 
 	if config.Docs.Enable {
@@ -606,7 +636,10 @@ func (a *App) prepare() error {
 			return
 		}
 		a.registerFavicon()
-		a.registerAllDocs()
+		if err := a.registerAllDocs(); err != nil {
+			a.prepareErr = err
+			return
+		}
 		a.Router.Build()
 	})
 	return a.prepareErr
@@ -709,9 +742,9 @@ func (a *App) registerFavicon() {
 	}).HideDoc().NoAuth()
 }
 
-func (a *App) registerAllDocs() {
+func (a *App) registerAllDocs() error {
 	if a.Config.Docs.Enable {
-		a.registerSingleDoc(DocsConfig{
+		err := a.registerSingleDoc(DocsConfig{
 			Path:        a.Config.Docs.Path,
 			Title:       a.Config.Docs.Title,
 			Desc:        a.Config.Docs.Desc,
@@ -721,18 +754,31 @@ func (a *App) registerAllDocs() {
 			Security:    a.Config.Docs.Security,
 			Filter:      a.Config.Docs.Filter,
 			Spec:        a.Config.Docs.Spec,
+			Auto:        a.Config.Docs.Auto,
 			Middleware:  a.Config.Docs.Middleware,
 		})
+		if err != nil {
+			return err
+		}
 	}
 
 	for _, config := range a.docsConfigs {
-		a.registerSingleDoc(config)
+		if err := a.registerSingleDoc(config); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-func (a *App) registerSingleDoc(config DocsConfig) {
+func (a *App) registerSingleDoc(config DocsConfig) error {
 	schema := config.Spec
-	if schema == nil {
+	switch {
+	case config.Auto:
+		var err error
+		if schema, err = a.autoSchema(config); err != nil {
+			return fmt.Errorf("goichi: the docs at %q: %w", config.Path, err)
+		}
+	case schema == nil:
 		schema = []byte(a.generateSchema(config))
 	}
 
@@ -754,6 +800,42 @@ func (a *App) registerSingleDoc(config DocsConfig) {
 		c.RequestCtx.SetBodyString(html)
 		return nil
 	}, config.Middleware...).HideDoc().NoAuth()
+	return nil
+}
+
+func (a *App) autoSchema(config DocsConfig) ([]byte, error) {
+	var routes []autodoc.Route
+	for _, r := range a.Router.Routes {
+		if r.in == nil || r.HideDoc || (config.Filter != nil && !config.Filter(r)) {
+			continue
+		}
+		body := r.out
+		if isReplyType(body) {
+			body = body.Field(1).Type
+		}
+		kind := outKindOf(body)
+		routes = append(routes, autodoc.Route{
+			Method:  r.Method,
+			Path:    r.Path,
+			Summary: r.Summary,
+			Tags:    r.Tags,
+			NoAuth:  r.NoAuth,
+			In:      r.in,
+			Bind:    r.in.NumField() > 0,
+			Out:     body,
+			Kind:    [...]autodoc.Kind{outJSON: autodoc.JSON, outText: autodoc.Text, outBytes: autodoc.Bytes, outEmpty: autodoc.Empty}[kind],
+			Status:  defaultStatus(r.Method, kind),
+		})
+	}
+	errorBody := a.Router.ErrorHandler == nil
+	if config.Spec != nil {
+		return autodoc.Merge(config.Spec, routes, errorBody)
+	}
+	security := config.Security
+	if security == openapi.SecurityNone {
+		security = a.Config.Security
+	}
+	return autodoc.Build(autodoc.Options{Title: config.Title, Desc: config.Desc, Version: docsVersion(config.Version), Security: string(security), ErrorBody: errorBody}, routes)
 }
 
 func (a *App) generateSchema(config DocsConfig) string {
@@ -787,5 +869,20 @@ func (a *App) generateSchema(config DocsConfig) string {
 	if security == openapi.SecurityNone {
 		security = a.Config.Security
 	}
-	return openapi.GenerateSchema(config.Title, config.Desc, raw, security)
+	spec := openapi.GenerateSchema(config.Title, config.Desc, raw, security)
+	if v := docsVersion(config.Version); v != "1.0.0" {
+		quoted, _ := json.Marshal(v)
+		spec = strings.Replace(spec, `,"version":"1.0.0"},`, `,"version":`+string(quoted)+`},`, 1)
+	}
+	return spec
+}
+
+func docsVersion(v string) string {
+	if v != "" {
+		return v
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "1.0.0"
 }

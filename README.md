@@ -54,13 +54,19 @@ package main
 
 import "github.com/goichi-dev/goichi"
 
-func main() {
-	app := goichi.New(goichi.Config{})
+type Hello struct {
+	Name string `param:"name"`
+}
 
-	app.GET("/hello/:name", func(c *goichi.Context) error {
-		return c.JSON(map[string]string{
-			"message": "Hello, " + c.Param("name"),
-		})
+type Greeting struct {
+	Message string `json:"message"`
+}
+
+func main() {
+	app := goichi.New()
+
+	goichi.Get(app, "/hello/:name", func(c *goichi.Context, in Hello) (Greeting, error) {
+		return Greeting{Message: "Hello, " + in.Name}, nil
 	})
 
 	app.Listen(":3000")
@@ -71,6 +77,11 @@ func main() {
 go run .
 # GET http://localhost:3000/hello/world -> {"message":"Hello, world"}
 ```
+
+A route that takes and gives JSON is written with `goichi.Get`, `Post`, `Put`,
+`Patch` or `Delete`; anything else, such as a stream, a file or a WebSocket, with
+`app.GET` and the other methods of the app. Both kinds share the same `Context`,
+middleware, groups and error handling, and mix freely in one app.
 
 ## Routing
 
@@ -96,6 +107,65 @@ app.SetNotFound(func(c *goichi.Context) error {
 })
 ```
 
+## Typed handlers
+
+A typed handler takes the request as a struct and returns the answer:
+
+```go
+type CreateOrder struct {
+	Customer string `json:"customer" validate:"required,min=2,max=100"`
+	Items    []Item `json:"items" validate:"required,min=1"`
+}
+
+goichi.Post(app, "/orders", func(c *goichi.Context, in CreateOrder) (Order, error) {
+	return orders.Create(c.Context(), in)
+})
+```
+
+The request is read with `Bind`, which also checks the `validate` tags, so a
+typed route cannot forget the check: a bad body is answered `400` and a failed
+check `422` before the handler runs. A route that reads nothing takes
+`struct{}` and binds nothing. The handler's result is the answer:
+
+| Out | Answer |
+|---|---|
+| a struct, map, slice or pointer | JSON, `201` for `Post`, `200` otherwise |
+| `string` | `text/plain` |
+| `[]byte` | `application/octet-stream` |
+| `struct{}` | `204` with no body |
+| `goichi.Reply[T]` | `Body` as above, with `Status` (`0` keeps the default) |
+
+An error is answered as if a plain handler had returned it. For a status and
+message of your own, return a `*goichi.HTTPError`:
+
+```go
+goichi.Get(app, "/orders/:id", func(c *goichi.Context, in struct {
+	ID string `param:"id"`
+}) (Order, error) {
+	o, ok := orders.Find(in.ID)
+	if !ok {
+		return Order{}, &goichi.HTTPError{Status: 404, Message: "order not found"}
+	}
+	return o, nil
+})
+```
+
+The answer is `{"error": "order not found"}`. A status outside 400-599 is
+answered `500` without the message, and one of 500 or more is logged. Wrapped
+with `%w`, the error keeps its status. `goichi.Reply` sets a status for an answer
+that is not an error, such as `202`.
+
+The functions take an app, a group or a router, and middleware after the
+handler, as `app.POST` does:
+
+```go
+api := app.Group("/api", auth)
+goichi.Delete(api, "/orders/:id", cancelOrder, audit)
+```
+
+A typed route costs the same allocations as the hand-written route with `Bind`;
+the types are looked at once, when the route is added.
+
 ## Binding and validation
 
 `Bind` fills a struct from the request and then checks its `validate` tags. The
@@ -119,6 +189,14 @@ type Item struct {
 	Quantity int    `json:"quantity" validate:"gt=0,lte=99"`
 }
 
+goichi.Post(app, "/orders", func(c *goichi.Context, req CreateOrder) (Order, error) {
+	// ...
+})
+```
+
+A plain handler calls `Bind` itself:
+
+```go
 app.POST("/orders", func(c *goichi.Context) error {
 	var req CreateOrder
 	if err := c.Bind(&req); err != nil {
@@ -1136,6 +1214,18 @@ app.AddDocs(goichi.DocsConfig{
 })
 ```
 
+With `Auto`, the document is built from the [typed handlers](#typed-handlers)
+when the app starts, as OpenAPI 3.1: paths, parameters, request bodies and
+answers come from `In` and `Out` and their `json`, `query`, `param`, `header`,
+`form`, `validate` and `doc` tags, so the document says what the route checks.
+Routes added with `GET`, `POST` and the other methods are left out. With `Spec`
+too, the typed routes are added to that OpenAPI 3.1 document:
+
+```go
+app := goichi.New(goichi.Config{Docs: goichi.DocsConfig{Enable: true, Auto: true, Title: "Orders"}})
+goichi.Get(app, "/orders/:id", getOrder).Summary("Read an order")
+```
+
 Without `Middleware` anyone who reaches the server can read the page and the
 document. The page loads a fixed version of [Scalar](https://scalar.com) from a
 CDN and the browser checks its hash; `ScalarJSURL` points to a copy of your own.
@@ -1148,7 +1238,7 @@ timeouts — without opening a port, so handlers can be tested with the standard
 
 ```go
 func TestPing(t *testing.T) {
-	app := goichi.New(goichi.Config{})
+	app := goichi.New()
 	app.GET("/ping", func(c *goichi.Context) error {
 		return c.Ok(map[string]string{"message": "pong"})
 	})

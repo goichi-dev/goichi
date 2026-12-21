@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -116,6 +117,8 @@ type RouteInfo struct {
 	NoAuth        bool
 	HideDoc       bool
 	ContentType   string
+
+	in, out reflect.Type
 }
 
 // NewRouter returns a Router. See Router.StrictSlash and Router.CaseSensitive
@@ -423,6 +426,18 @@ func (r *Router) handleError(c *Context, err error) {
 	ctx := c.RequestCtx
 	// Never leak the raw error to clients; log it server-side and return a
 	// generic message (goichi's own validation errors are safe to show).
+	if he, ok := errors.AsType[*core.HTTPError](err); ok && he != nil && he.Status >= 400 && he.Status <= 599 {
+		if he.Status >= 500 {
+			log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
+		}
+		ctx.SetStatusCode(he.Status)
+		msg := he.Message
+		if msg == "" {
+			msg = statusText(he.Status)
+		}
+		_ = core.WriteJSONError(ctx, msg)
+		return
+	}
 	if ve, ok := errors.AsType[*core.ValidationError](err); ok {
 		ctx.SetStatusCode(core.StatusUnprocessableEntity)
 		if ve.Err != nil {
@@ -444,6 +459,13 @@ func (r *Router) handleError(c *Context, err error) {
 	log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
 	ctx.SetStatusCode(core.StatusInternalServerError)
 	_ = core.WriteJSONError(ctx, "internal server error")
+}
+
+func statusText(status int) string {
+	if t := fasthttp.StatusMessage(status); t != "Unknown Status Code" {
+		return strings.ToLower(t)
+	}
+	return "error"
 }
 
 func appendIfMissing(list []string, s string) []string {
