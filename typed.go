@@ -2,7 +2,9 @@ package goichi
 
 import (
 	"fmt"
+	"mime/multipart"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/goichi-dev/goichi/core"
@@ -16,10 +18,12 @@ const (
 )
 
 var (
-	stringType  = reflect.TypeFor[string]()
-	bytesType   = reflect.TypeFor[[]byte]()
-	replierType = reflect.TypeFor[replier]()
-	replyPkg    = reflect.TypeFor[Reply[struct{}]]().PkgPath()
+	stringType      = reflect.TypeFor[string]()
+	bytesType       = reflect.TypeFor[[]byte]()
+	fileHeaderType  = reflect.TypeFor[*multipart.FileHeader]()
+	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
+	replierType     = reflect.TypeFor[replier]()
+	replyPkg        = reflect.TypeFor[Reply[struct{}]]().PkgPath()
 
 	_ Registrar = (*App)(nil)
 	_ Registrar = (*Group)(nil)
@@ -84,6 +88,8 @@ func (t typedRoute) record(r *Route) *Route {
 // fields such as struct{}. Out is the answer: a string is sent as text/plain, a
 // []byte as application/octet-stream, a struct without fields as 204 with no
 // body, a Reply with its own status, and anything else as JSON with status 200.
+// A query, param, header or form field of In whose type Bind cannot fill, such
+// as time.Time, panics here instead of staying empty on every request.
 // An error from Bind or h is answered as if a plain handler had returned it:
 // return an *HTTPError for a status and message of your own, such as 404. When
 // the error is nil, Out is the answer, unless h already wrote an answer with a
@@ -129,6 +135,9 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 		panic(fmt.Sprintf("goichi: %s %s: the input %s is not a struct", method, path, inT))
 	}
 	bind := inT.NumField() > 0
+	if name, tag, ft := unbindable(inT); name != "" {
+		panic(fmt.Sprintf("goichi: %s %s: the field %s, tagged %s, is a %s, which Bind cannot fill", method, path, name, tag, ft))
+	}
 
 	bodyT, isReply := outT, isReplyType(outT)
 	if isReply {
@@ -171,6 +180,46 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 		return writeOut(c, status, kind, out)
 	}
 	return t
+}
+
+func unbindable(t reflect.Type) (string, string, reflect.Type) {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			if name, tag, ft := unbindable(f.Type); name != "" {
+				return f.Name + "." + name, tag, ft
+			}
+			continue
+		}
+		for _, key := range [...]string{"form", "query", "param", "header"} {
+			v := f.Tag.Get(key)
+			if v == "" || key == "form" && (f.Type == fileHeaderType || f.Type == fileHeadersType) {
+				continue
+			}
+			ft := f.Type
+			if ft.Kind() == reflect.Slice && ft.Elem().Kind() != reflect.Uint8 {
+				if key == "param" {
+					return f.Name, key + ":" + strconv.Quote(v), f.Type
+				}
+				ft = ft.Elem()
+			}
+			for ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			switch ft.Kind() {
+			case reflect.String, reflect.Bool,
+				reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+				reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+				reflect.Float32, reflect.Float64:
+			default:
+				return f.Name, key + ":" + strconv.Quote(v), f.Type
+			}
+		}
+	}
+	return "", "", nil
 }
 
 func isReplyType(t reflect.Type) bool {

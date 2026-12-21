@@ -299,7 +299,7 @@ func checkRules(rules []rule, fv reflect.Value, prefix, name string, errs *[]str
 		v := fv
 		if v.Kind() == reflect.Pointer {
 			if v.IsNil() {
-				return ok
+				continue
 			}
 			v = v.Elem()
 		}

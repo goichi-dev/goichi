@@ -168,7 +168,8 @@ type DocsConfig struct {
 	Version string
 	// Spec is an existing Swagger 2.0 or OpenAPI 3 document in JSON, such as the
 	// swagger.json swag writes. The page shows it as it is, so Title, Desc, Version,
-	// Security and Filter have no effect. Anything else panics at startup.
+	// Security and Filter have no effect, unless Auto adds the typed routes Filter
+	// keeps to it. Anything else panics at startup.
 	Spec []byte
 	// Auto builds the document as OpenAPI 3.1 from the routes added with Get,
 	// Post, Put, Patch and Delete, once, when the app starts: their paths,
@@ -180,7 +181,10 @@ type DocsConfig struct {
 	// left out, and so are those Filter rejects. With Spec, which must then be
 	// OpenAPI 3.1, the routes are added to Spec: a path and method both describe
 	// stops the start with an error, and a schema name Spec already uses stays
-	// Spec's, the routes' schema taking another name.
+	// Spec's, the routes' schema taking another name. The validate tags are read
+	// as goichi's own rules, also when Config.Validator replaces them. When In
+	// has SetDefaults, it is called once on an empty In at startup, and a field
+	// it fills is not required.
 	Auto bool
 	// Middleware guards the page and the document, which anyone can read
 	// otherwise.
@@ -755,6 +759,7 @@ func (a *App) registerAllDocs() error {
 			Filter:      a.Config.Docs.Filter,
 			Spec:        a.Config.Docs.Spec,
 			Auto:        a.Config.Docs.Auto,
+			Version:     a.Config.Docs.Version,
 			Middleware:  a.Config.Docs.Middleware,
 		})
 		if err != nil {
