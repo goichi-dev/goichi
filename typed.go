@@ -40,7 +40,9 @@ type Registrar interface {
 
 // Reply is the answer of a typed handler that sets its own status. A zero
 // Status keeps the method's default; Body is written as the handler's Out
-// would be.
+// would be. A Status outside 200-599 is answered 500, as an error would be: a
+// 1xx answer would make the client take the next answer on the connection for
+// this one.
 type Reply[T any] struct {
 	Status int
 	Body   T
@@ -58,6 +60,9 @@ func (Reply[T]) handler(call any, status int, kind outKind) Handler {
 			return err
 		}
 		if r.Status != 0 {
+			if r.Status < 200 || r.Status > 599 {
+				return fmt.Errorf("goichi: Reply status %d is outside 200-599", r.Status)
+			}
 			return writeOut(c, r.Status, kind, r.Body)
 		}
 		return writeOut(c, status, kind, r.Body)
