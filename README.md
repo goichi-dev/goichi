@@ -88,6 +88,16 @@ middleware, groups and error handling, and mix freely in one app.
 Paths support `:name` parameters and a trailing `*rest` catch-all. Static segments
 take priority over parameters, which take priority over the catch-all.
 
+`c.Param("id")` reads one parameter. `c.Params` lists those of the matched route,
+names and values in path order, for middleware that works on every route, such as
+an audit log or an error mapper (Fiber's `c.Route().Params` gives the names):
+
+```go
+for _, p := range c.Params {
+	fields[p.Key] = p.Value
+}
+```
+
 By default a trailing slash is ignored and literal segments match without regard
 to ASCII case — `/Users/42` reaches a `/users/:id` route. Parameter values always
 keep their original casing. Both behaviours are configurable:

@@ -113,6 +113,8 @@ type JSONCodec struct {
 	Unmarshal func(data []byte, v any) error
 }
 
+// Param is one path parameter of the matched route: its name as registered
+// (without the ':' or '*') and its value from the request path.
 type Param struct {
 	Key   string
 	Value string
@@ -122,9 +124,14 @@ type Param struct {
 // must not be retained after the handler returns.
 type Context struct {
 	RequestCtx *fasthttp.RequestCtx
-	Params     []Param
-	JWTClaims  map[string]any
-	Locals     map[string]any
+	// Params are the parameters of the matched route, one per ':name' or
+	// '*name' of its pattern, in the order they appear: "/users/:id/posts/:pid"
+	// gives id, then pid. A '*' without a name has the key "". It is empty for a
+	// route without parameters and for a request no route matched. It belongs to
+	// the request: copy it before keeping it after the handler returns.
+	Params    []Param
+	JWTClaims map[string]any
+	Locals    map[string]any
 	// Codec, when set, is used by JSON and Bind instead of go-json.
 	Codec *JSONCodec
 	// Validator, when set, is used by Bind instead of Validate.
