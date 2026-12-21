@@ -42,6 +42,7 @@ var (
 	timeType        = reflect.TypeFor[time.Time]()
 	jsonMarshaler   = reflect.TypeFor[interface{ MarshalJSON() ([]byte, error) }]()
 	textMarshaler   = reflect.TypeFor[encoding.TextMarshaler]()
+	defaulter       = reflect.TypeFor[interface{ SetDefaults() }]()
 	fileHeaderType  = reflect.TypeFor[*multipart.FileHeader]()
 	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
 	securitySchemes = map[string]json.RawMessage{
@@ -115,6 +116,7 @@ type schema struct {
 	Required             []string        `json:"required,omitempty"`
 	AnyOf                []*schema       `json:"anyOf,omitempty"`
 	AllOf                []*schema       `json:"allOf,omitempty"`
+	Not                  *schema         `json:"not,omitempty"`
 }
 
 type jfield struct {
@@ -131,6 +133,10 @@ type gen struct {
 	order []reflect.Type
 	defs  map[reflect.Type]*schema
 	opIDs map[string]bool
+	walk  map[reflect.Type]bool
+
+	filled  map[string]bool
+	unknown bool
 }
 
 func (o obj) MarshalJSON() ([]byte, error) {
@@ -245,7 +251,14 @@ func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
 		return nil, err
 	}
 
+	shapes := make(map[string]string, len(paths))
+	for _, p := range paths {
+		shapes[shape(p.k)] = p.k
+	}
 	for _, p := range auto {
+		if other, ok := shapes[shape(p.k)]; ok && other != p.k {
+			return nil, fmt.Errorf("the Spec's path %s and the typed route path %s are one path with different parameter names", other, p.k)
+		}
 		i := paths.find(p.k)
 		if i < 0 {
 			paths = append(paths, p)
@@ -303,6 +316,9 @@ func parseObj(b []byte) (obj, error) {
 		if err := dec.Decode(&raw); err != nil {
 			return nil, err
 		}
+		if o.find(k) >= 0 {
+			return nil, fmt.Errorf("the key %q appears twice", k)
+		}
 		o = append(o, kv{k, raw})
 	}
 	return o, nil
@@ -313,7 +329,7 @@ func newGen(reserved map[string]bool) *gen {
 	for k := range reserved {
 		used[k] = true
 	}
-	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}}
+	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}, walk: map[reflect.Type]bool{}}
 }
 
 func (g *gen) schemas() obj {
@@ -326,8 +342,13 @@ func (g *gen) schemas() obj {
 
 func (g *gen) paths(routes []Route, security, errorBody bool) (obj, error) {
 	var paths obj
+	shapes := map[string]string{}
 	for _, r := range routes {
 		p, keys := convertPath(r.Path)
+		if other, ok := shapes[shape(p)]; ok && other != p {
+			return nil, fmt.Errorf("%s and %s are one path with different parameter names", other, p)
+		}
+		shapes[shape(p)] = p
 		op := g.operation(r, keys, security, errorBody)
 		method := strings.ToLower(r.Method)
 		i := paths.find(p)
@@ -384,6 +405,20 @@ func (g *gen) operationID(method, path string) string {
 	return id
 }
 
+func shape(p string) string {
+	var b strings.Builder
+	for {
+		i := strings.IndexByte(p, '{')
+		j := strings.IndexByte(p[i+1:], '}')
+		if i < 0 || j < 0 {
+			b.WriteString(p)
+			return b.String()
+		}
+		b.WriteString(p[:i+1])
+		p = p[i+1+j:]
+	}
+}
+
 func convertPath(p string) (string, []string) {
 	var b strings.Builder
 	var keys []string
@@ -418,11 +453,14 @@ func (g *gen) operation(r Route, keys []string, security, errorBody bool) obj {
 	if len(r.Tags) > 0 {
 		op = append(op, kv{"tags", r.Tags})
 	}
+	g.filled, g.unknown = defaulted(r.In)
 	params, form := g.inputs(r.In, keys)
+	body := g.requestBody(r.In, form)
+	g.filled, g.unknown = nil, false
 	if len(params) > 0 {
 		op = append(op, kv{"parameters", params})
 	}
-	if body := g.requestBody(r.In, form); body != nil {
+	if body != nil {
 		op = append(op, kv{"requestBody", body})
 	}
 	op = append(op, kv{"responses", g.responses(r, errorBody)})
@@ -485,6 +523,9 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 
 func (g *gen) param(sf reflect.StructField, name, in string) obj {
 	s, required := g.fieldSchema(sf, false, false)
+	if g.optional(sf) {
+		required = false
+	}
 	p := obj{{"name", name}, {"in", in}, {"required", required}}
 	if d := sf.Tag.Get("doc"); d != "" {
 		p = append(p, kv{"description", d})
@@ -497,6 +538,15 @@ func (g *gen) requestBody(in reflect.Type, form []reflect.StructField) obj {
 	var content obj
 	required := false
 	body := g.structSchema(in, isSourceField)
+	if g.unknown {
+		body.Required = nil
+	} else if len(g.filled) > 0 {
+		for _, f := range jsonFields(in, isSourceField) {
+			if g.filled[f.sf.Name] {
+				body.Required = slices.DeleteFunc(body.Required, func(n string) bool { return n == f.name })
+			}
+		}
+	}
 	if len(body.Properties) > 0 {
 		content = append(content, kv{"application/json", obj{{"schema", body}}})
 		required = len(body.Required) > 0
@@ -510,12 +560,14 @@ func (g *gen) requestBody(in reflect.Type, form []reflect.StructField) obj {
 				continue
 			}
 			var s *schema
-			req, file := hasRequired(sf.Tag.Get("validate")), true
+			tag := sf.Tag.Get("validate")
+			req, file := rulesFailZero(sf.Type, tag), true
 			switch sf.Type {
 			case fileHeaderType:
 				s = &schema{Type: "string", ContentMediaType: "application/octet-stream"}
 			case fileHeadersType:
 				s = &schema{Type: "array", Items: &schema{Type: "string", ContentMediaType: "application/octet-stream"}}
+				applyRules(s, catList, tag, false)
 			default:
 				s, req = g.fieldSchema(sf, false, false)
 				file = false
@@ -524,6 +576,9 @@ func (g *gen) requestBody(in reflect.Type, form []reflect.StructField) obj {
 				s.Description = d
 			}
 			multi.Properties = append(multi.Properties, kv{name, s})
+			if g.optional(sf) {
+				req = false
+			}
 			if req {
 				multi.Required = append(multi.Required, name)
 				required = true
@@ -601,6 +656,13 @@ func errorSchema() *schema {
 }
 
 func (g *gen) schemaOf(t reflect.Type) *schema {
+	if t.Name() != "" && t.Kind() != reflect.Struct {
+		if g.walk[t] {
+			return &schema{}
+		}
+		g.walk[t] = true
+		defer delete(g.walk, t)
+	}
 	if t.Kind() == reflect.Pointer {
 		return nullable(g.schemaOf(t.Elem()))
 	}
@@ -764,7 +826,8 @@ func (g *gen) structSchema(t reflect.Type, skip func(reflect.StructField) bool) 
 
 func (g *gen) fieldSchema(sf reflect.StructField, quoted, null bool) (*schema, bool) {
 	base, isPtr := sf.Type, false
-	for base.Kind() == reflect.Pointer {
+	for seen := map[reflect.Type]bool{}; base.Kind() == reflect.Pointer && !seen[base]; {
+		seen[base] = true
 		base, isPtr = base.Elem(), true
 	}
 	var s *schema
@@ -777,9 +840,29 @@ func (g *gen) fieldSchema(sf reflect.StructField, quoted, null bool) (*schema, b
 	if quoted || special(base) != nil || !matches(s, cat) {
 		cat = catOther
 	}
-	required := applyRules(s, cat, sf.Tag.Get("validate"), isPtr)
-	if !isPtr && zeroFails(base, sf.Tag.Get("validate")) {
+	tag := sf.Tag.Get("validate")
+	required := applyRules(s, cat, tag, isPtr)
+	if !isPtr && zeroFails(base, tag) {
 		required = true
+	}
+	if !isPtr && hasRequired(tag) && s.Ref == "" && s.AnyOf == nil {
+		switch base.Kind() {
+		case reflect.Bool:
+			if !quoted {
+				s.Const = json.RawMessage(`true`)
+			}
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+			reflect.Float32, reflect.Float64:
+			if quoted {
+				s.Not = &schema{Const: json.RawMessage(`"0"`)}
+			} else {
+				s.Not = &schema{Const: json.RawMessage(`0`)}
+			}
+		}
+	}
+	if bothSources(sf) {
+		required = false
 	}
 	if null && !required && (isPtr || base.Kind() == reflect.Slice || base.Kind() == reflect.Map) {
 		s = nullable(s)
@@ -788,6 +871,48 @@ func (g *gen) fieldSchema(sf reflect.StructField, quoted, null bool) (*schema, b
 		s.Description = d
 	}
 	return s, required
+}
+
+func defaulted(t reflect.Type) (filled map[string]bool, unknown bool) {
+	if !t.Implements(defaulter) && !reflect.PointerTo(t).Implements(defaulter) {
+		return nil, false
+	}
+	v := reflect.New(t)
+	defer func() {
+		if recover() != nil {
+			filled, unknown = nil, true
+		}
+	}()
+	v.Interface().(interface{ SetDefaults() }).SetDefaults()
+	filled = map[string]bool{}
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		for i := 0; i < v.NumField(); i++ {
+			sf := v.Type().Field(i)
+			if sf.Anonymous && sf.Type.Kind() == reflect.Struct {
+				walk(v.Field(i))
+				continue
+			}
+			if !v.Field(i).IsZero() {
+				filled[sf.Name] = true
+			}
+		}
+	}
+	walk(v.Elem())
+	return filled, false
+}
+
+func (g *gen) optional(sf reflect.StructField) bool {
+	return g.unknown || g.filled[sf.Name]
+}
+
+func bothSources(sf reflect.StructField) bool {
+	name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
+	if name == "-" {
+		return false
+	}
+	_, hasJSON := sf.Tag.Lookup("json")
+	return hasJSON && (sf.Tag.Get("query") != "" || sf.Tag.Get("header") != "" || sf.Tag.Get("form") != "")
 }
 
 func categoryOf(t reflect.Type) category {
@@ -842,7 +967,7 @@ func applyRules(s *schema, cat category, tag string, isPtr bool) bool {
 				}
 			}
 		case "omitempty":
-			if after == nil && (cat == catString || cat == catInt || cat == catUint || cat == catFloat) {
+			if after == nil && !isPtr && (cat == catString || cat == catInt || cat == catUint || cat == catFloat) {
 				after = &schema{}
 				target = after
 			}
@@ -856,13 +981,13 @@ func applyRules(s *schema, cat category, tag string, isPtr bool) bool {
 			}
 		case "min", "max", "len":
 			n, err := strconv.ParseFloat(arg, 64)
-			if err != nil || math.IsNaN(n) {
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 				continue
 			}
 			size(target, cat, name, n)
 		case "gt", "gte", "lt", "lte":
 			n, err := strconv.ParseFloat(arg, 64)
-			if err != nil || math.IsNaN(n) || (cat != catInt && cat != catUint && cat != catFloat) {
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || (cat != catInt && cat != catUint && cat != catFloat) {
 				continue
 			}
 			switch name {
@@ -894,6 +1019,9 @@ func applyRules(s *schema, cat category, tag string, isPtr bool) bool {
 func zeroFails(t reflect.Type, tag string) bool {
 	if rulesFailZero(t, tag) {
 		return true
+	}
+	if t.Kind() == reflect.Array && t.Len() > 0 && t.Elem().Kind() == reflect.Struct {
+		return zeroFails(t.Elem(), "")
 	}
 	if t.Kind() != reflect.Struct {
 		return false
