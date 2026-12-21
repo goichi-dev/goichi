@@ -66,7 +66,7 @@ func (p *Proxy) doUpgrade(c *core.Context, up *upstream) error {
 	ctx.Request.CopyTo(req)
 	p.setForwardHeaders(c, req)
 	_, _, base := dialTarget(target.URL)
-	req.SetRequestURI(base + p.rewritePath(string(ctx.Path())))
+	req.SetRequestURI(base + p.rewritePath(c.Route, string(ctx.Path())))
 	if q := ctx.URI().QueryString(); len(q) > 0 {
 		req.SetRequestURI(string(req.RequestURI()) + "?" + string(q))
 	}
