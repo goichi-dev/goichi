@@ -31,6 +31,12 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Changed
 
+- **Go 1.27.5 or later is required.** Go 1.26 is no longer supported, and every
+  module of goichi says `go 1.27.5` in its `go.mod`.
+- The X-Request-ID that `RequestID` makes is now a UUIDv7 from Go's `uuid`
+  package, such as `01a293e0-8bee-7f4e-a1ca-385c353362e6`. It starts with the
+  time, so IDs sort in the order they were made. It was 32 random hex digits. An
+  incoming X-Request-ID is kept by the same rule as before.
 - `goichi.New` takes the `Config` as an optional argument: `goichi.New()` is an app
   with the defaults. `goichi.New(goichi.Config{...})` is unchanged.
 - **fasthttp v1.84.0.** Closing a hijacked connection, such as a WebSocket, now
@@ -43,6 +49,11 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 - `Bind` reads a struct type's tags once and keeps what it found, instead of on
   every request: a JSON body with header, query and param fields binds about a
   fifth faster, with the same allocations.
+
+### Removed
+
+- `utils.UUID4` to `utils.UUID8`, deprecated since v0.22.0. Use `uuid.NewV4` of
+  Go's `uuid` package, or `uuid.NewV7` for IDs that sort by time.
 
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).

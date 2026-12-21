@@ -45,7 +45,7 @@ whichever protocol the caller speaks.
 go get github.com/goichi-dev/goichi
 ```
 
-Requires Go 1.26 or later.
+Requires Go 1.27.5 or later.
 
 ## Quick Start
 
