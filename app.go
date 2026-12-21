@@ -162,10 +162,8 @@ type DocsConfig struct {
 	Security    openapi.SecurityScheme
 	Filter      func(*RouteInfo) bool
 
-	// Version is the version of the API shown in the document. Empty takes the
-	// version of the module the program was built from when go build stamped a
-	// tagged version, or 1.0.0 otherwise: under go run, and for a build of an
-	// untagged or modified checkout, whose pseudo-version would show its commit.
+	// Version is the version of the API shown in the document. Empty shows none:
+	// the version the program was built from is not shown unless you set it.
 	Version string
 	// Spec is an existing Swagger 2.0 or OpenAPI 3 document in JSON, such as the
 	// swagger.json swag writes. The page shows it as it is, so Title, Desc, Version,
@@ -841,7 +839,7 @@ func (a *App) autoSchema(config DocsConfig) ([]byte, error) {
 	if security == openapi.SecurityNone {
 		security = a.Config.Security
 	}
-	return autodoc.Build(autodoc.Options{Title: config.Title, Desc: config.Desc, Version: docsVersion(config.Version), Security: string(security), ErrorBody: errorBody}, routes)
+	return autodoc.Build(autodoc.Options{Title: config.Title, Desc: config.Desc, Version: config.Version, Security: string(security), ErrorBody: errorBody}, routes)
 }
 
 func (a *App) generateSchema(config DocsConfig) string {
@@ -876,32 +874,9 @@ func (a *App) generateSchema(config DocsConfig) string {
 		security = a.Config.Security
 	}
 	spec := openapi.GenerateSchema(config.Title, config.Desc, raw, security)
-	if v := docsVersion(config.Version); v != "1.0.0" {
+	if v := config.Version; v != "1.0.0" {
 		quoted, _ := json.Marshal(v)
 		spec = strings.Replace(spec, `,"version":"1.0.0"},`, `,"version":`+string(quoted)+`},`, 1)
 	}
 	return spec
-}
-
-func docsVersion(v string) string {
-	if v != "" {
-		return v
-	}
-	if info, ok := debug.ReadBuildInfo(); ok && releaseVersion(info.Main.Version) {
-		return info.Main.Version
-	}
-	return "1.0.0"
-}
-
-func releaseVersion(v string) bool {
-	if !strings.HasPrefix(v, "v") || strings.Contains(v, "+") {
-		return false
-	}
-	i := strings.LastIndexByte(v, '-')
-	if i < 14 {
-		return true
-	}
-	hash, stamp := v[i+1:], v[i-14:i]
-	isHash := len(hash) == 12 && strings.Trim(hash, "0123456789abcdef") == ""
-	return !isHash || strings.Trim(stamp, "0123456789") != ""
 }

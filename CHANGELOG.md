@@ -13,12 +13,24 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Changed
 
+- `Bind` reads a slice field tagged `header` as the header's comma-separated
+  list: `X-Tags: a, b` gives two elements, as two `X-Tags` lines do (RFC 9110
+  section 5.3), and as the OpenAPI document of a typed route says. Commas inside
+  double quotes do not split, and empty elements are dropped. It took each line
+  as one element, so `a, b` was one string or a failed number.
+- `DocsConfig.Version` left empty shows no version in the document. It showed
+  the tagged version of the module the program was built from, which tells
+  anyone who can read the docs which release runs; set `Version` to show one.
 - `Context.Params` is documented: the parameters of the matched route, names
   and values in path order, for middleware that needs every parameter, as
   Fiber's `c.Route().Params` gives their names.
 
 ### Fixed
 
+- The OpenAPI document of a typed route listed, in the request body, the
+  `query`, `param` and `header` fields of an embedded struct that has a JSON
+  name, such as `Filter` in ``struct{ Filter `json:"filter"` }``. `Bind` never
+  takes them from the body; they are now left out of it and stay parameters.
 - `Context.Status` with a code outside 200-599 sets 500, and `JSON`, `Text`,
   `HTML` and `Bytes` then return an error for the error handler, as a `Reply`
   status outside that range already did. A 1xx status written as the answer
