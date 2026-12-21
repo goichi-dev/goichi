@@ -8,6 +8,26 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.22.3] - 2026-12-21
+
+### Security
+
+- **`Bind` filled upload fields from a JSON body.** A `*multipart.FileHeader` or
+  `[]*multipart.FileHeader` field took a JSON object of the same name, so a
+  client could send `{"File": {"Filename": "x", "Size": 5}}` instead of an upload:
+  `validate:"required"` passed, and the file's name and size were the client's.
+  Opening it failed. Upload fields now take only the files of a multipart form.
+
+### Changed
+
+- `Bind` looks up which fields a JSON body may not fill once per call instead of
+  twice, which 0.22.2 started doing on every JSON body.
+
+## [0.22.2] - 2026-12-20
+
 ### Security
 
 - **fasthttp v1.83.0.** Its security fixes reach goichi:
@@ -23,6 +43,14 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   Since the same release, a net/http handler under `WrapHTTP` gets a context that
   wraps the `RequestCtx`: read it with
   `r.Context().Value(fasthttpadaptor.RequestCtxKey)` instead of a type assertion.
+- **`Bind` filled header, query and param fields from a JSON body.** A field
+  tagged `header`, `query` or `param` and without a `json` tag took a body key of
+  the same name, in any letter case, whenever the request did not carry that
+  header or parameter. A client could so set `UserID string \`header:"X-User-ID"\``
+  to any value on a request that a proxy in front of goichi had left without
+  the header. Such a field now takes its value only from where its tag says, or
+  keeps the value it had before `Bind`. A field that should also be read from the
+  body needs a `json` tag.
 
 ### Changed
 
@@ -48,9 +76,6 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   or at shutdown, whichever is first.
 - The `url` validation rule refused control characters only before the `#`: a
   fragment could hold a line break or a DEL. It now refuses them anywhere.
-
-OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
-with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.22.1] - 2026-12-16
 
@@ -1316,7 +1341,9 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.22.3...HEAD
+[0.22.3]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.3
+[0.22.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.2
 [0.22.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.1
 [0.22.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.22.0
 [0.21.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.21.0

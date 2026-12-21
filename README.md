@@ -102,7 +102,7 @@ app.SetNotFound(func(c *goichi.Context) error {
 body is read by its `Content-Type`: a form (`application/x-www-form-urlencoded`
 or `multipart/form-data`) fills the fields tagged `form`, anything else is
 decoded as JSON. Fields tagged `query`, `param` and `header` come from the URL
-and the headers:
+and the headers, never from the body unless they also have a `json` tag:
 
 ```go
 type CreateOrder struct {
