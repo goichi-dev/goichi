@@ -31,12 +31,12 @@ func Compress() core.Middleware {
 			}
 			res := &c.RequestCtx.Response
 			if res.IsBodyStream() || len(res.Body()) < 1024 || res.StatusCode() == fasthttp.StatusPartialContent ||
-				len(res.Header.Peek("Content-Encoding")) > 0 ||
+				len(res.Header.PeekCanonical(keyContentEncoding)) > 0 ||
 				precompressed(res.Header.ContentType()) {
 				return nil
 			}
 
-			ae := c.RequestCtx.Request.Header.Peek("Accept-Encoding")
+			ae := c.RequestCtx.Request.Header.PeekCanonical(keyAcceptEncoding)
 			var coding string
 			switch {
 			case acceptsCoding(ae, "gzip"):
@@ -50,7 +50,7 @@ func Compress() core.Middleware {
 				return nil
 			}
 			res.Header.Set("Content-Encoding", coding)
-			if tag := res.Header.Peek("ETag"); len(tag) > 0 && tag[0] == '"' {
+			if tag := res.Header.PeekCanonical(keyETag); len(tag) > 0 && tag[0] == '"' {
 				res.Header.Set("ETag", "W/"+string(tag))
 			}
 			addVary(&res.Header)
