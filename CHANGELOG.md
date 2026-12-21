@@ -21,6 +21,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `DocsConfig.Version` left empty shows no version in the document. It showed
   the tagged version of the module the program was built from, which tells
   anyone who can read the docs which release runs; set `Version` to show one.
+- `Context.Params` is documented: the parameters of the matched route, names
+  and values in path order, for middleware that needs every parameter, as
+  Fiber's `c.Route().Params` gives their names.
 
 ### Fixed
 
