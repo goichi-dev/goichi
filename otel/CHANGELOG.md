@@ -6,10 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+Requires goichi v0.23.0 or later.
+
 ### Changed
 
 - Go 1.27.5 or later is required.
+- An error answered by an app's `ErrorHandler` with a status below 400 is
+  recorded with the status of a `goichi.HTTPError` it carries, instead of 500.
 - `google.golang.org/grpc` moves from v1.85.1 to v1.86.0.
+- `github.com/valyala/fasthttp` moves from v1.83.0 to v1.84.0.
 
 ## [0.2.1] - 2026-12-11
 
