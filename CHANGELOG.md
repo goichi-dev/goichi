@@ -30,7 +30,7 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   operation gets an `operationId` such as `get-users-by-id`. With `Spec`, the
   typed routes are added to an existing OpenAPI 3.1 document.
 - `DocsConfig.Version` sets the version shown in the document; empty takes the
-  version of the module the program was built from.
+  tagged version of the module the program was built from, or `1.0.0`.
 
 ### Changed
 
