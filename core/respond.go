@@ -10,6 +10,9 @@ type Map = map[string]any
 
 // Text writes s as plain text.
 func (c *Context) Text(s string) error {
+	if c.refused {
+		return c.statusError()
+	}
 	c.RequestCtx.SetContentType(contentText)
 	c.RequestCtx.SetBodyString(s)
 	return nil
@@ -18,6 +21,9 @@ func (c *Context) Text(s string) error {
 // HTML writes s as a page. Nothing in s is escaped: build it with
 // html/template when any part of it comes from a user.
 func (c *Context) HTML(s string) error {
+	if c.refused {
+		return c.statusError()
+	}
 	c.RequestCtx.SetContentType(contentHTML)
 	c.RequestCtx.SetBodyString(s)
 	return nil
@@ -27,6 +33,9 @@ func (c *Context) HTML(s string) error {
 // it is empty. Do not take the type from the request: "text/html" would turn
 // b into a page of your site. To send an upload back, use SendFile or Download.
 func (c *Context) Bytes(contentType string, b []byte) error {
+	if c.refused {
+		return c.statusError()
+	}
 	if contentType == "" {
 		contentType = octetStream
 	}
