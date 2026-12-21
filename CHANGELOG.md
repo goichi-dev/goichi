@@ -11,6 +11,12 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Changed
+
+- `Context.Params` is documented: the parameters of the matched route, names
+  and values in path order, for middleware that needs every parameter, as
+  Fiber's `c.Route().Params` gives their names.
+
 ### Fixed
 
 - `Context.Status` with a code outside 200-599 sets 500, and `JSON`, `Text`,
