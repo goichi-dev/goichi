@@ -177,6 +177,9 @@ func scheme(c *core.Context) string {
 }
 
 func errorStatus(err error) int {
+	if he, ok := errors.AsType[*core.HTTPError](err); ok && he != nil && he.Status >= 400 && he.Status <= 599 {
+		return he.Status
+	}
 	if _, ok := errors.AsType[*core.ValidationError](err); ok {
 		return fasthttp.StatusUnprocessableEntity
 	}
