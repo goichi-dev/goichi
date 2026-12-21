@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/logtext"
@@ -336,7 +337,8 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 	defer releaseContext(pc)
 
 	method := string(ctx.Method())
-	path := r.matchPath(string(ctx.Path()))
+	raw := ctx.Path()
+	path := r.matchPath(unsafe.String(unsafe.SliceData(raw), len(raw)))
 	if path == "" {
 		path = "/"
 	}
@@ -350,7 +352,7 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 			handler, params = root.search(path[1:], r.foldCase(), pc.params[:0])
 		}
 		if handler != nil {
-			r.run(pc, ctx, handler, params, nil)
+			r.run(pc, ctx, handler, ownValues(path, params), nil)
 			return
 		}
 	}
@@ -373,7 +375,7 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 					handler, params = root.search(path[1:], r.foldCase(), pc.params[:0])
 				}
 				if handler != nil {
-					r.run(pc, ctx, handler, params, nil)
+					r.run(pc, ctx, handler, ownValues(path, params), nil)
 					ctx.Response.ResetBody()
 					return
 				}
@@ -385,6 +387,27 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 	}
 
 	r.run(pc, ctx, r.fallback.notFound, nil, nil)
+}
+
+// ownValues points the values of params, which are views into path, at one
+// copy of path. path is matched without a copy, as a view into the request's
+// buffer, which fasthttp reuses for the next request; a value a handler keeps
+// must not change under it. A route without parameters needs no copy at all.
+func ownValues(path string, params []capture) []capture {
+	if len(params) == 0 {
+		return params
+	}
+	owned := strings.Clone(path)
+	base := uintptr(unsafe.Pointer(unsafe.StringData(path)))
+	for i := range params {
+		v := params[i].Value
+		if v == "" {
+			continue
+		}
+		off := int(uintptr(unsafe.Pointer(unsafe.StringData(v))) - base)
+		params[i].Value = owned[off : off+len(v)]
+	}
+	return params
 }
 
 func withRoute(route string, next Handler) Handler {
