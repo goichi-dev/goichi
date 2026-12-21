@@ -15,6 +15,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - The router finds the tree of a standard method (GET, POST, PUT, PATCH,
   DELETE, HEAD, OPTIONS) without a map lookup, about 15 ns less per request.
+- `Bind` and typed handlers allocate less: the fields a body may not set are
+  copied aside before the body is decoded only when they already hold a value,
+  and zeroed again after it otherwise. A `Bind` of a fresh struct with query,
+  header and JSON fields went from 4 allocations to 1, about 10% faster.
 - A request to a route without parameters no longer allocates: the router
   matches the path where fasthttp holds it and copies it only for a route with
   parameters, whose values a handler may keep after the request.

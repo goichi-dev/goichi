@@ -293,32 +293,36 @@ func keepSourceFields(rv reflect.Value, fields [][]int) []reflect.Value {
 	if len(fields) == 0 {
 		return nil
 	}
-	kept := make([]reflect.Value, len(fields))
+	var kept []reflect.Value
 	for i, index := range fields {
 		f, err := rv.FieldByIndexErr(index)
 		if err != nil {
 			continue
 		}
 		f = settable(f)
+		if f.IsZero() {
+			continue
+		}
+		if kept == nil {
+			kept = make([]reflect.Value, len(fields))
+		}
 		kept[i] = reflect.New(f.Type()).Elem()
 		kept[i].Set(f)
 	}
 	return kept
 }
 
-// restoreSourceFields puts back what keepSourceFields copied, and zeroes such a
-// field in an embedded struct the body's decoding allocated.
+// restoreSourceFields puts back what keepSourceFields copied and zeroes every
+// other such field, the ones that were zero and those in an embedded struct
+// the body's decoding allocated.
 func restoreSourceFields(rv reflect.Value, fields [][]int, kept []reflect.Value) {
 	for i, index := range fields {
-		if i >= len(kept) {
-			return
-		}
 		f, err := rv.FieldByIndexErr(index)
 		if err != nil {
 			continue
 		}
 		f = settable(f)
-		if kept[i].IsValid() {
+		if i < len(kept) && kept[i].IsValid() {
 			f.Set(kept[i])
 		} else {
 			f.SetZero()
