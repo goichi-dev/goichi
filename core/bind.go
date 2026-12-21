@@ -114,11 +114,12 @@ func (c *Context) Bind(v any) error {
 		if c.Codec != nil && c.Codec.Unmarshal != nil {
 			unmarshal = c.Codec.Unmarshal
 		}
-		keep := keepSourceFields(rv)
+		fields := sourceFieldsOf(rv.Type())
+		keep := keepSourceFields(rv, fields)
 		if err := unmarshal(body, v); err != nil {
 			return &BindError{Err: fmt.Errorf("invalid JSON: %w", err)}
 		}
-		restoreSourceFields(rv, keep)
+		restoreSourceFields(rv, fields, keep)
 	}
 
 	if err := c.bindRecursive(rv, form); err != nil {
@@ -196,8 +197,7 @@ func sourceFieldsOf(t reflect.Type) [][]int {
 
 // keepSourceFields copies the fields sourceFieldsOf lists before a JSON body is
 // decoded into rv, so that restoreSourceFields can undo what the body set.
-func keepSourceFields(rv reflect.Value) []reflect.Value {
-	fields := sourceFieldsOf(rv.Type())
+func keepSourceFields(rv reflect.Value, fields [][]int) []reflect.Value {
 	if len(fields) == 0 {
 		return nil
 	}
@@ -216,8 +216,8 @@ func keepSourceFields(rv reflect.Value) []reflect.Value {
 
 // restoreSourceFields puts back what keepSourceFields copied, and zeroes such a
 // field in an embedded struct the body's decoding allocated.
-func restoreSourceFields(rv reflect.Value, kept []reflect.Value) {
-	for i, index := range sourceFieldsOf(rv.Type()) {
+func restoreSourceFields(rv reflect.Value, fields [][]int, kept []reflect.Value) {
+	for i, index := range fields {
 		if i >= len(kept) {
 			return
 		}
