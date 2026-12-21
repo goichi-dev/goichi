@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -128,12 +129,19 @@ func (c *Context) Bind(v any) error {
 
 	if p, ok := v.(interface{ SetDefaults() }); ok {
 		p.SetDefaults()
-	} else if p, ok := rv.Addr().Interface().(interface{ SetDefaults() }); ok {
-		p.SetDefaults()
 	}
 
 	if c.Validator == nil {
-		return Validate(v)
+		vp := plan.validation(rv.Type())
+		if vp == nil {
+			return nil
+		}
+		var errs []string
+		vp.check(rv, "", &errs)
+		if len(errs) > 0 {
+			return &ValidationError{Fields: errs}
+		}
+		return nil
 	}
 	err := c.Validator(v)
 	if err == nil {
@@ -148,8 +156,20 @@ func (c *Context) Bind(v any) error {
 // bindPlan is what Bind needs from a struct type's tags, read once per type:
 // the fields to fill from the request, and the fields a JSON body may not fill.
 type bindPlan struct {
-	fields []bindField
-	source [][]int
+	fields   []bindField
+	source   [][]int
+	validate atomic.Pointer[validationRef]
+}
+
+type validationRef struct{ plan *typePlan }
+
+func (p *bindPlan) validation(t reflect.Type) *typePlan {
+	if r := p.validate.Load(); r != nil {
+		return r.plan
+	}
+	r := &validationRef{plan: planFor(t)}
+	p.validate.Store(r)
+	return r.plan
 }
 
 type bindField struct {
