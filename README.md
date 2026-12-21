@@ -88,7 +88,8 @@ middleware, groups and error handling, and mix freely in one app.
 Paths support `:name` parameters and a trailing `*rest` catch-all. Static segments
 take priority over parameters, which take priority over the catch-all. The catch-all
 also matches an empty rest: `/files/*path` answers `/files/` and, unless
-`StrictSlash` is set, `/files`, with `path` empty.
+`StrictSlash` is set, `/files`, with `path` empty. An unnamed catch-all, `/files/*`, is
+read with `c.Param("*")`.
 
 `c.Param("id")` reads one parameter. `c.Params` lists those of the matched route,
 names and values in path order, for middleware that works on every route, such as

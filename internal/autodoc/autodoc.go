@@ -420,6 +420,15 @@ func shape(p string) string {
 	}
 }
 
+// pathName is the name the document gives the parameter key: "wildcard" for
+// the unnamed catch-all, whose key is "*".
+func pathName(key string) string {
+	if key == "*" {
+		return "wildcard"
+	}
+	return key
+}
+
 func convertPath(p string) (string, []string) {
 	var b strings.Builder
 	var keys []string
@@ -434,10 +443,10 @@ func convertPath(p string) (string, []string) {
 			}
 			key := p[i+1 : end]
 			if key == "" {
-				key = "wildcard"
+				key = "*"
 			}
 			keys = append(keys, key)
-			b.WriteString("{" + key + "}")
+			b.WriteString("{" + pathName(key) + "}")
 			i = end - 1
 		default:
 			b.WriteByte(p[i])
@@ -517,12 +526,12 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []formField) {
 	params := make([]obj, 0, len(keys)+len(query)+len(header))
 	for _, key := range keys {
 		if sf, ok := pathFields[key]; ok {
-			p := g.param(sf, key, "path")
+			p := g.param(sf, pathName(key), "path")
 			p[2].v = true
 			params = append(params, p)
 			continue
 		}
-		params = append(params, obj{{"name", key}, {"in", "path"}, {"required", true}, {"schema", &schema{Type: "string"}}})
+		params = append(params, obj{{"name", pathName(key)}, {"in", "path"}, {"required", true}, {"schema", &schema{Type: "string"}}})
 	}
 	params = append(params, query...)
 	return append(params, header...), form

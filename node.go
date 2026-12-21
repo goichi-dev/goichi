@@ -232,6 +232,9 @@ func routeKeys(path string) ([]string, error) {
 			if strings.IndexByte(path[i:], '/') != -1 {
 				return nil, fmt.Errorf("goichi: the catch-all in route %q must be its last segment", path)
 			}
+			if path[i+1:] == "" {
+				return append(keys, "*"), nil
+			}
 			return append(keys, path[i+1:]), nil
 		}
 	}

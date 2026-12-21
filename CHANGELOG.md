@@ -13,6 +13,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Changed
 
+- The value of an unnamed catch-all, such as `/files/*`, is read with
+  `c.Param("*")`, and a typed handler fills a field tagged `param:"*"`, as in
+  Fiber; `c.Params` gives it the key `*`. It had an empty key, so only
+  `c.Param("")` read it. The OpenAPI document still names it `wildcard`.
 - The router finds the tree of a standard method (GET, POST, PUT, PATCH,
   DELETE, HEAD, OPTIONS) without a map lookup, about 15 ns less per request.
 - `Bind` and typed handlers allocate less: the fields a body may not set are
