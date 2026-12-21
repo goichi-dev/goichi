@@ -11,6 +11,15 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Fixed
+
+- `Context.Status` with a code outside 200-599 sets 500, and `JSON`, `Text`,
+  `HTML` and `Bytes` then return an error for the error handler, as a `Reply`
+  status outside that range already did. A 1xx status written as the answer
+  left the client waiting for another one on the same connection, so the next
+  request's answer was read as this one's; 0 was sent as 200. Code that called
+  `Status` with such a code now answers 500: use a status from 200 to 599.
+
 ## [0.23.0] - 2026-12-21
 
 ### Added

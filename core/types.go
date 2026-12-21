@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/utils"
@@ -141,9 +142,11 @@ type Context struct {
 	// sets it.
 	Requests *reqctx.Server
 
-	ctx     context.Context
-	base    *reqctx.Ctx
-	private bool
+	ctx       context.Context
+	base      *reqctx.Ctx
+	private   bool
+	refused   bool
+	badStatus int
 }
 
 // SetPrivate marks the answer as meant for this client alone, so the Cache
@@ -168,6 +171,7 @@ func (c *Context) AnswerError(err error) {
 	if answered, ok := c.Get(answeredErrorKey).(error); ok && errors.Is(err, answered) {
 		return
 	}
+	c.refused = false
 	_ = c.ErrorHandler(c, err)
 	c.Set(answeredErrorKey, err)
 }
@@ -200,14 +204,29 @@ func (c *Context) JWT() map[string]any {
 	return c.JWTClaims
 }
 
-// Status sets the response status code and returns c for chaining.
+// Status sets the response status code and returns c for chaining. A code
+// outside 200-599 sets 500 instead, and JSON, Text, HTML and Bytes then return
+// an error for the error handler: a 1xx status written as the answer would
+// leave the client waiting for another one on the same connection.
 func (c *Context) Status(code int) *Context {
+	c.refused = code < 200 || code > 599
+	if c.refused {
+		c.badStatus = code
+		code = StatusInternalServerError
+	}
 	c.RequestCtx.SetStatusCode(code)
 	return c
 }
 
+func (c *Context) statusError() error {
+	return fmt.Errorf("goichi: status %d is outside 200-599", c.badStatus)
+}
+
 // JSON writes v as an application/json response body.
 func (c *Context) JSON(v any) error {
+	if c.refused {
+		return c.statusError()
+	}
 	c.RequestCtx.Response.ResetBody()
 	c.RequestCtx.SetContentType("application/json")
 	if c.Codec != nil && c.Codec.Marshal != nil {
@@ -346,6 +365,7 @@ func (c *Context) Created(data any) error {
 
 // NoContent responds with status 204 and an empty body.
 func (c *Context) NoContent() error {
+	c.refused = false
 	c.RequestCtx.SetStatusCode(StatusNoContent)
 	return nil
 }
