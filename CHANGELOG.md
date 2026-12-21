@@ -10,6 +10,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Changed
 
+- **fasthttp v1.84.0.** Closing a hijacked connection, such as a WebSocket, now
+  frees its place under `MaxConnsPerIP` at once instead of when its handler
+  returns. With 128 or more open connections, fasthttp now hands an idle keep-alive
+  connection's buffers back to its pools between requests, so the requests of
+  one connection may get different `RequestCtx` values. A handler that keeps
+  anything of its `RequestCtx` after it returns was already wrong; now it shows
+  sooner.
 - `Bind` reads a struct type's tags once and keeps what it found, instead of on
   every request: a JSON body with header, query and param fields binds about a
   fifth faster, with the same allocations.
