@@ -507,6 +507,9 @@ func isSourceField(sf reflect.StructField) bool {
 	if !sf.IsExported() {
 		return false
 	}
+	if sf.Type == fileHeaderType || sf.Type == fileHeadersType {
+		return true
+	}
 	if _, ok := sf.Tag.Lookup("json"); ok {
 		return false
 	}
