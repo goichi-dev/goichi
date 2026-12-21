@@ -816,12 +816,62 @@ func (g *gen) structSchema(t reflect.Type, skip func(reflect.StructField) bool) 
 	s := &schema{Type: "object"}
 	for _, f := range jsonFields(t, skip) {
 		fs, required := g.fieldSchema(f.sf, f.quoted, true)
+		if et := embeddedStruct(f.sf); skip != nil && et != nil && !marshals(et) && hasField(et, skip) {
+			in := g.structSchema(et, skip)
+			in.Description = fs.Description
+			if fs.AnyOf != nil {
+				in = nullable(in)
+			}
+			fs = in
+		}
 		s.Properties = append(s.Properties, kv{f.name, fs})
 		if required {
 			s.Required = append(s.Required, f.name)
 		}
 	}
 	return s
+}
+
+// embeddedStruct returns the struct type of an embedded field, or nil.
+func embeddedStruct(sf reflect.StructField) reflect.Type {
+	if !sf.Anonymous {
+		return nil
+	}
+	t := sf.Type
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return nil
+	}
+	return t
+}
+
+// hasField reports whether t, or a struct embedded in it, has a field match
+// accepts.
+func hasField(t reflect.Type, match func(reflect.StructField) bool) bool {
+	seen := map[reflect.Type]bool{}
+	var walk func(t reflect.Type) bool
+	walk = func(t reflect.Type) bool {
+		if seen[t] {
+			return false
+		}
+		seen[t] = true
+		for i := 0; i < t.NumField(); i++ {
+			sf := t.Field(i)
+			if et := embeddedStruct(sf); et != nil {
+				if walk(et) {
+					return true
+				}
+				continue
+			}
+			if match(sf) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(t)
 }
 
 func (g *gen) fieldSchema(sf reflect.StructField, quoted, null bool) (*schema, bool) {

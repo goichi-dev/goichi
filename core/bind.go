@@ -73,8 +73,9 @@ func (f *formValues) files(key string) []*multipart.FileHeader {
 // json tag is never filled from the body, so a client cannot supply in the body
 // a header or query parameter the request did not carry.
 //
-// A slice field takes every value of a repeated form field, query parameter or
-// header, and a pointer field is allocated only when its value is present. A
+// A slice field takes every value of a repeated form field or query parameter,
+// and every element of a header's comma-separated list, whether the elements
+// come on one line or on several. A pointer field is allocated only when its value is present. A
 // field of type *multipart.FileHeader or []*multipart.FileHeader tagged form
 // receives the uploaded files of that name. If v implements SetDefaults() it is
 // called next, and the result is validated against the struct's validate tags,
@@ -360,7 +361,7 @@ func (c *Context) bindRecursive(rv reflect.Value, fields []bindField, form *form
 			raw = c.Param(bf.param)
 		} else if bf.header != "" {
 			if bf.multi {
-				vals = toStrings(c.RequestCtx.Request.Header.PeekAll(bf.header))
+				vals = headerList(c.RequestCtx.Request.Header.PeekAll(bf.header))
 			} else {
 				raw = c.Header(bf.header)
 			}
@@ -447,6 +448,40 @@ func hasMediaType(ct []byte, mt string) bool {
 		return false
 	}
 	return len(ct) == len(mt) || ct[len(mt)] == ';' || ct[len(mt)] == ' '
+}
+
+// headerList reads the lines of a header as one comma-separated list, as RFC
+// 9110 section 5.3 makes "a, b" and two lines "a" and "b" the same: elements
+// are split at commas outside double quotes, spaces and tabs around them are
+// dropped, and so are empty elements.
+func headerList(lines [][]byte) []string {
+	var out []string
+	for _, line := range lines {
+		start, quoted, escaped := 0, false, false
+		for i := 0; i <= len(line); i++ {
+			if i < len(line) {
+				ch := line[i]
+				switch {
+				case escaped:
+					escaped = false
+					continue
+				case quoted && ch == '\\':
+					escaped = true
+					continue
+				case ch == '"':
+					quoted = !quoted
+					continue
+				case quoted || ch != ',':
+					continue
+				}
+			}
+			if v := bytes.Trim(line[start:i], " \t"); len(v) > 0 {
+				out = append(out, string(v))
+			}
+			start = i + 1
+		}
+	}
+	return out
 }
 
 func toStrings(b [][]byte) []string {
