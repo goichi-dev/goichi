@@ -8,6 +8,12 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Changed
+
+- `Bind` reads a struct type's tags once and keeps what it found, instead of on
+  every request: a JSON body with header, query and param fields binds about a
+  fifth faster, with the same allocations.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
