@@ -133,7 +133,7 @@ check `422` before the handler runs. A route that reads nothing takes
 | `string` | `text/plain` |
 | `[]byte` | `application/octet-stream` |
 | `struct{}` | `204` with no body |
-| `goichi.Reply[T]` | `Body` as above, with `Status` (`0` keeps the default) |
+| `goichi.Reply[T]` | `Body` as above, with `Status` from 200 to 599 (`0` keeps the default, others answer `500`) |
 
 An error is answered as if a plain handler had returned it. For a status and
 message of your own, return a `*goichi.HTTPError`:
