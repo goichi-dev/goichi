@@ -135,6 +135,7 @@ type gen struct {
 	opIDs map[string]bool
 	walk  map[reflect.Type]bool
 
+	inline  map[reflect.Type]bool
 	filled  map[string]bool
 	unknown bool
 }
@@ -329,7 +330,7 @@ func newGen(reserved map[string]bool) *gen {
 	for k := range reserved {
 		used[k] = true
 	}
-	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}, walk: map[reflect.Type]bool{}}
+	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}, walk: map[reflect.Type]bool{}, inline: map[reflect.Type]bool{}}
 }
 
 func (g *gen) schemas() obj {
@@ -470,9 +471,9 @@ func (g *gen) operation(r Route, keys []string, security, errorBody bool) obj {
 	return op
 }
 
-func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructField) {
+func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []formField) {
 	var query, header []obj
-	var form []reflect.StructField
+	var form []formField
 	pathFields := map[string]reflect.StructField{}
 	seen := map[string]bool{}
 	open := map[reflect.Type]bool{}
@@ -493,7 +494,7 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 				continue
 			}
 			if sf.Tag.Get("form") != "" {
-				form = append(form, sf)
+				form = append(form, formField{sf, optional})
 			}
 			if key := sf.Tag.Get("query"); key != "" {
 				if !seen["q"+key] {
@@ -527,6 +528,13 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 	return append(params, header...), form
 }
 
+// formField is a field tagged form, optional when it is in an embedded struct
+// pointer, which stays nil when the request has none of its fields.
+type formField struct {
+	sf       reflect.StructField
+	optional bool
+}
+
 // optionalIf marks parameter p not required when optional: its field is in an
 // embedded struct pointer, which stays nil when the request has none of them.
 func (g *gen) optionalIf(p obj, optional bool) obj {
@@ -549,7 +557,7 @@ func (g *gen) param(sf reflect.StructField, name, in string) obj {
 	return append(p, kv{"schema", s})
 }
 
-func (g *gen) requestBody(in reflect.Type, form []reflect.StructField) obj {
+func (g *gen) requestBody(in reflect.Type, form []formField) obj {
 	var content obj
 	required := false
 	body := g.structSchema(in, isSourceField)
@@ -569,7 +577,8 @@ func (g *gen) requestBody(in reflect.Type, form []reflect.StructField) obj {
 	if len(form) > 0 {
 		urlencoded := &schema{Type: "object"}
 		multi := &schema{Type: "object"}
-		for _, sf := range form {
+		for _, ff := range form {
+			sf := ff.sf
 			name := sf.Tag.Get("form")
 			if multi.Properties.find(name) >= 0 {
 				continue
@@ -591,7 +600,7 @@ func (g *gen) requestBody(in reflect.Type, form []reflect.StructField) obj {
 				s.Description = d
 			}
 			multi.Properties = append(multi.Properties, kv{name, s})
-			if g.optional(sf) {
+			if ff.optional || g.optional(sf) {
 				req = false
 			}
 			if req {
@@ -831,8 +840,10 @@ func (g *gen) structSchema(t reflect.Type, skip func(reflect.StructField) bool) 
 	s := &schema{Type: "object"}
 	for _, f := range jsonFields(t, skip) {
 		fs, required := g.fieldSchema(f.sf, f.quoted, true)
-		if et := embeddedStruct(f.sf); skip != nil && et != nil && !marshals(et) && hasField(et, skip) {
+		if et := embeddedStruct(f.sf); skip != nil && et != nil && !g.inline[et] && !marshals(et) && hasField(et, skip) {
+			g.inline[et] = true
 			in := g.structSchema(et, skip)
+			delete(g.inline, et)
 			in.Description = fs.Description
 			if fs.AnyOf != nil {
 				in = nullable(in)

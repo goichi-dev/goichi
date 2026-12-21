@@ -75,11 +75,12 @@ func (f *formValues) files(key string) []*multipart.FileHeader {
 //
 // A slice field takes every value of a repeated form field or query parameter,
 // and every element of a header's comma-separated list, whether the elements
-// come on one line or on several. A pointer field is allocated only when its value is present. A
-// field of type *multipart.FileHeader or []*multipart.FileHeader tagged form
-// receives the uploaded files of that name. If v implements SetDefaults() it is
-// called next, and the result is validated against the struct's validate tags,
-// or by the app's own validator when it has one.
+// come on one line or on several. A pointer field is allocated only when its
+// value is present. A field of type *multipart.FileHeader or
+// []*multipart.FileHeader tagged form receives the uploaded files of that name.
+// If v implements SetDefaults() it is called next, and the result is validated
+// against the struct's validate tags, or by the app's own validator when it has
+// one.
 //
 // A body or value that cannot be read is a *BindError and a failed check a
 // *ValidationError; returned from a handler they become 400 and 422.
