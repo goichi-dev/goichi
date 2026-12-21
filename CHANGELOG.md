@@ -13,6 +13,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Changed
 
+- A request to a route without parameters no longer allocates: the router
+  matches the path where fasthttp holds it and copies it only for a route with
+  parameters, whose values a handler may keep after the request.
 - `Bind` reads a slice field tagged `header` as the header's comma-separated
   list: `X-Tags: a, b` gives two elements, as two `X-Tags` lines do (RFC 9110
   section 5.3), and as the OpenAPI document of a typed route says. Commas inside
