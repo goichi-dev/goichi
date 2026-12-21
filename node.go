@@ -124,8 +124,8 @@ type capture = core.Param
 // parameters it bound, appended to buf. Parameter values keep their original
 // casing even when ci is true. The returned slice is nil for routes that take
 // no parameters.
-func (n *node) search(path string, ci bool, buf []capture) (Handler, []capture) {
-	handler, caps := n.match(path, buf[:0], ci)
+func (n *node) search(path string, ci, loose bool, buf []capture) (Handler, []capture) {
+	handler, caps := n.match(path, buf[:0], ci, loose)
 	if handler == nil || len(caps) == 0 {
 		return handler, nil
 	}
@@ -134,11 +134,16 @@ func (n *node) search(path string, ci bool, buf []capture) (Handler, []capture) 
 
 // match is the recursive half of search. Bound parameters are appended to caps
 // and a failed branch is undone by truncating back to the length recorded
-// before it was tried, so no per-branch copy is needed.
-func (n *node) match(path string, caps []capture, ci bool) (Handler, []capture) {
+// before it was tried, so no per-branch copy is needed. With loose, a path
+// that ends where a catch-all's slash would start, such as "files" for
+// "files/*rest", reaches the catch-all with an empty value.
+func (n *node) match(path string, caps []capture, ci, loose bool) (Handler, []capture) {
 	switch n.nType {
 	case static:
 		if !hasPrefix(path, n.path, ci) {
+			if loose && len(n.path) == len(path)+1 && n.path[len(path)] == '/' && hasPrefix(n.path, path, ci) {
+				return n.emptyCatchAll(caps)
+			}
 			return nil, caps
 		}
 		path = path[len(n.path):]
@@ -167,9 +172,14 @@ func (n *node) match(path string, caps []capture, ci bool) (Handler, []capture) 
 			return n.handler, n.name(caps)
 		}
 		// A bare catch-all child still matches an empty remainder.
+		if h, c := n.emptyCatchAll(caps); h != nil || !loose {
+			return h, c
+		}
 		for _, child := range n.children {
-			if child.nType == catchAll && child.handler != nil {
-				return child.handler, child.name(append(caps, capture{}))
+			if child.nType == static && child.path == "/" {
+				if h, c := child.emptyCatchAll(caps); h != nil {
+					return h, c
+				}
 			}
 		}
 		return nil, caps
@@ -181,12 +191,22 @@ func (n *node) match(path string, caps []capture, ci bool) (Handler, []capture) 
 			if child.nType != want {
 				continue
 			}
-			if h, c := child.match(path, caps[:mark], ci); h != nil {
+			if h, c := child.match(path, caps[:mark], ci, loose); h != nil {
 				return h, c
 			}
 		}
 	}
 
+	return nil, caps
+}
+
+// emptyCatchAll matches the catch-all child of n, if any, with an empty value.
+func (n *node) emptyCatchAll(caps []capture) (Handler, []capture) {
+	for _, child := range n.children {
+		if child.nType == catchAll && child.handler != nil {
+			return child.handler, child.name(append(caps, capture{}))
+		}
+	}
 	return nil, caps
 }
 
