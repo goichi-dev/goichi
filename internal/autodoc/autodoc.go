@@ -130,6 +130,7 @@ type gen struct {
 	used  map[string]bool
 	order []reflect.Type
 	defs  map[reflect.Type]*schema
+	opIDs map[string]bool
 }
 
 func (o obj) MarshalJSON() ([]byte, error) {
@@ -219,17 +220,31 @@ func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
 		reserved[e.k] = true
 	}
 	g := newGen(reserved)
-	auto, err := g.paths(routes, true, errorBody)
-	if err != nil {
-		return nil, err
-	}
-
 	var paths obj
 	if i := top.find("paths"); i >= 0 {
 		if paths, err = parseObj(top[i].v.(json.RawMessage)); err != nil {
 			return nil, fmt.Errorf("the Spec's paths: %w", err)
 		}
 	}
+	for _, p := range paths {
+		item, err := parseObj(p.v.(json.RawMessage))
+		if err != nil {
+			return nil, fmt.Errorf("the Spec's path %s: %w", p.k, err)
+		}
+		for _, op := range item {
+			var o struct {
+				ID string `json:"operationId"`
+			}
+			if json.Unmarshal(op.v.(json.RawMessage), &o) == nil && o.ID != "" {
+				g.opIDs[o.ID] = true
+			}
+		}
+	}
+	auto, err := g.paths(routes, true, errorBody)
+	if err != nil {
+		return nil, err
+	}
+
 	for _, p := range auto {
 		i := paths.find(p.k)
 		if i < 0 {
@@ -298,7 +313,7 @@ func newGen(reserved map[string]bool) *gen {
 	for k := range reserved {
 		used[k] = true
 	}
-	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}}
+	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}}
 }
 
 func (g *gen) schemas() obj {
@@ -329,6 +344,46 @@ func (g *gen) paths(routes []Route, security, errorBody bool) (obj, error) {
 	return paths, nil
 }
 
+// operationID names an operation after its method and path, such as
+// get-users-by-id for GET /users/:id, unique in the document.
+func (g *gen) operationID(method, path string) string {
+	raw := strings.ToLower(method)
+	for seg := range strings.SplitSeq(path, "/") {
+		switch {
+		case seg == "":
+			continue
+		case seg[0] == ':':
+			raw += "-by-" + seg[1:]
+		case seg[0] == '*':
+			name := seg[1:]
+			if name == "" {
+				name = "wildcard"
+			}
+			raw += "-" + name
+		default:
+			raw += "-" + seg
+		}
+	}
+	var b strings.Builder
+	dash := false
+	for _, c := range strings.ToLower(raw) {
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			b.WriteRune(c)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	base := strings.TrimSuffix(b.String(), "-")
+	id := base
+	for n := 2; g.opIDs[id]; n++ {
+		id = base + "-" + strconv.Itoa(n)
+	}
+	g.opIDs[id] = true
+	return id
+}
+
 func convertPath(p string) (string, []string) {
 	var b strings.Builder
 	var keys []string
@@ -356,7 +411,7 @@ func convertPath(p string) (string, []string) {
 }
 
 func (g *gen) operation(r Route, keys []string, security, errorBody bool) obj {
-	var op obj
+	op := obj{{"operationId", g.operationID(r.Method, r.Path)}}
 	if r.Summary != "" {
 		op = append(op, kv{"summary", r.Summary})
 	}

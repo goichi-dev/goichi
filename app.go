@@ -173,7 +173,9 @@ type DocsConfig struct {
 	// Auto builds the document as OpenAPI 3.1 from the routes added with Get,
 	// Post, Put, Patch and Delete, once, when the app starts: their paths,
 	// parameters, bodies and answers come from the types In and Out and from
-	// their json, query, param, header, form, validate and doc tags. Routes
+	// their json, query, param, header, form, validate and doc tags. Each
+	// operation's operationId is its method and path, such as get-users-by-id for
+	// GET /users/:id, with -2, -3 added when two would be the same. Routes
 	// added with GET, POST and the other methods of App, Group and Router are
 	// left out, and so are those Filter rejects. With Spec, which must then be
 	// OpenAPI 3.1, the routes are added to Spec: a path and method both describe
