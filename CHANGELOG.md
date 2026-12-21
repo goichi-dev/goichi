@@ -36,6 +36,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   skipped them, while it kept a JSON body from setting them too, so they were
   always zero without an error. A typed route now also checks them when it is
   added, and the OpenAPI document lists them.
+- `Bind` fills the same fields of an embedded struct pointer, such as
+  `struct{ *Paging }`, and allocates the struct only when the request has a
+  value for one of them, so it stays nil otherwise. It left them unset as well.
+  The OpenAPI document lists them as optional parameters.
 - `Context.Status` with a code outside 200-599 sets 500, and `JSON`, `Text`,
   `HTML` and `Bytes` then return an error for the error handler, as a `Reply`
   status outside that range already did. A 1xx status written as the answer

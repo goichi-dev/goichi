@@ -135,7 +135,7 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 		panic(fmt.Sprintf("goichi: %s %s: the input %s is not a struct", method, path, inT))
 	}
 	bind := inT.NumField() > 0
-	if name, tag, ft := unbindable(inT); name != "" {
+	if name, tag, ft := unbindable(inT, map[reflect.Type]bool{}); name != "" {
 		panic(fmt.Sprintf("goichi: %s %s: the field %s, tagged %s, is a %s, which Bind cannot fill", method, path, name, tag, ft))
 	}
 
@@ -182,11 +182,19 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 	return t
 }
 
-func unbindable(t reflect.Type) (string, string, reflect.Type) {
+func unbindable(t reflect.Type, open map[reflect.Type]bool) (string, string, reflect.Type) {
+	if open[t] {
+		return "", "", nil
+	}
+	open[t] = true
+	defer delete(open, t)
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if f.Anonymous && f.Type.Kind() == reflect.Struct {
-			if name, tag, ft := unbindable(f.Type); name != "" {
+		if et := f.Type; f.Anonymous && (et.Kind() == reflect.Struct || et.Kind() == reflect.Pointer && et.Elem().Kind() == reflect.Struct) {
+			if et.Kind() == reflect.Pointer {
+				et = et.Elem()
+			}
+			if name, tag, ft := unbindable(et, open); name != "" {
 				return f.Name + "." + name, tag, ft
 			}
 			continue

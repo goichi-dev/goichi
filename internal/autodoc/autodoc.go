@@ -475,12 +475,18 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 	var form []reflect.StructField
 	pathFields := map[string]reflect.StructField{}
 	seen := map[string]bool{}
-	var walk func(t reflect.Type)
-	walk = func(t reflect.Type) {
+	open := map[reflect.Type]bool{}
+	var walk func(t reflect.Type, optional bool)
+	walk = func(t reflect.Type, optional bool) {
+		if open[t] {
+			return
+		}
+		open[t] = true
+		defer delete(open, t)
 		for i := 0; i < t.NumField(); i++ {
 			sf := t.Field(i)
-			if sf.Anonymous && sf.Type.Kind() == reflect.Struct {
-				walk(sf.Type)
+			if et := embeddedStruct(sf); et != nil {
+				walk(et, optional || sf.Type.Kind() == reflect.Pointer)
 				continue
 			}
 			if !sf.IsExported() {
@@ -492,7 +498,7 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 			if key := sf.Tag.Get("query"); key != "" {
 				if !seen["q"+key] {
 					seen["q"+key] = true
-					query = append(query, g.param(sf, key, "query"))
+					query = append(query, g.optionalIf(g.param(sf, key, "query"), optional))
 				}
 			} else if key := sf.Tag.Get("param"); key != "" {
 				if _, ok := pathFields[key]; !ok {
@@ -501,12 +507,12 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 			} else if key := sf.Tag.Get("header"); key != "" {
 				if !seen["h"+strings.ToLower(key)] && !slices.Contains(ignoredHeaders, strings.ToLower(key)) {
 					seen["h"+strings.ToLower(key)] = true
-					header = append(header, g.param(sf, key, "header"))
+					header = append(header, g.optionalIf(g.param(sf, key, "header"), optional))
 				}
 			}
 		}
 	}
-	walk(in)
+	walk(in, false)
 	params := make([]obj, 0, len(keys)+len(query)+len(header))
 	for _, key := range keys {
 		if sf, ok := pathFields[key]; ok {
@@ -519,6 +525,15 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []reflect.StructFie
 	}
 	params = append(params, query...)
 	return append(params, header...), form
+}
+
+// optionalIf marks parameter p not required when optional: its field is in an
+// embedded struct pointer, which stays nil when the request has none of them.
+func (g *gen) optionalIf(p obj, optional bool) obj {
+	if optional {
+		p[2].v = false
+	}
+	return p
 }
 
 func (g *gen) param(sf reflect.StructField, name, in string) obj {
