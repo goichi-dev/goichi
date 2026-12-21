@@ -21,6 +21,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   `&goichi.HTTPError{Status: 404, Message: "order not found"}`, answered as
   `{"error": "order not found"}` from any handler. A status outside 400-599 is
   answered `500` without the message.
+- **OpenAPI 3.1 from typed routes.** `DocsConfig{Auto: true}` builds the document
+  from the typed routes when the app starts: paths, parameters, bodies, answers,
+  required fields and limits come from the types and their tags, and each
+  operation gets an `operationId` such as `get-users-by-id`. With `Spec`, the
+  typed routes are added to an existing OpenAPI 3.1 document.
+- `DocsConfig.Version` sets the version shown in the document; empty takes the
+  version of the module the program was built from.
 
 ### Changed
 
