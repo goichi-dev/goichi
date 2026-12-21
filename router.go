@@ -342,13 +342,7 @@ func (r *Router) allowedMethods(path string) []string {
 		if root == nil {
 			continue
 		}
-		if path == "/" {
-			if root.handler != nil {
-				allowed = append(allowed, method)
-			}
-			continue
-		}
-		if h, _ := root.search(path[1:], r.foldCase(), scratch[:0]); h != nil {
+		if h, _ := root.search(path[1:], r.foldCase(), !r.StrictSlash, scratch[:0]); h != nil {
 			allowed = append(allowed, method)
 		}
 	}
@@ -370,14 +364,11 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 	}
 
 	if root := r.root(ctx.Method()); root != nil {
-		var handler Handler
-		var params []capture
-		if path == "/" {
-			handler = root.handler
-		} else {
-			handler, params = root.search(path[1:], r.foldCase(), pc.params[:0])
+		if path == "/" && root.handler != nil {
+			r.run(pc, ctx, root.handler, nil, nil)
+			return
 		}
-		if handler != nil {
+		if handler, params := root.search(path[1:], r.foldCase(), !r.StrictSlash, pc.params[:0]); handler != nil {
 			r.run(pc, ctx, handler, ownValues(path, params), nil)
 			return
 		}
@@ -394,14 +385,7 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 		}
 		if method == "HEAD" && slices.Contains(allowed, "GET") {
 			if root := r.standard[0]; root != nil {
-				var handler Handler
-				var params []capture
-				if path == "/" {
-					handler = root.handler
-				} else {
-					handler, params = root.search(path[1:], r.foldCase(), pc.params[:0])
-				}
-				if handler != nil {
+				if handler, params := root.search(path[1:], r.foldCase(), !r.StrictSlash, pc.params[:0]); handler != nil {
 					r.run(pc, ctx, handler, ownValues(path, params), nil)
 					ctx.Response.ResetBody()
 					return
@@ -570,8 +554,8 @@ func (r *Router) Static(prefix, root string) {
 	}
 	r.GET(routePath, handler).HideDoc()
 
-	// The catch-all does not match the prefix itself. Serve it too, unless the
-	// application already routes it.
+	// With StrictSlash the catch-all does not match the prefix without its
+	// slash. Route the prefix itself too, unless the application already does.
 	bare := strings.TrimSuffix(prefix, "/")
 	if bare == "" {
 		bare = "/"

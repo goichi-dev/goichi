@@ -32,6 +32,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Fixed
 
+- A catch-all route matches an empty rest: `/files/*path` answers `/files/` and,
+  without `StrictSlash`, also `/files`, with `path` empty, as the router already
+  treats `/files` and `/files/` as one path. Both answered 404, or reached a
+  `/:name` route beside it, and `StrictSlash` matched only `/files/`. `/*` also
+  answers `/`.
 - The OpenAPI document of a typed route listed, in the request body, the
   `query`, `param` and `header` fields of an embedded struct that has a JSON
   name, such as `Filter` in ``struct{ Filter `json:"filter"` }``. `Bind` never
