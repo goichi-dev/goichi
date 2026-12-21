@@ -8,6 +8,14 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Security
+
+- **`Bind` filled upload fields from a JSON body.** A `*multipart.FileHeader` or
+  `[]*multipart.FileHeader` field took a JSON object of the same name, so a
+  client could send `{"File": {"Filename": "x", "Size": 5}}` instead of an upload:
+  `validate:"required"` passed, and the file's name and size were the client's.
+  Opening it failed. Upload fields now take only the files of a multipart form.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
