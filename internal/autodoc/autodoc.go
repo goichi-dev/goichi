@@ -135,6 +135,7 @@ type gen struct {
 	opIDs map[string]bool
 	walk  map[reflect.Type]bool
 
+	inline  map[reflect.Type]bool
 	filled  map[string]bool
 	unknown bool
 }
@@ -329,7 +330,7 @@ func newGen(reserved map[string]bool) *gen {
 	for k := range reserved {
 		used[k] = true
 	}
-	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}, walk: map[reflect.Type]bool{}}
+	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}, walk: map[reflect.Type]bool{}, inline: map[reflect.Type]bool{}}
 }
 
 func (g *gen) schemas() obj {
@@ -831,8 +832,10 @@ func (g *gen) structSchema(t reflect.Type, skip func(reflect.StructField) bool) 
 	s := &schema{Type: "object"}
 	for _, f := range jsonFields(t, skip) {
 		fs, required := g.fieldSchema(f.sf, f.quoted, true)
-		if et := embeddedStruct(f.sf); skip != nil && et != nil && !marshals(et) && hasField(et, skip) {
+		if et := embeddedStruct(f.sf); skip != nil && et != nil && !g.inline[et] && !marshals(et) && hasField(et, skip) {
+			g.inline[et] = true
 			in := g.structSchema(et, skip)
+			delete(g.inline, et)
 			in.Description = fs.Description
 			if fs.AnyOf != nil {
 				in = nullable(in)
