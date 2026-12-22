@@ -69,7 +69,7 @@ func IsHTTPS(ctx *fasthttp.RequestCtx) bool {
 	if ctx.IsTLS() {
 		return true
 	}
-	v := ctx.Request.Header.PeekBytes(headerForwardProto)
+	v := ctx.Request.Header.PeekCanonical(headerForwardProto)
 	if i := bytes.IndexByte(v, ','); i >= 0 {
 		v = v[:i]
 	}
