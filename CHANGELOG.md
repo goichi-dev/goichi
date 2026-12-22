@@ -18,9 +18,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - A typed handler reuses its input struct between requests instead of
   allocating one per request: one allocation less on a route with parameters
   (16 bytes for one string parameter). The struct is zeroed before it is used
-  again and a failed `Bind` drops it. An input with `SetDefaults`, or an app with
-  its own `Validator`, keeps a fresh struct per request, since both are handed
-  its pointer.
+  again and a failed `Bind` drops it. An input with `SetDefaults` or with a
+  field whose type has its own `UnmarshalJSON` or `UnmarshalText` (`time.Time`
+  aside), or an app with its own `Validator` or JSON codec, keeps a fresh struct
+  per request, since that code is handed its pointer and may keep it.
 - `IsHTTPS`, `SecurityHeaders`, Secure cookies, CORS, Logger, ETag and
   Compress look up the request headers they read without copying and
   normalizing the name on every request. `IsHTTPS` took about a sixth of a

@@ -1,12 +1,16 @@
 package goichi
 
 import (
+	"encoding"
 	"fmt"
 	"mime/multipart"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/goccy/go-json"
 
 	"github.com/goichi-dev/goichi/core"
 )
@@ -24,7 +28,13 @@ var (
 	fileHeaderType  = reflect.TypeFor[*multipart.FileHeader]()
 	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
 	replierType     = reflect.TypeFor[replier]()
-	replyPkg        = reflect.TypeFor[Reply[struct{}]]().PkgPath()
+	timeType        = reflect.TypeFor[time.Time]()
+	decoderTypes    = [...]reflect.Type{
+		reflect.TypeFor[json.Unmarshaler](),
+		reflect.TypeFor[json.UnmarshalerContext](),
+		reflect.TypeFor[encoding.TextUnmarshaler](),
+	}
+	replyPkg = reflect.TypeFor[Reply[struct{}]]().PkgPath()
 
 	_ Registrar = (*App)(nil)
 	_ Registrar = (*Group)(nil)
@@ -192,12 +202,12 @@ func readIn[In any](bind bool) func(*Context) (In, error) {
 		err := c.Bind(&in)
 		return in, err
 	}
-	if _, hook := any((*In)(nil)).(interface{ SetDefaults() }); hook {
+	if _, hook := any((*In)(nil)).(interface{ SetDefaults() }); hook || decodesItself(reflect.TypeFor[In]()) {
 		return bindNew
 	}
 	pool := &sync.Pool{New: func() any { return new(In) }}
 	return func(c *Context) (In, error) {
-		if c.Validator != nil {
+		if c.Validator != nil || c.Codec != nil && c.Codec.Unmarshal != nil {
 			return bindNew(c)
 		}
 		var zero In
@@ -210,6 +220,28 @@ func readIn[In any](bind bool) func(*Context) (In, error) {
 		pool.Put(p)
 		return in, nil
 	}
+}
+
+func decodesItself(t reflect.Type) bool {
+	if t == timeType {
+		return false
+	}
+	for _, d := range decoderTypes {
+		if reflect.PointerTo(t).Implements(d) {
+			return true
+		}
+	}
+	switch t.Kind() {
+	case reflect.Array:
+		return decodesItself(t.Elem())
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if decodesItself(t.Field(i).Type) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func unbindable(t reflect.Type, open map[reflect.Type]bool) (string, string, reflect.Type) {
