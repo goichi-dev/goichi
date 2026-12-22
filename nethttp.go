@@ -22,6 +22,7 @@ import (
 	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/goichi-dev/goichi/internal/formbody"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
 )
@@ -58,7 +59,8 @@ import (
 // which still counts it.
 //
 // The request body is read whole before the handler runs, within
-// ServerConfig.MaxRequestBodySize. Converting each request costs a few
+// ServerConfig.MaxRequestBodySize. Once the handler has returned, reading it
+// fails with http.ErrBodyReadAfterClose. Converting each request costs a few
 // microseconds and some allocations, so write hot routes as goichi handlers.
 func WrapHTTP(h http.Handler) Handler {
 	return func(c *Context) error {
@@ -251,6 +253,7 @@ func (n *netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sameArgs(c, r)
 	sameCookies(c, r)
+	body := reqctx.KeepBody(r)
 	for _, p := range c.Params {
 		if p.Key != "" {
 			r.SetPathValue(p.Key, p.Value)
@@ -264,6 +267,7 @@ func (n *netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method, path := r.Method, r.URL.Path
 	defer func() {
 		v := recover()
+		body.End()
 		if v != nil && v != http.ErrAbortHandler {
 			log.Printf("[PANIC] %s %s: %v\n%s", method, logtext.Safe(path), logtext.Value(v), debug.Stack())
 		}
