@@ -283,7 +283,7 @@ func (p *Proxy) Do(c *core.Context) error {
 	stripRequestHopByHop(&req.Header)
 	p.setForwardHeaders(c, req)
 
-	path := p.rewritePath(string(ctx.Path()))
+	path := p.rewritePath(c.Route, string(ctx.Path()))
 	query := ctx.URI().QueryString()
 
 	tried := make(map[*Target]bool)
@@ -436,9 +436,12 @@ func isTimeout(err error) bool {
 
 // rewritePath applies StripPrefix and AddPrefix to the decoded inbound path and
 // encodes the result, so the upstream decodes the same path the middleware in
-// front of the proxy saw.
-func (p *Proxy) rewritePath(path string) string {
-	if rest, ok := strings.CutPrefix(path, strings.TrimSuffix(p.cfg.StripPrefix, "/")); ok && (rest == "" || rest[0] == '/') {
+// front of the proxy saw. When the matched route starts with StripPrefix, the
+// router has already matched that part of the path, ignoring ASCII case unless
+// RoutingConfig.CaseSensitive is set, so the prefix is cut the same way.
+func (p *Proxy) rewritePath(route, path string) string {
+	prefix := strings.TrimSuffix(p.cfg.StripPrefix, "/")
+	if rest, ok := cutPrefix(path, prefix, underPrefix(route, prefix)); ok && (rest == "" || rest[0] == '/') {
 		path = rest
 	}
 	if p.cfg.AddPrefix != "" {
@@ -448,6 +451,36 @@ func (p *Proxy) rewritePath(path string) string {
 		path = "/" + path
 	}
 	return (&url.URL{Path: path}).EscapedPath()
+}
+
+// underPrefix reports whether route lies under prefix: route is prefix or
+// continues it with a slash.
+func underPrefix(route, prefix string) bool {
+	return prefix != "" && strings.HasPrefix(route, prefix) && (len(route) == len(prefix) || route[len(prefix)] == '/')
+}
+
+// cutPrefix removes prefix from the start of path, ignoring ASCII case when
+// fold is set, as the router does.
+func cutPrefix(path, prefix string, fold bool) (string, bool) {
+	if !fold {
+		return strings.CutPrefix(path, prefix)
+	}
+	if len(path) < len(prefix) {
+		return path, false
+	}
+	for i := 0; i < len(prefix); i++ {
+		a, b := path[i], prefix[i]
+		if 'A' <= a && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if 'A' <= b && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if a != b {
+			return path, false
+		}
+	}
+	return path[len(prefix):], true
 }
 
 // setForwardHeaders adds the standard forwarding headers. The upstream believes
