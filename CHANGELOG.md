@@ -8,12 +8,17 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.24.3] - 2026-12-22
+
 ### Fixed
 
 - `WrapHTTP` and the net/http protocol servers: a handler that goes on reading
   `r.Body` after its request was answered, as one inside `http.TimeoutHandler`
   does, read the body of a later request. It now gets
-  `http.ErrBodyReadAfterClose`.
+  `http.ErrBodyReadAfterClose`. Since 0.22.2.
 - `middleware.Timeout` in `UseAll` or `MiddlewareAsProtocol`, in front of a
   protocol server on its own port: answers came out empty, and a handler that
   outlived the timeout read a later request. The handler now works on a copy of
@@ -27,9 +32,6 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   `ServerConfig.TrustedProxies` and `Config.JSON`. Before, `ClientIP` gave the
   address of the proxy there, so `RateLimiter` counted every client behind it as
   one.
-
-OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
-with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.24.2] - 2026-12-22
 
@@ -1496,7 +1498,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.24.2...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.24.3...HEAD
+[0.24.3]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.3
 [0.24.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.2
 [0.24.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.1
 [0.24.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.0
