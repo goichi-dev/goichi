@@ -8,6 +8,26 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `WrapHTTP` and the net/http protocol servers: a handler that goes on reading
+  `r.Body` after its request was answered, as one inside `http.TimeoutHandler`
+  does, read the body of a later request. It now gets
+  `http.ErrBodyReadAfterClose`.
+- `middleware.Timeout` in `UseAll` or `MiddlewareAsProtocol`, in front of a
+  protocol server on its own port: answers came out empty, and a handler that
+  outlived the timeout read a later request. The handler now works on a copy of
+  the request, as it does on a route. A WebSocket upgrade behind `Timeout` is
+  answered with 500 instead of being accepted with nobody to serve it, on the
+  shared port as well.
+- `c.Context()` kept by middleware on a protocol server's own port ends with the
+  request and keeps that request's values. Before, it never ended and later read
+  the values of other requests.
+- Middleware of `UseAll` on a protocol server's own port follows
+  `ServerConfig.TrustedProxies` and `Config.JSON`. Before, `ClientIP` gave the
+  address of the proxy there, so `RateLimiter` counted every client behind it as
+  one.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 

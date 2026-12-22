@@ -383,7 +383,7 @@ func (a *App) Use(m ...Middleware) { a.Router.Use(m...) }
 func (a *App) UseAll(m ...Middleware) {
 	a.Use(m...)
 	for _, mw := range m {
-		a.protocolMiddlewares = append(a.protocolMiddlewares, protocolMiddleware{wrap: MiddlewareAsProtocol(mw), onRouter: true})
+		a.protocolMiddlewares = append(a.protocolMiddlewares, protocolMiddleware{wrap: asProtocol(mw, a.Router), onRouter: true})
 	}
 }
 

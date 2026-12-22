@@ -107,7 +107,9 @@ func (e *HTTPError) Error() string {
 type Middleware func(Handler) Handler
 
 // JSONCodec replaces the JSON functions Context.JSON and Context.Bind use. A
-// nil function falls back to github.com/goccy/go-json.
+// nil function falls back to github.com/goccy/go-json. The data Unmarshal gets
+// is the body of the request, whose memory a later request reuses: a decoder
+// that points strings at its input instead of copying them must be told to copy.
 type JSONCodec struct {
 	Marshal   func(v any) ([]byte, error)
 	Unmarshal func(data []byte, v any) error

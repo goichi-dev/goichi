@@ -63,10 +63,17 @@ type endKey struct{}
 // ender ends a context End left running once fasthttp is done with its
 // request: fasthttp closes the user values that are an io.Closer then, after
 // the streamed body was written or the handler of a hijacked connection
-// returned.
-type ender struct{ c *Ctx }
+// returned. A request may have several contexts: before is the ender of the one
+// ended before.
+type ender struct {
+	c      *Ctx
+	before any
+}
 
 func (e ender) Close() error {
+	if b, ok := e.before.(ender); ok {
+		_ = b.Close()
+	}
 	e.c.mu.Lock()
 	e.c.cancel()
 	e.c.mu.Unlock()
@@ -181,7 +188,7 @@ func (c *Ctx) End(cancel bool) {
 			c.values = append(c.values, userValue{k, v})
 		})
 		if !cancel {
-			c.rc.SetUserValue(endKey{}, ender{c})
+			c.rc.SetUserValue(endKey{}, ender{c, c.rc.UserValue(endKey{})})
 		}
 		c.rc = nil
 	}

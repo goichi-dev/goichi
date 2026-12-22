@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/valyala/fasthttp"
 	"github.com/valyala/fasthttp/fasthttpadaptor"
 )
@@ -12,6 +13,12 @@ type handedKey struct{}
 
 // Hand makes ctx the context Handler gives the request rc.
 func Hand(rc *fasthttp.RequestCtx, ctx context.Context) { rc.SetUserValue(handedKey{}, ctx) }
+
+// Handed returns the context Hand gave rc, or nil.
+func Handed(rc *fasthttp.RequestCtx) context.Context {
+	ctx, _ := rc.UserValue(handedKey{}).(context.Context)
+	return ctx
+}
 
 // Handler serves h over fasthttp. fasthttpadaptor alone gives it the RequestCtx
 // as its context, which ends as soon as the server starts to shut down and, when
@@ -23,7 +30,11 @@ func Handler(h http.Handler, app *Server) fasthttp.RequestHandler {
 			ctx, cancel := context.WithCancel(given)
 			defer cancel()
 			r = r.WithContext(ctx)
+			if detached.Is(given) {
+				w = struct{ http.ResponseWriter }{w}
+			}
 		}
+		defer KeepBody(r).End()
 		h.ServeHTTP(w, r)
 	}))
 	return func(rc *fasthttp.RequestCtx) {

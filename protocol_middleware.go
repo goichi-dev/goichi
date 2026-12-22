@@ -1,7 +1,9 @@
 package goichi
 
 import (
+	"errors"
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/protocol"
@@ -45,20 +47,37 @@ func (a *App) mountProtocol(h fasthttp.RequestHandler, paths []string) {
 		a.Router.ANY(p, func(c *Context) error {
 			reqctx.Hand(c.RequestCtx, c.Context())
 			wrapped()(c.RequestCtx)
-			return nil
+			return refuseHijack(c)
 		}).HideDoc()
 	}
 }
 
+// MiddlewareAsProtocol turns router middleware into middleware for UseProtocol.
+// It has no app, so ClientIP in it trusts no proxy and JSON uses the default
+// codec; UseAll gives m both.
 func MiddlewareAsProtocol(m Middleware) ProtocolFastHTTPMiddleware {
+	return asProtocol(m, nil)
+}
+
+func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 	return func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
 		return func(ctx *fasthttp.RequestCtx) {
 			h := func(c *Context) error {
-				next(ctx)
-				return nil
+				if c.RequestCtx != ctx {
+					reqctx.Hand(c.RequestCtx, c.Context())
+				}
+				next(c.RequestCtx)
+				return refuseHijack(c)
 			}
 			h = m(h)
 			c := &Context{RequestCtx: ctx}
+			if r != nil {
+				c.Codec, c.Proxies = r.JSONCodec, r.Proxies
+			}
+			if given := reqctx.Handed(ctx); given != nil {
+				c.SetContext(given)
+			}
+			defer reqctx.End(c)
 			if err := h(c); err != nil {
 				log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
 				ctx.SetStatusCode(StatusInternalServerError)
@@ -66,6 +85,16 @@ func MiddlewareAsProtocol(m Middleware) ProtocolFastHTTPMiddleware {
 			}
 		}
 	}
+}
+
+// refuseHijack answers a WebSocket upgrade accepted behind Timeout with an
+// error: the handler had a copy of the request, without the connection.
+func refuseHijack(c *Context) error {
+	if !c.RequestCtx.Hijacked() || !detached.Is(c.Context()) {
+		return nil
+	}
+	c.RequestCtx.Response.Reset()
+	return errors.New("the Timeout middleware cannot wrap a WebSocket server")
 }
 
 func (a *App) registerProtocolHooks(handler protocol.ProtocolHandler) {
