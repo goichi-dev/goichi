@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.24.2] - 2026-12-22
+
 ### Fixed
 
 - A typed handler's input with a field whose type has its own `UnmarshalJSON`
@@ -18,7 +20,7 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   gets a fresh struct per request again. 0.24.1 reused the struct and handed its
   pointer to that code, so a value that kept the pointer and wrote through it
   later changed the input of a later request: one request's data could reach
-  another.
+  another. 0.24.1 is retracted; no other version has this.
 
 ## [0.24.1] - 2026-12-22
 
@@ -1474,7 +1476,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.24.2...HEAD
+[0.24.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.2
 [0.24.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.1
 [0.24.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.0
 [0.23.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.23.0
