@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/goichi-dev/goichi/core"
 )
@@ -152,26 +153,23 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 	kind := outKindOf(bodyT)
 	status := defaultStatus(method, kind)
 
+	read := readIn[In](bind)
 	t := typedRoute{in: inT, out: outT}
 	if isReply {
 		var zero Out
 		t.handler = any(zero).(replier).handler(func(c *Context) (Out, error) {
-			var in In
-			if bind {
-				if err := c.Bind(&in); err != nil {
-					return zero, err
-				}
+			in, err := read(c)
+			if err != nil {
+				return zero, err
 			}
 			return h(c, in)
 		}, status, kind)
 		return t
 	}
 	t.handler = func(c *Context) error {
-		var in In
-		if bind {
-			if err := c.Bind(&in); err != nil {
-				return err
-			}
+		in, err := read(c)
+		if err != nil {
+			return err
 		}
 		out, err := h(c, in)
 		if err != nil {
@@ -180,6 +178,38 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 		return writeOut(c, status, kind, out)
 	}
 	return t
+}
+
+func readIn[In any](bind bool) func(*Context) (In, error) {
+	if !bind {
+		return func(*Context) (In, error) {
+			var in In
+			return in, nil
+		}
+	}
+	bindNew := func(c *Context) (In, error) {
+		var in In
+		err := c.Bind(&in)
+		return in, err
+	}
+	if _, hook := any((*In)(nil)).(interface{ SetDefaults() }); hook {
+		return bindNew
+	}
+	pool := &sync.Pool{New: func() any { return new(In) }}
+	return func(c *Context) (In, error) {
+		if c.Validator != nil {
+			return bindNew(c)
+		}
+		var zero In
+		p := pool.Get().(*In)
+		if err := c.Bind(p); err != nil {
+			return zero, err
+		}
+		in := *p
+		*p = zero
+		pool.Put(p)
+		return in, nil
+	}
 }
 
 func unbindable(t reflect.Type, open map[reflect.Type]bool) (string, string, reflect.Type) {
