@@ -11,6 +11,15 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Fixed
+
+- A typed handler's input with a field whose type has its own `UnmarshalJSON`
+  or `UnmarshalText` (`time.Time` aside), or an app with its own JSON codec,
+  gets a fresh struct per request again. 0.24.1 reused the struct and handed its
+  pointer to that code, so a value that kept the pointer and wrote through it
+  later changed the input of a later request: one request's data could reach
+  another.
+
 ## [0.24.1] - 2026-12-22
 
 ### Changed
@@ -18,10 +27,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - A typed handler reuses its input struct between requests instead of
   allocating one per request: one allocation less on a route with parameters
   (16 bytes for one string parameter). The struct is zeroed before it is used
-  again and a failed `Bind` drops it. An input with `SetDefaults` or with a
-  field whose type has its own `UnmarshalJSON` or `UnmarshalText` (`time.Time`
-  aside), or an app with its own `Validator` or JSON codec, keeps a fresh struct
-  per request, since that code is handed its pointer and may keep it.
+  again and a failed `Bind` drops it. An input with `SetDefaults`, or an app with
+  its own `Validator`, keeps a fresh struct per request, since both are handed
+  its pointer.
 - `IsHTTPS`, `SecurityHeaders`, Secure cookies, CORS, Logger, ETag and
   Compress look up the request headers they read without copying and
   normalizing the name on every request. `IsHTTPS` took about a sixth of a
