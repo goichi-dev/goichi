@@ -13,6 +13,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Changed
 
+- A typed handler reuses its input struct between requests instead of
+  allocating one per request: one allocation less on a route with parameters
+  (16 bytes for one string parameter). The struct is zeroed before it is used
+  again and a failed `Bind` drops it. An input with `SetDefaults`, or an app with
+  its own `Validator`, keeps a fresh struct per request, since both are handed
+  its pointer.
 - `IsHTTPS`, `SecurityHeaders`, Secure cookies, CORS, Logger, ETag and
   Compress look up the request headers they read without copying and
   normalizing the name on every request. `IsHTTPS` took about a sixth of a
