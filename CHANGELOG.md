@@ -19,6 +19,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   again and a failed `Bind` drops it. An input with `SetDefaults`, or an app with
   its own `Validator`, keeps a fresh struct per request, since both are handed
   its pointer.
+- `IsHTTPS`, `SecurityHeaders`, Secure cookies, CORS, Logger, ETag and
+  Compress look up the request headers they read without copying and
+  normalizing the name on every request. `IsHTTPS` took about a sixth of a
+  static request with the default middleware.
 
 ## [0.24.0] - 2026-12-22
 

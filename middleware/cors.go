@@ -65,7 +65,7 @@ func CORS(cfg ...CORSConfig) core.Middleware {
 
 	return func(next core.Handler) core.Handler {
 		return func(ctx *core.Context) error {
-			origin := ctx.RequestCtx.Request.Header.Peek("Origin")
+			origin := ctx.RequestCtx.Request.Header.PeekCanonical(keyOrigin)
 
 			allowed := ""
 			for _, o := range c.AllowOrigins {

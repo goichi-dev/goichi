@@ -105,7 +105,7 @@ func logRecord(l *slog.Logger, c *core.Context, status int, dur time.Duration) {
 		slog.Duration("duration", dur),
 		slog.String("ip", c.ClientIP().String()),
 	)
-	if id := c.RequestCtx.Response.Header.Peek("X-Request-ID"); len(id) > 0 {
+	if id := c.RequestCtx.Response.Header.PeekCanonical(keyRequestID); len(id) > 0 {
 		attrs = append(attrs, slog.String("request_id", string(id)))
 	}
 	l.LogAttrs(ctx, level, "request", attrs...)

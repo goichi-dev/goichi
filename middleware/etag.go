@@ -31,7 +31,7 @@ func ETag() core.Middleware {
 			if res.StatusCode() != core.StatusOK || res.IsBodyStream() {
 				return nil
 			}
-			tag := res.Header.Peek("ETag")
+			tag := res.Header.PeekCanonical(keyETag)
 			if len(tag) == 0 {
 				body := res.Body()
 				if len(body) == 0 && c.RequestCtx.IsHead() {
@@ -46,7 +46,7 @@ func ETag() core.Middleware {
 				res.Header.SetBytesV("ETag", buf)
 				tag = buf
 			}
-			if etagMatch(c.RequestCtx.Request.Header.Peek("If-None-Match"), tag) {
+			if etagMatch(c.RequestCtx.Request.Header.PeekCanonical(keyIfNoneMatch), tag) {
 				res.SetStatusCode(core.StatusNotModified)
 				res.ResetBody()
 			}
