@@ -49,7 +49,8 @@
 //
 // Setting Config.JWT.Secret, or public keys in Config.JWT.PublicKey, Keys or JWKSURL,
 // enables the same token verification for every protocol at once. Individual routes opt out with Route.NoAuth; the built-in
-// docs, favicon and health endpoints already do.
+// docs, favicon and health endpoints already do. MustEnv reads a secret from the
+// environment and panics when it is missing.
 //
 // # Protocols
 //

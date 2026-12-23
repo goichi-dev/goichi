@@ -84,7 +84,14 @@ func (r *Route) RequestModel(model any) *Route {
 	return r
 }
 
+// NoAuth exempts the route from unified JWT auth. Without a key in Config.JWT or
+// SetJWTAuth every route is open, and an app that marks one refuses to start.
 func (r *Route) NoAuth() *Route {
+	r.info.optsOut = true
+	return r.noAuth()
+}
+
+func (r *Route) noAuth() *Route {
 	r.info.NoAuth = true
 	return r
 }

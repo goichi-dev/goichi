@@ -8,6 +8,26 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- `goichi.MustEnv(name)` returns an environment variable and panics when it is not set or
+  empty, for a secret the app must not run without.
+- The start-up lines say whether unified JWT auth is on.
+
+### Changed
+
+- **An app that asks for JWT auth without a key does not start.** With an empty
+  `Config.JWT.Secret`, as from an environment variable that is not set, auth was off and
+  every route open without a word. `Listen`, `ListenGraceful` and `Test` now return an error
+  when `Config.JWT` has any field set but no key, when a route is marked `NoAuth()` and
+  there is no unified auth, and when `Config.JWT` was given a key after `New`, which had no
+  effect. Remove `NoAuth()` from an app that has no unified auth.
+
+### Fixed
+
+- `ListenGraceful` with `Multiprocess` and a configuration that is refused returns the
+  error. It started child processes that failed, again and again.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 

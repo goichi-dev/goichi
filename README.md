@@ -651,14 +651,17 @@ One secret protects every protocol:
 
 ```go
 app := goichi.New(goichi.Config{
-	JWT: middleware.JWTConfig{Secret: os.Getenv("JWT_SECRET")},
+	JWT: middleware.JWTConfig{Secret: goichi.MustEnv("JWT_SECRET")},
 })
 
 app.GET("/public", handler).NoAuth() // opt out
 ```
 
-**An empty `Secret` with no public key leaves auth off**, without an error: check that
-the environment variable is set before you call `New`.
+`MustEnv` panics when the variable is missing or empty, so the app cannot start without
+its secret. Without a key auth is off and every route is open. The log says at start
+whether it is on, and an app does not start at all when `Config.JWT` has other fields
+but no key, or when a route is marked `NoAuth()` and there is no auth to opt out of.
+With `Secret: os.Getenv(...)` and no `NoAuth()` route, the line in the log is the only sign.
 
 The generated docs, `/favicon.ico` and the health endpoint are exempt already, so
 enabling auth never locks you out of your own API reference.

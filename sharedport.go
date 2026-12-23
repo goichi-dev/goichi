@@ -221,6 +221,11 @@ func (a *App) printStartup(addr string) {
 		banner = fmt.Sprintf("🚀 %s listening on %s", a.Config.Server.AppName, host)
 	}
 	log.Println(banner)
+	if a.jwtConfig != nil {
+		log.Print("🔒 JWT auth: on for every route not marked NoAuth")
+	} else {
+		log.Print("🔓 JWT auth: off (Config.JWT has no key)")
+	}
 	if a.Config.Docs.Enable {
 		log.Printf("📖 Docs: %s%s", host, a.Config.Docs.Path)
 	}

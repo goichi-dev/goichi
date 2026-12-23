@@ -122,6 +122,7 @@ type RouteInfo struct {
 	ContentType   string
 
 	in, out reflect.Type
+	optsOut bool
 }
 
 // NewRouter returns a Router. See Router.StrictSlash and Router.CaseSensitive
