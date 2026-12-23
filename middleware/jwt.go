@@ -51,9 +51,12 @@ type JWTConfig struct {
 	// timeout that follows only https redirects.
 	JWKSClient *http.Client
 
-	// Issuer, when set, must equal the token's "iss" claim.
+	// Issuer, when set, must equal the token's "iss" claim. When empty, as from an
+	// environment variable that is not set, the issuer is not checked.
 	Issuer string
-	// Audience, when set, must be one of the token's "aud" values.
+	// Audience, when set, must be one of the token's "aud" values. When empty it is
+	// not checked, and a token the same issuer signed for another application is
+	// accepted: set it whenever the key is shared, as with JWKSURL.
 	Audience string
 	// Leeway tolerates clock skew between the token's issuer and this server
 	// when checking "exp", "nbf" and "iat".

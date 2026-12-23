@@ -54,6 +54,8 @@ func (c ProtocolConfig) TLSEnabled() bool {
 // AuthAware is implemented by protocols that support unified authentication
 type AuthAware interface {
 	ProtocolHandler
+	// SetAuthSecret sets the HMAC secret tokens are checked with. An empty secret
+	// turns the check off.
 	SetAuthSecret(secret string)
 	SetAuthLookup(lookup string)
 }
