@@ -235,7 +235,8 @@ type App struct {
 // headers already installed. Without a config it uses the zero Config; more
 // than one config panics. When config.JWT.Secret is set, unified JWT auth is
 // enabled for every protocol; so it is when
-// config.JWT.PublicKey, Keys or JWKSURL is set.
+// config.JWT.PublicKey, Keys or JWKSURL is set. An app whose config.JWT is set
+// without a key, or that marks a route NoAuth without one, does not start.
 func New(configs ...Config) *App {
 	var config Config
 	switch len(configs) {
@@ -439,7 +440,7 @@ func (a *App) EnableHealthCheck(path string) {
 		c.RequestCtx.SetStatusCode(core.StatusOK)
 		c.RequestCtx.SetBodyString("OK")
 		return nil
-	}).HideDoc().NoAuth()
+	}).HideDoc().noAuth()
 }
 
 // GetRoutes returns metadata for every registered route.
@@ -618,6 +619,9 @@ func (a *App) ListenGraceful(addr string) error {
 			return err
 		}
 		if os.Getenv("GOICHI_CHILD") != "1" {
+			if err := a.ValidateConfig(); err != nil {
+				return err
+			}
 			return a.superviseChildren()
 		}
 	}
@@ -743,7 +747,7 @@ func (a *App) registerFavicon() {
 		c.RequestCtx.Response.Header.Set("Cache-Control", "public, max-age=86400")
 		c.RequestCtx.SetBodyString(faviconSVG)
 		return nil
-	}).HideDoc().NoAuth()
+	}).HideDoc().noAuth()
 }
 
 func (a *App) registerAllDocs() error {
@@ -793,7 +797,7 @@ func (a *App) registerSingleDoc(config DocsConfig) error {
 		c.RequestCtx.SetContentType("application/json")
 		c.RequestCtx.Response.SetBodyRaw(schema)
 		return nil
-	}, config.Middleware...).HideDoc().NoAuth()
+	}, config.Middleware...).HideDoc().noAuth()
 
 	// Use the JSON endpoint instead of a data URL for Scalar
 	html := openapi.ScalarHTML(config.PageTitle, jsonPath, config.DarkMode, config.ScalarJSURL)
@@ -804,7 +808,7 @@ func (a *App) registerSingleDoc(config DocsConfig) error {
 		c.RequestCtx.SetContentType("text/html; charset=utf-8")
 		c.RequestCtx.SetBodyString(html)
 		return nil
-	}, config.Middleware...).HideDoc().NoAuth()
+	}, config.Middleware...).HideDoc().noAuth()
 	return nil
 }
 

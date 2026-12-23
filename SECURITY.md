@@ -42,7 +42,8 @@ public MQTT or MCP port.
 - JWT verification is pinned to the algorithms of the configured key: HMAC
   (HS256/384/512) with `Secret`, or those of the RSA, ECDSA or Ed25519 public key.
   `alg: none` and asymmetric-key confusion are rejected, and a valid `exp` claim
-  is required. Without any key, JWT auth is off.
+  is required. Without any key, JWT auth is off, and an app that sets other
+  `Config.JWT` fields or marks a route `NoAuth()` does not start.
 - CORS allows no origin until you configure one.
 - Without auth, the MQTT broker and the MCP server answer only clients on the
   same machine until `AllowAnonymous` is set.
