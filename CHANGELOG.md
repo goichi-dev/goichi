@@ -8,6 +8,11 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.25.0] - 2026-12-23
+
 ### Added
 
 - `goichi.MustEnv(name)` returns an environment variable and panics when it is not set or
@@ -22,17 +27,14 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   when `Config.JWT` has any field set but no key, when a route is marked `NoAuth()` and
   there is no unified auth, and when `Config.JWT` was given a key after `New`, which had no
   effect. Remove `NoAuth()` from an app that has no unified auth.
-- `SetJWTAuth` without a key is refused in the same way, and by `StartProtocols` and
-  `StartAllProtocols` too. HTTP answered 401 to everything, but WebSocket, GraphQL and gRPC
-  on ports of their own let every client in.
+- **`SetJWTAuth` without a key is refused in the same way**, and by `StartProtocols` and
+  `StartAllProtocols` too. HTTP answered 401 to everything, so the app looked locked, but gRPC
+  let every client in, and so did WebSocket, GraphQL and Connect on ports of their own.
 
 ### Fixed
 
 - `ListenGraceful` with `Multiprocess` and a configuration that is refused returns the
   error. It started child processes that failed, again and again.
-
-OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
-with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.24.3] - 2026-12-22
 
@@ -1521,7 +1523,8 @@ upgrade from.
   speaks JSON-RPC over raw TCP and is never mounted on the HTTP router, so there
   is no path to configure.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.24.3...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.25.0
 [0.24.3]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.3
 [0.24.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.2
 [0.24.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.1
