@@ -120,6 +120,10 @@ app.SetNotFound(func(c *goichi.Context) error {
 })
 ```
 
+`SetMethodNotAllowed` does the same for a `405`, and `SetErrorHandler` replaces the
+answer to every error a handler returns. `app.EnableHealthCheck("/health")` adds a
+liveness endpoint that needs no token.
+
 ## Typed handlers
 
 A typed handler takes the request as a struct and returns the answer:
@@ -273,12 +277,16 @@ api.GET("/users", listUsers, middleware.Cache(middleware.CacheConfig{TTL: 30 * t
 ```
 
 The route table is compiled once before the first request, so `Use` still applies
-to routes that were declared before it.
+to routes that were declared before it. It covers the routes of the app; `UseAll`
+also covers the WebSocket, GraphQL and MCP HTTP servers, on ports of their own too.
+gRPC takes interceptors instead.
 
 `Recover` and `SecurityHeaders` are installed for you. The package
 [`middleware`](https://pkg.go.dev/github.com/goichi-dev/goichi/middleware) also
 has `Logger`, `RateLimit`, `Cache`, `Compress`, `CORS`, `CSRF`, `ETag`,
-`Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth` and `JWT`.
+`Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth`, `JWT`, `RateLimiter`,
+`Idempotency`, `Webhook`, `NewPrometheus` and `JSONCharset`, which adds
+`; charset=utf-8` for clients that compare the whole `Content-Type`.
 
 ### Rate limits
 
@@ -351,7 +359,9 @@ Keys belong to whoever sent them: the subject of the token `JWT` checked, else
 the `Authorization` header, else the client address; set `Scope` to the user
 with sessions or API keys, so one user can never receive another's answer.
 Answers of 1xx, 408, 429 and 5xx, handler errors and panics are not kept, so the
-client can try again. Only the status, `Content-Type`, `Location` and body are
+client can try again. **An answer over `MaxBodySize` (1 MiB) or a streamed one is not
+kept either, so a retry runs the handler again**: keep the answers of such routes
+small. Only the status, `Content-Type`, `Location` and body are
 replayed, for 24 hours (`TTL`). If the store fails the request is answered 503
 instead of running unprotected; the memory store makes room by dropping its
 oldest answers. A request that runs longer than `LockTimeout` (one minute) can
@@ -623,6 +633,11 @@ New connections are refused at once, running requests may finish until `ctx`
 ends, and then the `OnShutdown` functions run. `ServerConfig.ShutdownTimeout`
 sets the limit for a signal.
 
+`ServerConfig.Multiprocess` with `ListenGraceful` runs `NumChildren` processes on
+one port, one per CPU by default. It needs `SO_REUSEPORT`, so not Windows, and cannot
+be combined with `EnablePortMultiplexing`. What lives in memory, such as rate limits
+and sessions, is then kept per process.
+
 `c.Context()` follows that: a query of a running request goes on and is cancelled
 only when the time is over, while an answer that streams (`SSE`) or a WebSocket,
 which would never finish, is told at once. Outside a shutdown, such an answer's
@@ -641,6 +656,9 @@ app := goichi.New(goichi.Config{
 
 app.GET("/public", handler).NoAuth() // opt out
 ```
+
+**An empty `Secret` with no public key leaves auth off**, without an error: check that
+the environment variable is set before you call `New`.
 
 The generated docs, `/favicon.ico` and the health endpoint are exempt already, so
 enabling auth never locks you out of your own API reference.
@@ -931,6 +949,9 @@ app.GET("/assets/*filepath", func(c *goichi.Context) error {
 })
 ```
 
+`app.Router.Static("/assets", "./public")`, or `Static` on a group, does it for a whole
+directory, with `index.html` for the directories in it.
+
 Serve files that users uploaded with `Download`, which makes the browser save
 the file instead of opening it. Served inline, an uploaded HTML or SVG file would
 run as a page of your site:
@@ -1127,7 +1148,7 @@ claude mcp add --transport http orders http://localhost:8080/mcp --header "Autho
 
 A string result is sent as text; any other value as JSON text, plus structured
 content when it is an object; an error is reported to the model as a failed
-tool call. Requests are checked one by one, with no session kept on the server:
+tool call, with its text, so return one that is safe to show. Requests are checked one by one, with no session kept on the server:
 the body must be `application/json` (a cross-site form cannot post one), and a
 request from a browser page is refused unless its `Origin` is on this machine or
 listed in `AllowedOrigins`, which stops DNS-rebinding attacks on a local server.
@@ -1210,7 +1231,8 @@ a goichi handler, so keep hot routes native.
 
 ## API reference
 
-`Docs` serves a reference generated from the routes. An app that already has
+`Docs` serves a reference generated from the routes, at `Path` (default `/docs`), and
+its document at `/openapi.json` under that. An app that already has
 Swagger or OpenAPI documents shows those, one page each:
 
 ```go

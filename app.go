@@ -234,7 +234,8 @@ type App struct {
 // New returns an App configured by config, with panic recovery and security
 // headers already installed. Without a config it uses the zero Config; more
 // than one config panics. When config.JWT.Secret is set, unified JWT auth is
-// enabled for every protocol; so it is when config.JWT.PublicKey or Keys is set.
+// enabled for every protocol; so it is when
+// config.JWT.PublicKey, Keys or JWKSURL is set.
 func New(configs ...Config) *App {
 	var config Config
 	switch len(configs) {

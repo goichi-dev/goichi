@@ -38,8 +38,8 @@ The request span is in `Context.Context()`, so handlers add child spans with
 - Recorded: method, route, path, scheme, client IP (`Context.ClientIP`, so only
   trusted proxies are believed), user agent (first 256 bytes) and status.
   Never the query string, headers or body, which may hold tokens or personal data.
-- A returned error is recorded with the status goichi's default error handler
-  gives it (422, 400 or 500); 5xx marks the span as failed.
+- A returned error is answered first, by the app's own `ErrorHandler` when it has
+  one, and recorded with the status the client gets; 5xx marks the span as failed.
 - `PublicEndpoint: true` starts a new trace per request and only links the
   caller's, for servers that face untrusted clients.
 - `Filter` skips requests, such as health checks.

@@ -32,17 +32,20 @@ are always in scope:
   response.
 
 Out of scope: findings that require an insecure configuration the documentation
-explicitly warns against, such as setting `AllowOrigins: []string{"*"}` together
-with credentials, or running with `AllowAnonymous` enabled on a public MQTT or
-MCP port.
+explicitly warns against, such as an `AllowOriginFunc` that accepts any origin
+together with `AllowCredentials`, or running with `AllowAnonymous` enabled on a
+public MQTT or MCP port.
 
 ## Defaults worth knowing
 
 - Panic recovery and security headers are installed by `goichi.New`.
-- JWT signing is pinned to HMAC (HS256/384/512); `alg: none` and asymmetric-key
-  confusion are rejected, and a valid `exp` claim is required.
+- JWT verification is pinned to the algorithms of the configured key: HMAC
+  (HS256/384/512) with `Secret`, or those of the RSA, ECDSA or Ed25519 public key.
+  `alg: none` and asymmetric-key confusion are rejected, and a valid `exp` claim
+  is required. Without any key, JWT auth is off.
 - CORS allows no origin until you configure one.
 - Without auth, the MQTT broker and the MCP server answer only clients on the
   same machine until `AllowAnonymous` is set.
 - Handler errors are logged server-side and returned to the client as a generic
-  message.
+  message, except `HTTPError`, whose message is meant for the client, and failed
+  validation, which names the fields.
