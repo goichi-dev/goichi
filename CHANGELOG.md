@@ -22,6 +22,9 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   when `Config.JWT` has any field set but no key, when a route is marked `NoAuth()` and
   there is no unified auth, and when `Config.JWT` was given a key after `New`, which had no
   effect. Remove `NoAuth()` from an app that has no unified auth.
+- `SetJWTAuth` without a key is refused in the same way, and by `StartProtocols` and
+  `StartAllProtocols` too. HTTP answered 401 to everything, but WebSocket, GraphQL and gRPC
+  on ports of their own let every client in.
 
 ### Fixed
 
