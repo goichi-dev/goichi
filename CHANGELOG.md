@@ -33,6 +33,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Fixed
 
+- **`BasicAuth` let a user of `Users` whose password is empty in without one**, as when the
+  password comes from an environment variable that is not set. Such a user can no longer log
+  in. Since 0.10.0.
 - `ListenGraceful` with `Multiprocess` and a configuration that is refused returns the
   error. It started child processes that failed, again and again.
 

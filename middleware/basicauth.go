@@ -15,7 +15,8 @@ const BasicAuthUserKey = "goichi.basicauth.user"
 
 // BasicAuthConfig configures BasicAuth.
 type BasicAuthConfig struct {
-	// Users maps user names to passwords.
+	// Users maps user names to passwords. A user with an empty password, as from
+	// an environment variable that is not set, cannot log in.
 	Users map[string]string
 	// Validator, when set, decides instead of Users. It must compare secrets in
 	// constant time itself.
@@ -47,7 +48,9 @@ func BasicAuth(cfg BasicAuthConfig) core.Middleware {
 
 	hashes := make(map[string][32]byte, len(cfg.Users))
 	for u, p := range cfg.Users {
-		hashes[u] = sha256.Sum256([]byte(p))
+		if p != "" {
+			hashes[u] = sha256.Sum256([]byte(p))
+		}
 	}
 	dummy := sha256.Sum256([]byte("goichi-basicauth-no-such-user"))
 
