@@ -692,6 +692,10 @@ app := goichi.New(goichi.Config{
 })
 ```
 
+Set `Audience` and `Issuer` whenever the provider signs tokens for other applications
+too. An empty one is not checked, so a token meant for another application is accepted.
+Read them with `goichi.MustEnv` when they come from the environment.
+
 Without auth, the MQTT broker and the MCP servers answer only clients on the same
 machine, since anyone who reaches them could otherwise publish to every topic or
 call every tool. Set `AllowAnonymous` in their config to serve other machines

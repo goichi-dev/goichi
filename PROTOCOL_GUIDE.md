@@ -69,6 +69,7 @@ Each protocol config (and `ServerConfig`) accepts `TLSCertFile` / `TLSKeyFile`. 
 - [ ] TLS/SSL: Terminate TLS (or enable on servers) for WebSocket (wss), gRPC (TLS) and MQTT (TLS).
 - [ ] Configure CORS with explicit allowed origins; avoid wildcard "*" in production.
 - [ ] Provide a strong JWT secret or a public key, and read it with `goichi.MustEnv`: a `Config.JWT` with only an empty `Secret` leaves auth off, and the app refuses to start only when another field is set or a route is marked `NoAuth()`. With `SetJWTAuth` and no key it never starts.
+- [ ] With keys of an identity provider (`JWKSURL`, `PublicKey`), set `Audience` and `Issuer`, read with `goichi.MustEnv` when they come from the environment: an empty one is not checked, and tokens the provider signed for other applications are accepted.
 - [ ] Enable rate-limiting and request body limits.
 - [ ] Ensure secure logging (do not log Authorization or PII).
 - [ ] Behind a load balancer or reverse proxy, list it in `ServerConfig.TrustedProxies` (and set `ProxyHeader` when it does not send `X-Forwarded-For`), or every client shares one rate limit.
