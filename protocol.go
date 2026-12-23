@@ -12,8 +12,12 @@ func (a *App) GetProtocols() *protocol.ProtocolRegistry {
 }
 
 // StartAllProtocols starts every registered protocol that has a port of its own
-// and joins the errors of those that could not start.
+// and joins the errors of those that could not start. None starts when JWT auth
+// was asked for without a key.
 func (a *App) StartAllProtocols(ctx context.Context) error {
+	if err := a.checkAuth(); err != nil {
+		return err
+	}
 	var errs []error
 	for name, handler := range a.Registry.GetAll() {
 		if a.Config.Server.EnablePortMultiplexing {
@@ -32,7 +36,11 @@ func (a *App) StartAllProtocols(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// StartProtocols starts the protocols with these names, as StartAllProtocols does.
 func (a *App) StartProtocols(ctx context.Context, names ...string) error {
+	if err := a.checkAuth(); err != nil {
+		return err
+	}
 	for _, name := range names {
 		handler := a.Registry.Get(name)
 		if handler == nil {

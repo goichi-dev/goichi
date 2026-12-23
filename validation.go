@@ -60,6 +60,9 @@ func (a *App) ValidateConfig() error {
 // an environment variable that is not set would leave every route open.
 func (a *App) checkAuth() error {
 	if a.jwtConfig != nil {
+		if a.jwtVerify == nil {
+			return errors.New("SetJWTAuth was given no key, so every protocol would be open: Secret is empty and none of PublicKey, Keys and JWKSURL is set")
+		}
 		return nil
 	}
 	if a.Config.JWT.Enabled() {
