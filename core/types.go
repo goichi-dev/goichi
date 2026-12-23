@@ -128,7 +128,7 @@ type Context struct {
 	RequestCtx *fasthttp.RequestCtx
 	// Params are the parameters of the matched route, one per ':name' or
 	// '*name' of its pattern, in the order they appear: "/users/:id/posts/:pid"
-	// gives id, then pid. A '*' without a name has the key "". It is empty for a
+	// gives id, then pid. A '*' without a name has the key "*". It is empty for a
 	// route without parameters and for a request no route matched. It belongs to
 	// the request: copy it before keeping it after the handler returns.
 	Params    []Param

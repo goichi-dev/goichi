@@ -56,8 +56,8 @@
 // Protocol servers are registered with App.RegisterProtocol and started with the
 // app. With Config.Server.EnablePortMultiplexing the HTTP-based protocols share
 // the main port, including MCP's Streamable HTTP transport (mcp.HTTPServer), which
-// AI clients such as Claude Code connect to by URL. MQTT and the raw-TCP MCP
-// server (mcp.MCPServer) always listen on their own port.
+// AI clients such as Claude Code connect to by URL, and so do gRPC and MQTT. The
+// raw-TCP MCP server (mcp.MCPServer) always listens on its own port.
 //
 // # Reverse proxying
 //
