@@ -173,6 +173,7 @@ func (gs *GraphQLServer) withAuth(next fasthttp.RequestHandler) fasthttp.Request
 			return
 		}
 		next(ctx)
+		netutil.KeepPrivate(ctx)
 	}
 }
 
