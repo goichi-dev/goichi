@@ -348,6 +348,7 @@ func (hs *HTTPServer) serve(ctx *fasthttp.RequestCtx) {
 			return
 		}
 		claims = c
+		defer netutil.KeepPrivate(ctx)
 	case hs.config.RequireAuth:
 		httpError(ctx, fasthttp.StatusInternalServerError, "auth not configured")
 		return
