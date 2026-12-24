@@ -91,6 +91,11 @@ also matches an empty rest: `/files/*path` answers `/files/` and, unless
 `StrictSlash` is set, `/files`, with `path` empty. An unnamed catch-all, `/files/*`, is
 read with `c.Param("*")`.
 
+A parameter takes its whole segment and has no type: `/:id?`, `/:id<int>` and `/:from-:to`,
+which other routers read as an optional, a checked and two parameters, panic when the
+route is registered. Register `/orders` and `/orders/:id` as two routes, and check or split
+the value in the handler.
+
 `c.Param("id")` reads one parameter. `c.Params` lists those of the matched route,
 names and values in path order, for middleware that works on every route, such as
 an audit log or an error mapper (Fiber's `c.Route().Params` gives the names):

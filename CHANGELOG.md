@@ -11,6 +11,15 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Fixed
+
+- **A route with the parameter syntax of another router is refused** (behaviour change):
+  `/:id?`, `/:id<int>`, `/:id(\d+)` and `/:a-:b` panic when they are registered. The whole
+  text was taken as the name, so `c.Param("id")` was empty and the check on the type was not
+  made, without a word. The panic says what to write instead: two routes for an optional
+  parameter, a check in the handler for a type, one parameter per segment. A name with any of
+  `? + * : < > ( ) { }` in it is refused.
+
 ## [0.25.0] - 2026-12-23
 
 ### Added
