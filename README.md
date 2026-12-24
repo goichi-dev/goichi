@@ -367,8 +367,8 @@ address; set `Scope` to the user with sessions or `KeyAuth` on another `Header`,
 Answers of 1xx, 408, 429 and 5xx, handler errors and panics are not kept, so the
 client can try again. **An answer over `MaxBodySize` (1 MiB) or a streamed one is not
 kept either, so a retry runs the handler again**: keep the answers of such routes
-small. Only the status, `Content-Type`, `Location` and body are
-replayed, for 24 hours (`TTL`). If the store fails the request is answered 503
+small. Only the status, the body, `Location` and the headers that
+say how to read the body, such as `Content-Type` and `Content-Disposition`, are replayed, for 24 hours (`TTL`). If the store fails the request is answered 503
 instead of running unprotected; the memory store makes room by dropping its
 oldest answers. A request that runs longer than `LockTimeout` (one minute) can
 be run again by a retry, so set it above the slowest handler.

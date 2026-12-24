@@ -40,6 +40,10 @@ func (p *handlerPanic) Unwrap() error {
 // response. Only if the handler finishes first do we copy that response back to
 // the real client; on timeout the detached work is simply discarded.
 //
+// An answer that streams, such as SSE or a file, has begun once the handler
+// returns: d does not limit how long it takes to send. The handler's Context()
+// has ended by then.
+//
 // Values the handler stores with Set reach the middleware around Timeout only
 // when the handler finishes first. A panic in the handler continues in that
 // middleware, as an error holding the original value and stack, or is logged
@@ -68,7 +72,7 @@ func Timeout(d time.Duration) core.Middleware {
 			subCtx := *c // shallow copy: JWTClaims is shared with the timeout path
 			subCtx.Params = slices.Clone(c.Params)
 			subCtx.Locals = maps.Clone(c.Locals)
-			subCtx.SetContext(detached.With(ctx))
+			subCtx.SetContext(detached.With(ctx, c.RequestCtx))
 			subCtx.RequestCtx = sub
 			go func() {
 				defer func() {
@@ -84,7 +88,11 @@ func Timeout(d time.Duration) core.Middleware {
 					log.Printf("[PANIC] after the request timed out: %v", logtext.Value(p))
 				}()
 				err := next(&subCtx)
-				done <- result{err: err, sub: sub}
+				if settled.CompareAndSwap(false, true) {
+					done <- result{err: err, sub: sub}
+					return
+				}
+				_ = sub.Response.CloseBodyStream()
 			}()
 
 			finish := func(r result) error {
@@ -92,7 +100,12 @@ func Timeout(d time.Duration) core.Middleware {
 					panic(r.panicked)
 				}
 				// Handler won: publish its response to the real context.
-				r.sub.Response.CopyTo(&c.RequestCtx.Response)
+				res := &c.RequestCtx.Response
+				r.sub.Response.CopyTo(res)
+				if stream := r.sub.Response.BodyStream(); stream != nil {
+					res.SetBodyStream(stream, r.sub.Response.Header.ContentLength())
+					res.ImmediateHeaderFlush = r.sub.Response.ImmediateHeaderFlush
+				}
 				c.Locals = subCtx.Locals
 				if subCtx.Private() {
 					c.SetPrivate()

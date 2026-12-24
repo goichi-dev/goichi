@@ -56,26 +56,39 @@ type idempotentAnswer struct {
 	status      int
 	contentType string
 	location    string
+	headers     string
 	body        []byte
 }
 
 func (a *idempotentAnswer) encode() []byte {
-	b := make([]byte, 0, 1+32+3*binary.MaxVarintLen64+len(a.contentType)+len(a.location)+len(a.body))
-	b = append(b, 1)
+	b := make([]byte, 0, 1+32+4*binary.MaxVarintLen64+len(a.contentType)+len(a.location)+len(a.headers)+len(a.body))
+	version := byte(1)
+	if a.headers != "" {
+		version = 2 // as 1, with the kept headers before the body
+	}
+	b = append(b, version)
 	b = append(b, a.fingerprint[:]...)
 	b = binary.AppendUvarint(b, uint64(a.status))
 	b = binary.AppendUvarint(b, uint64(len(a.contentType)))
 	b = append(b, a.contentType...)
 	b = binary.AppendUvarint(b, uint64(len(a.location)))
 	b = append(b, a.location...)
+	if a.headers != "" {
+		b = binary.AppendUvarint(b, uint64(len(a.headers)))
+		b = append(b, a.headers...)
+	}
 	return append(b, a.body...)
 }
 
 func decodeIdempotentAnswer(b []byte) (*idempotentAnswer, error) {
-	if len(b) < 33 || b[0] != 1 {
+	if len(b) < 33 || b[0] != 1 && b[0] != 2 {
 		return nil, errIdempotencyAnswer
 	}
 	a := &idempotentAnswer{fingerprint: [32]byte(b[1:33])}
+	fields := []*string{&a.contentType, &a.location}
+	if b[0] == 2 {
+		fields = append(fields, &a.headers)
+	}
 	b = b[33:]
 	status, n := binary.Uvarint(b)
 	if n <= 0 || status < 200 || status > 499 {
@@ -83,7 +96,7 @@ func decodeIdempotentAnswer(b []byte) (*idempotentAnswer, error) {
 	}
 	a.status = int(status)
 	b = b[n:]
-	for _, s := range []*string{&a.contentType, &a.location} {
+	for _, s := range fields {
 		size, n := binary.Uvarint(b)
 		if n <= 0 || size > uint64(len(b)-n) {
 			return nil, errIdempotencyAnswer
@@ -129,8 +142,9 @@ type IdempotencyConfig struct {
 
 // Idempotency runs a request carrying an Idempotency-Key header once and
 // answers a retry with the same key with the first answer, marked by an
-// Idempotent-Replayed header. Only the status, Content-Type, Location and body
-// are kept.
+// Idempotent-Replayed header. Only the status, the body, Location and
+// what says how to read the body are kept: Content-Type, Content-Disposition,
+// Content-Security-Policy, Content-Language and Content-Encoding.
 //
 // A retry while the first request runs gets 409, and the key reused for a
 // different request (method, host, path, query, content type or body) gets
@@ -224,6 +238,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 				if answer.location != "" {
 					res.Header.Set("Location", answer.location)
 				}
+				putHeaders(&res.Header, answer.headers)
 				res.Header.Set("Idempotent-Replayed", "true")
 				res.SetBody(answer.body)
 				return nil
@@ -240,6 +255,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 					log.Printf("[ERROR] idempotency store: %v", logtext.Value(err))
 				}
 			}()
+			before := headerValues(&ctx.Response.Header, bodyHeaders)
 			if err := next(c); err != nil {
 				return err
 			}
@@ -256,6 +272,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 				status:      status,
 				contentType: string(res.Header.ContentType()),
 				location:    string(res.Header.Peek("Location")),
+				headers:     keepHeaders(&res.Header, bodyHeaders, before),
 				body:        res.Body(),
 			}).encode()
 			sctx, cancel = context.WithTimeout(context.WithoutCancel(c.Context()), cfg.StoreTimeout)

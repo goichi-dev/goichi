@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/private"
 	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/utils"
 	"github.com/valyala/fasthttp"
@@ -169,7 +170,13 @@ type Context struct {
 func (c *Context) SetPrivate() { c.private = true }
 
 // Private reports whether SetPrivate was called.
-func (c *Context) Private() bool { return c.private }
+func (c *Context) Private() bool {
+	if c.private {
+		return true
+	}
+	late, ok := c.Locals[private.Key].(func() bool)
+	return ok && late()
+}
 
 // AnswerError writes the response for err now, through the app's error
 // handler, instead of after every middleware has returned. Middleware that
