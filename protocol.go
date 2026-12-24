@@ -19,6 +19,7 @@ func (a *App) StartAllProtocols(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	var started []protocol.ProtocolHandler
 	for name, handler := range a.Registry.GetAll() {
 		if a.Config.Server.EnablePortMultiplexing {
 			// Skip protocols that are mounted as HTTP handlers on the main router
@@ -31,8 +32,11 @@ func (a *App) StartAllProtocols(ctx context.Context) error {
 		}
 		if err := handler.Start(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("failed to start protocol %s: %w", name, err))
+			continue
 		}
+		started = append(started, handler)
 	}
+	a.warnUncovered(started)
 	return errors.Join(errs...)
 }
 
@@ -49,6 +53,7 @@ func (a *App) StartProtocols(ctx context.Context, names ...string) error {
 		if err := handler.Start(ctx); err != nil {
 			return err
 		}
+		a.warnUncovered([]protocol.ProtocolHandler{handler})
 	}
 	return nil
 }

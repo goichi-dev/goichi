@@ -9,6 +9,8 @@ import (
 	"github.com/goichi-dev/goichi/protocol"
 	"github.com/valyala/fasthttp"
 	"log"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -22,10 +24,29 @@ type protocolMiddleware struct {
 // UseProtocol registers middleware in front of the WebSocket, GraphQL and MCP
 // HTTP servers, on a port of their own and on the shared one. ConnectServer gets
 // it only on the shared port. gRPC, MQTT, raw MCP and the TCP proxy are not HTTP
-// and never run it. Register it before Listen.
+// and never run it; the app logs a warning when it starts one. Register it before
+// Listen.
 func (a *App) UseProtocol(m ...ProtocolFastHTTPMiddleware) {
 	for _, mw := range m {
 		a.protocolMiddlewares = append(a.protocolMiddlewares, protocolMiddleware{wrap: mw})
+	}
+}
+
+// warnUncovered names the started protocols that run none of the middleware the
+// application gave to UseAll or UseProtocol.
+func (a *App) warnUncovered(started []protocol.ProtocolHandler) {
+	if len(a.protocolMiddlewares) <= a.builtinProtocolMiddlewares {
+		return
+	}
+	var names []string
+	for _, h := range started {
+		if _, covered := h.(protocol.FastHTTPAware); !covered && h.IsRunning() {
+			names = append(names, h.GetName())
+		}
+	}
+	if len(names) > 0 {
+		slices.Sort(names)
+		log.Printf("[WARN] Middleware of UseAll and UseProtocol does not run for %s: authentication and rate limits in it do not protect them", strings.Join(names, ", "))
 	}
 }
 

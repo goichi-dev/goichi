@@ -217,7 +217,9 @@ type App struct {
 	life        *lifecycle
 
 	protocolMiddlewares []protocolMiddleware
-	shared              map[protocol.ProtocolHandler]net.Listener
+	// builtinProtocolMiddlewares is how many of them New added itself.
+	builtinProtocolMiddlewares int
+	shared                     map[protocol.ProtocolHandler]net.Listener
 
 	// Unified JWT configuration
 	jwtConfig *middleware.JWTConfig
@@ -294,6 +296,7 @@ func New(configs ...Config) *App {
 	// request. Security headers are on by default.
 	app.UseAll(middleware.Recover())
 	app.UseAll(middleware.SecurityHeaders())
+	app.builtinProtocolMiddlewares = len(app.protocolMiddlewares)
 	if config.JWT.Enabled() {
 		app.SetJWTAuth(config.JWT)
 	}
@@ -381,7 +384,11 @@ func (a *App) AddDocs(config DocsConfig) {
 // Use registers middleware for every route, including routes declared earlier.
 func (a *App) Use(m ...Middleware) { a.Router.Use(m...) }
 
-// UseAll registers middleware for the router and for every protocol server.
+// UseAll registers middleware for the router and for the protocols UseProtocol
+// covers: WebSocket, GraphQL and MCP over HTTP, and ConnectServer on the shared port.
+// It does not run for ConnectServer on a port of its own, gRPC, MQTT, raw MCP
+// and the TCP proxy, so authentication in it leaves those open: use SetJWTAuth, which
+// covers all of them but the proxy. The app logs their names when it starts.
 func (a *App) UseAll(m ...Middleware) {
 	a.Use(m...)
 	for _, mw := range m {

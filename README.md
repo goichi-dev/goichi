@@ -284,7 +284,8 @@ api.GET("/users", listUsers, middleware.Cache(middleware.CacheConfig{TTL: 30 * t
 The route table is compiled once before the first request, so `Use` still applies
 to routes that were declared before it. It covers the routes of the app; `UseAll`
 also covers the WebSocket, GraphQL and MCP HTTP servers, on ports of their own too.
-gRPC takes interceptors instead.
+gRPC takes interceptors instead, and the app warns at start of each protocol that runs
+none of this middleware.
 
 `Recover` and `SecurityHeaders` are installed for you. The package
 [`middleware`](https://pkg.go.dev/github.com/goichi-dev/goichi/middleware) also
