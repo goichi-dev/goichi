@@ -80,9 +80,27 @@ func (a *App) mountProtocol(h fasthttp.RequestHandler, paths []string) {
 	for _, p := range paths {
 		a.Router.ANY(p, func(c *Context) error {
 			reqctx.Hand(c.RequestCtx, c.Context())
-			wrapped()(c.RequestCtx)
+			withOuter(c, wrapped())
 			return refuseHijack(c)
 		}).HideDoc()
+	}
+}
+
+type outerKey struct{}
+
+// withOuter runs next with c where the middleware inside it finds it. Each has a
+// Context of its own, but they serve one request: what one sets the others see.
+func withOuter(c *Context, next fasthttp.RequestHandler) {
+	c.RequestCtx.SetUserValue(outerKey{}, c)
+	next(c.RequestCtx)
+	c.RequestCtx.RemoveUserValue(outerKey{})
+}
+
+// passState gives to what the middleware that ran on from has set.
+func passState(from, to *Context) {
+	to.Locals, to.JWTClaims = from.Locals, from.JWTClaims
+	if from.Private() {
+		to.SetPrivate()
 	}
 }
 
@@ -101,7 +119,7 @@ func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 					reqctx.Hand(c.RequestCtx, c.Context())
 					handLookup(c.RequestCtx, c.TokenLookup)
 				}
-				next(c.RequestCtx)
+				withOuter(c, next)
 				return refuseHijack(c)
 			}
 			h = m(h)
@@ -115,7 +133,15 @@ func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 				c.SetContext(given)
 			}
 			defer reqctx.End(c)
-			if err := h(c); err != nil {
+			outer, _ := ctx.UserValue(outerKey{}).(*Context)
+			if outer != nil {
+				passState(outer, c)
+			}
+			err := h(c)
+			if outer != nil {
+				passState(c, outer)
+			}
+			if err != nil {
 				log.Printf("[ERROR] %s %s: %v", ctx.Method(), logtext.Safe(ctx.Path()), logtext.Value(err))
 				ctx.SetStatusCode(StatusInternalServerError)
 				_ = core.WriteJSONError(ctx, "internal server error")

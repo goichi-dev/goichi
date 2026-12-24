@@ -128,7 +128,7 @@ type CacheConfig struct {
 // Cache keeps successful responses in memory and serves them again until their
 // TTL ends. Only the status, Content-Type and body are kept.
 //
-// A request carrying Authorization or a Cookie, or let in by JWT, KeyAuth or
+// A request carrying Authorization, X-API-Key or a Cookie, or let in by JWT, KeyAuth or
 // BasicAuth, is never served from or stored in the cache, since its response may
 // belong to one user; authentication of your own says so with
 // Context.SetPrivate. A response is not
@@ -190,7 +190,7 @@ func Cache(cfg CacheConfig) core.Middleware {
 		return func(c *core.Context) error {
 			req := &c.RequestCtx.Request.Header
 			if !allowed[string(c.RequestCtx.Method())] || c.Private() ||
-				len(req.Peek("Authorization")) > 0 || len(req.Peek("Cookie")) > 0 || len(req.Peek("Range")) > 0 ||
+				len(req.Peek("Authorization")) > 0 || len(req.Peek("X-API-Key")) > 0 || len(req.Peek("Cookie")) > 0 || len(req.Peek("Range")) > 0 ||
 				defaultKey && !c.RequestCtx.IsGet() && !c.RequestCtx.IsHead() && len(req.MultipartFormBoundary()) > 0 {
 				return next(c)
 			}
