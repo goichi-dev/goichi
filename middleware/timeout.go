@@ -11,9 +11,26 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 )
+
+var timers = sync.Pool{New: func() any {
+	t := time.NewTimer(time.Hour)
+	t.Stop()
+	return t
+}}
+
+// timedRun is one handler running on a copy of its request.
+type timedRun struct {
+	sub      fasthttp.RequestCtx
+	ctx      core.Context
+	done     chan struct{}
+	settled  atomic.Bool
+	err      error
+	panicked *handlerPanic
+}
 
 type handlerPanic struct {
 	value any
@@ -51,78 +68,94 @@ func (p *handlerPanic) Unwrap() error {
 func Timeout(d time.Duration) core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
-			type result struct {
-				err      error
-				sub      *fasthttp.RequestCtx
-				panicked *handlerPanic
-			}
-			done := make(chan result, 1)
-			var settled atomic.Bool
+			r := &timedRun{done: make(chan struct{}, 1)}
 
 			// Snapshot the request so the goroutine never touches the shared ctx.
-			sub := new(fasthttp.RequestCtx)
-			sub.Init2(c.RequestCtx.Conn(), log.Default(), true)
-			sub.SetRemoteAddr(c.RequestCtx.RemoteAddr())
-			c.RequestCtx.Request.CopyTo(&sub.Request)
-			c.RequestCtx.Response.CopyTo(&sub.Response)
+			r.sub.Init2(c.RequestCtx.Conn(), log.Default(), true)
+			r.sub.SetRemoteAddr(c.RequestCtx.RemoteAddr())
+			c.RequestCtx.Request.CopyTo(&r.sub.Request)
+			c.RequestCtx.Response.CopyTo(&r.sub.Response)
 
-			ctx, cancel := context.WithTimeout(c.Context(), d)
-			defer cancel()
+			parent := c.Context()
+			ctx := detached.New(parent, c.RequestCtx, d)
+			defer ctx.End(context.Canceled)
+			if err := parent.Err(); err != nil {
+				ctx.End(err)
+			} else if d <= 0 {
+				ctx.End(context.DeadlineExceeded)
+			}
 
-			subCtx := *c // shallow copy: JWTClaims is shared with the timeout path
-			subCtx.Params = slices.Clone(c.Params)
-			subCtx.Locals = maps.Clone(c.Locals)
-			subCtx.SetContext(detached.With(ctx, c.RequestCtx))
-			subCtx.RequestCtx = sub
-			go func() {
-				defer func() {
-					r := recover()
-					if r == nil {
-						return
-					}
-					p := &handlerPanic{value: r, stack: debug.Stack()}
-					if settled.CompareAndSwap(false, true) {
-						done <- result{panicked: p}
-						return
-					}
-					log.Printf("[PANIC] after the request timed out: %v", logtext.Value(p))
-				}()
-				err := next(&subCtx)
-				if settled.CompareAndSwap(false, true) {
-					done <- result{err: err, sub: sub}
-					return
-				}
-				_ = sub.Response.CloseBodyStream()
+			r.ctx = *c // shallow copy: JWTClaims is shared with the timeout path
+			r.ctx.Params = slices.Clone(c.Params)
+			r.ctx.Locals = maps.Clone(c.Locals)
+			r.ctx.SetContext(ctx)
+			r.ctx.RequestCtx = &r.sub
+			go r.run(next)
+
+			timer := timers.Get().(*time.Timer)
+			timer.Reset(d)
+			defer func() {
+				timer.Stop()
+				timers.Put(timer)
 			}()
-
-			finish := func(r result) error {
-				if r.panicked != nil {
-					panic(r.panicked)
-				}
-				// Handler won: publish its response to the real context.
-				res := &c.RequestCtx.Response
-				r.sub.Response.CopyTo(res)
-				if stream := r.sub.Response.BodyStream(); stream != nil {
-					res.SetBodyStream(stream, r.sub.Response.Header.ContentLength())
-					res.ImmediateHeaderFlush = r.sub.Response.ImmediateHeaderFlush
-				}
-				c.Locals = subCtx.Locals
-				if subCtx.Private() {
-					c.SetPrivate()
-				}
-				return r.err
-			}
-
 			select {
-			case r := <-done:
-				return finish(r)
-			case <-ctx.Done():
-				if !settled.CompareAndSwap(false, true) {
-					return finish(<-done)
-				}
-				return c.Status(core.StatusServiceUnavailable).
-					JSON(map[string]string{"error": "request timeout"})
+			case <-r.done:
+				return r.finish(c)
+			case <-timer.C:
+				ctx.End(context.DeadlineExceeded)
+			case <-parent.Done():
+				ctx.End(parent.Err())
 			}
+			if !r.settled.CompareAndSwap(false, true) {
+				<-r.done
+				return r.finish(c)
+			}
+			return c.Status(core.StatusServiceUnavailable).
+				JSON(map[string]string{"error": "request timeout"})
 		}
 	}
+}
+
+// run calls the handler. Whoever sets settled first decides whether its answer
+// counts: err and panicked are only read after done says so.
+func (r *timedRun) run(next core.Handler) {
+	defer func() {
+		v := recover()
+		if v == nil {
+			return
+		}
+		p := &handlerPanic{value: v, stack: debug.Stack()}
+		if r.settled.CompareAndSwap(false, true) {
+			r.panicked = p
+			r.done <- struct{}{}
+			return
+		}
+		log.Printf("[PANIC] after the request timed out: %v", logtext.Value(p))
+	}()
+	err := next(&r.ctx)
+	if r.settled.CompareAndSwap(false, true) {
+		r.err = err
+		r.done <- struct{}{}
+		return
+	}
+	_ = r.sub.Response.CloseBodyStream()
+}
+
+// finish publishes the answer of a handler that ended in time to the real
+// context.
+func (r *timedRun) finish(c *core.Context) error {
+	if r.panicked != nil {
+		panic(r.panicked)
+	}
+	res := &c.RequestCtx.Response
+	r.sub.Response.CopyTo(res)
+	if stream := r.sub.Response.BodyStream(); stream != nil {
+		res.SetBodyStream(stream, r.sub.Response.Header.ContentLength())
+		res.ImmediateHeaderFlush = r.sub.Response.ImmediateHeaderFlush
+	}
+	c.Locals = r.ctx.Locals
+	if r.ctx.Private() {
+		c.SetPrivate()
+	}
+	return r.err
 }
