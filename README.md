@@ -291,7 +291,7 @@ none of this middleware.
 [`middleware`](https://pkg.go.dev/github.com/goichi-dev/goichi/middleware) also
 has `Logger`, `RateLimit`, `Cache`, `Compress`, `CORS`, `CSRF`, `ETag`,
 `Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth`, `JWT`, `RateLimiter`,
-`Idempotency`, `Webhook`, `NewPrometheus` and `JSONCharset`, which adds
+`Idempotency`, `Webhook`, `AllowedHosts`, `NewPrometheus` and `JSONCharset`, which adds
 `; charset=utf-8` for clients that compare the whole `Content-Type`.
 
 ### Rate limits
@@ -490,6 +490,25 @@ app.Use(middleware.CSRF())
 GET, HEAD and OPTIONS always pass, so they must not change anything. Clients
 that are not browsers send neither `Sec-Fetch-Site` nor `Origin` and pass too.
 List other origins of your own in `CSRFConfig.TrustedOrigins`.
+
+### Allowed hosts
+
+`AllowedHosts` answers only requests sent to the app's own names:
+
+```go
+app.UseAll(middleware.AllowedHosts(middleware.AllowedHostsConfig{
+	Hosts:     []string{"example.com", "*.example.com"},
+	SkipPaths: []string{"/healthz"}, // called by address
+}))
+```
+
+Use it for an app on a private network or a developer's machine, where a site could
+otherwise point its own name at the app's address and read the answers from a
+visitor's browser (DNS rebinding), and for one that builds links from the `Host`
+header, such as those in a password-reset mail. `*.example.com` does not cover
+`example.com`. Any port is accepted. Behind a proxy, list the name the proxy sends.
+Names not known at startup, such as customers' domains, go through `AllowHostFunc`.
+It is not authentication: a client that is not a browser can send any `Host`.
 
 ### API keys and Basic auth
 
