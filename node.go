@@ -226,7 +226,11 @@ func routeKeys(path string) ([]string, error) {
 			if end == -1 {
 				end = len(path) - i
 			}
-			keys = append(keys, path[i+1:i+end])
+			name := path[i+1 : i+end]
+			if err := checkParamName(path, name); err != nil {
+				return nil, err
+			}
+			keys = append(keys, name)
 			i += end - 1
 		case '*':
 			if strings.IndexByte(path[i:], '/') != -1 {
@@ -239,6 +243,28 @@ func routeKeys(path string) ([]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// checkParamName refuses the route syntax of other routers in a parameter:
+// taken as part of the name, it would leave Param("id") empty for ":id?" and
+// the check in ":id<int>" undone.
+func checkParamName(path, name string) error {
+	i := strings.IndexAny(name, "?+*:<>(){}")
+	if i < 0 {
+		return nil
+	}
+	var hint string
+	switch name[i] {
+	case '?':
+		hint = "there are no optional parameters: register one route with the parameter and one without"
+	case ':':
+		hint = "a parameter takes its whole segment: use one, and split its value in the handler"
+	case '+', '*':
+		hint = "a parameter takes one segment: for the rest of the path, end the route with a catch-all such as \"*rest\""
+	default:
+		hint = "a parameter has no type or pattern: use the name alone, and check the value in the handler"
+	}
+	return fmt.Errorf("goichi: the parameter %q in route %q has a %q in its name; %s", ":"+name, path, name[i], hint)
 }
 
 // hasPrefix reports whether s starts with prefix, folding ASCII case when ci.

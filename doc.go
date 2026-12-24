@@ -26,7 +26,9 @@
 //
 // Paths may contain ":name" parameters and a trailing "*rest" catch-all. Static
 // segments win over parameters, which win over the catch-all, which also
-// matches an empty rest ("/files/*path" answers "/files/"). By default the
+// matches an empty rest ("/files/*path" answers "/files/"). A parameter takes its
+// whole segment; the syntax of other routers for optional, typed or several
+// parameters (":id?", ":id<int>", ":a-:b") panics at registration. By default the
 // router ignores a trailing slash and matches literal segments without regard to
 // ASCII case; see [RoutingConfig]. Parameter values always keep their original
 // casing.
