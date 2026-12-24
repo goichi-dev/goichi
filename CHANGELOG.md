@@ -18,6 +18,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   another client behind the same address that sent the same key and request got the first one's
   answer, without a token too. It tells them apart by the token now. On an older version set
   `Scope`, or give `Idempotency` to the routes.
+- `Idempotency` tells clients apart by the `X-API-Key` header too. Behind `KeyAuth` two keys
+  used from one address shared their answers unless `Scope` was set. `KeyAuth` on another
+  `Header` still needs `Scope`.
 - GraphQL and MCP over HTTP answer a request with a token with `Cache-Control: no-store`. With
   `Cache` in `UseProtocol`, or in `UseAll` for one on a port of its own, and a `TokenLookup`
   other than the `Authorization` header or a cookie, the answer to one user was given to others and to
