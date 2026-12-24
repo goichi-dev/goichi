@@ -8,10 +8,10 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
-## [0.26.0] - 2026-12-24
-
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.26.0] - 2026-12-24
 
 ### Security
 
