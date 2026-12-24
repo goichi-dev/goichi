@@ -71,6 +71,9 @@ type Router struct {
 	// Proxies, when set, is handed to every request's Context for ClientIP.
 	Proxies *core.ProxyTrust
 
+	// tokenLookup is handed to every request's Context as TokenLookup.
+	tokenLookup string
+
 	// StrictSlash distinguishes "/users" from "/users/" when true. When false
 	// (the default) a trailing slash is ignored.
 	StrictSlash bool
@@ -437,7 +440,7 @@ func releaseContext(pc *pooledContext) {
 
 func (r *Router) run(pc *pooledContext, ctx *fasthttp.RequestCtx, handler Handler, params []capture, allowed []string) {
 	c := &pc.ctx
-	c.RequestCtx, c.Params, c.Codec, c.Proxies = ctx, params, r.JSONCodec, r.Proxies
+	c.RequestCtx, c.Params, c.Codec, c.Proxies, c.TokenLookup = ctx, params, r.JSONCodec, r.Proxies, r.tokenLookup
 	c.Validator = r.Validator
 	if len(allowed) > 0 {
 		c.Set(allowLocalsKey, strings.Join(allowed, ", "))

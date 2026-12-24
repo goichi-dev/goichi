@@ -320,6 +320,10 @@ func (a *App) SetJWTAuth(cfg middleware.JWTConfig) {
 
 	// Registered separately from the global chain so NoAuth routes can skip it.
 	a.Router.setAuthMiddleware(middleware.JWT(cfg))
+	a.Router.tokenLookup = ""
+	if cfg.TokenLookup != "header:Authorization" {
+		a.Router.tokenLookup = cfg.TokenLookup
+	}
 
 	for _, handler := range a.GetProtocols().GetAll() {
 		a.applyAuth(handler)

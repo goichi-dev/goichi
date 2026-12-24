@@ -56,7 +56,20 @@ func (a *App) wrapProtocolFastHTTP(next fasthttp.RequestHandler, behindRouter bo
 			next = mw.wrap(next)
 		}
 	}
-	return next
+	return func(ctx *fasthttp.RequestCtx) {
+		handLookup(ctx, a.Router.tokenLookup)
+		next(ctx)
+	}
+}
+
+type lookupKey struct{}
+
+// handLookup gives middleware made by MiddlewareAsProtocol, which has no app, the
+// place unified auth reads the token from.
+func handLookup(ctx *fasthttp.RequestCtx, lookup string) {
+	if lookup != "" {
+		ctx.SetUserValue(lookupKey{}, lookup)
+	}
 }
 
 func (a *App) mountProtocol(h fasthttp.RequestHandler, paths []string) {
@@ -86,6 +99,7 @@ func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 			h := func(c *Context) error {
 				if c.RequestCtx != ctx {
 					reqctx.Hand(c.RequestCtx, c.Context())
+					handLookup(c.RequestCtx, c.TokenLookup)
 				}
 				next(c.RequestCtx)
 				return refuseHijack(c)
@@ -93,7 +107,9 @@ func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 			h = m(h)
 			c := &Context{RequestCtx: ctx}
 			if r != nil {
-				c.Codec, c.Proxies = r.JSONCodec, r.Proxies
+				c.Codec, c.Proxies, c.TokenLookup = r.JSONCodec, r.Proxies, r.tokenLookup
+			} else {
+				c.TokenLookup, _ = ctx.UserValue(lookupKey{}).(string)
 			}
 			if given := reqctx.Handed(ctx); given != nil {
 				c.SetContext(given)
