@@ -30,6 +30,7 @@ import (
 	json "github.com/goccy/go-json"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/private"
 )
 
 const (
@@ -121,6 +122,7 @@ func New(cfg Config) core.Middleware {
 				return err
 			}
 			c.Set(localsKey, s)
+			c.Set(private.Key, s.changed)
 			err = next(c)
 			if serr := save(c, &cfg, s); err == nil {
 				err = serr
@@ -323,4 +325,11 @@ func validID(id string) bool {
 		}
 	}
 	return true
+}
+
+// changed reports whether the answer may hold what this visitor's session does.
+func (s *Session) changed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.id != "" || s.dirty || s.regenerated || s.destroyed
 }

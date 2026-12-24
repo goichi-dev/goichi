@@ -26,6 +26,7 @@ const (
 	defaultCacheStoreTimeout = 100 * time.Millisecond
 	cacheStoreRest           = time.Second
 	cacheValueVersion        = 1
+	cacheValueHeaders        = 2 // as 1, with the kept headers before the body
 )
 
 // CacheStore keeps cached responses outside the process, so every instance
@@ -42,6 +43,7 @@ type CacheStore interface {
 type cacheEntry struct {
 	body        []byte
 	contentType string
+	headers     string
 	status      int
 	expiresAt   time.Time
 }
@@ -126,7 +128,9 @@ type CacheConfig struct {
 }
 
 // Cache keeps successful responses in memory and serves them again until their
-// TTL ends. Only the status, Content-Type and body are kept.
+// TTL ends. Only the status, the body and its Content-Type,
+// Content-Disposition, Content-Security-Policy, Content-Language and Location are
+// kept.
 //
 // A request carrying Authorization, X-API-Key or a Cookie, or let in by JWT, KeyAuth or
 // BasicAuth, is never served from or stored in the cache, since its response may
@@ -211,13 +215,14 @@ func Cache(cfg CacheConfig) core.Middleware {
 			if ok {
 				res.SetStatusCode(entry.status)
 				res.Header.Set("Content-Type", entry.contentType)
+				putHeaders(&res.Header, entry.headers)
 				res.Header.Set("X-Cache", "HIT")
 				res.SetBody(entry.body)
 				return nil
 			}
 
 			res.Header.Set("X-Cache", "MISS")
-			varyBefore := varySize(&res.Header)
+			varyBefore, before := varySize(&res.Header), headerValues(&res.Header, cacheHeaders)
 			if err := next(c); err != nil {
 				return err
 			}
@@ -230,13 +235,15 @@ func Cache(cfg CacheConfig) core.Middleware {
 				noStore(res.Header.Peek("Cache-Control")) {
 				return nil
 			}
+			headers := keepHeaders(&res.Header, cacheHeaders, before)
 			if remote != nil {
-				remote.set(key, status, res.Header.ContentType(), res.Body(), cfg.TTL, now)
+				remote.set(key, status, res.Header.ContentType(), headers, res.Body(), cfg.TTL, now)
 				return nil
 			}
 			store.set(key, &cacheEntry{
 				body:        bytes.Clone(res.Body()),
 				contentType: string(res.Header.ContentType()),
+				headers:     headers,
 				status:      status,
 				expiresAt:   now.Add(cfg.TTL),
 			})
@@ -304,15 +311,23 @@ func (r *remoteCache) get(key string, now time.Time) (*cacheEntry, bool) {
 	return decodeCacheEntry(raw)
 }
 
-func (r *remoteCache) set(key string, status int, contentType, body []byte, ttl time.Duration, now time.Time) {
+func (r *remoteCache) set(key string, status int, contentType []byte, headers string, body []byte, ttl time.Duration, now time.Time) {
 	if len(body) > r.maxBody || r.resting(now) {
 		return
 	}
-	value := make([]byte, 0, 1+binary.MaxVarintLen64*3+len(contentType)+len(body))
-	value = append(value, cacheValueVersion)
+	value := make([]byte, 0, 1+binary.MaxVarintLen64*4+len(contentType)+len(headers)+len(body))
+	version := byte(cacheValueVersion)
+	if headers != "" {
+		version = cacheValueHeaders
+	}
+	value = append(value, version)
 	value = binary.AppendUvarint(value, uint64(status))
 	value = binary.AppendUvarint(value, uint64(len(contentType)))
 	value = append(value, contentType...)
+	if headers != "" {
+		value = binary.AppendUvarint(value, uint64(len(headers)))
+		value = append(value, headers...)
+	}
 	value = append(value, body...)
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	err := r.store.Set(ctx, key, value, ttl)
@@ -323,9 +338,10 @@ func (r *remoteCache) set(key string, status int, contentType, body []byte, ttl 
 }
 
 func decodeCacheEntry(raw []byte) (*cacheEntry, bool) {
-	if len(raw) == 0 || raw[0] != cacheValueVersion {
+	if len(raw) == 0 || raw[0] != cacheValueVersion && raw[0] != cacheValueHeaders {
 		return nil, false
 	}
+	withHeaders := raw[0] == cacheValueHeaders
 	raw = raw[1:]
 	status, n := binary.Uvarint(raw)
 	if n <= 0 || status < 200 || status > 299 || status == core.StatusPartialContent {
@@ -343,5 +359,14 @@ func decodeCacheEntry(raw []byte) (*cacheEntry, bool) {
 			return nil, false
 		}
 	}
-	return &cacheEntry{status: int(status), contentType: string(contentType), body: raw[size:]}, true
+	e := &cacheEntry{status: int(status), contentType: string(contentType), body: raw[size:]}
+	if withHeaders {
+		size, n := binary.Uvarint(e.body)
+		if n <= 0 || size > uint64(len(e.body)-n) {
+			return nil, false
+		}
+		e.headers = string(e.body[n : n+int(size)])
+		e.body = e.body[n+int(size):]
+	}
+	return e, true
 }

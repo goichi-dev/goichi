@@ -42,9 +42,22 @@ These affect versions up to 0.25.0.
   `Cache` in `UseProtocol`, or in `UseAll` for one on a port of its own, and a `TokenLookup`
   other than the `Authorization` header or a cookie, the answer to one user was given to others and to
   clients without a token. On an older version keep `Cache` off these servers.
+- **`Cache` gave an answer again without its `Content-Disposition` and `Content-Security-Policy`.**
+  A file of a user sent as an attachment from a handler's own code, such as `c.Bytes`, opened as a page of the site from the second request on. `SendFile` and `Download`
+  were never cached. Both headers are kept now, as are `Content-Language` and `Location`; the
+  replays of `Idempotency` keep them too. On an older version leave `Cache` off such routes, or
+  set `Cache-Control: no-store` on them.
+- **`Cache` behind `session` kept the answer to a visitor's first request** when the
+  handler had just started a session: the cookie that would have stopped it is set later. The next
+  visitor without a cookie got that answer, such as the cart or the code in it. An answer whose session changed is not kept now. On an older version put `Cache` in front of
+  `session`, or call `c.SetPrivate()` where a session starts.
 
 ### Fixed
 
+- A file (`SendFile`, `Static`, `Download`) or an event stream (`SSE`) behind `Timeout` was
+  answered `200` with an empty body.
+- `Idempotency` in front of `Compress` replayed the compressed bytes without `Content-Encoding`,
+  which the client could not read.
 - `WebSocketServer` and the GraphQL server keep the headers of middleware on an answer that
   refuses a request, such as the 401, 403 and 503 of a WebSocket. The security headers, the
   `X-Request-ID` and the CORS headers were missing from it, and the request ID from its log record.

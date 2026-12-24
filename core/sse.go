@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/goichi-dev/goichi/internal/logtext"
 )
 
@@ -71,6 +72,9 @@ func (c *Context) SSE(stream func(s *SSEStream) error) error {
 	ctx := c.RequestCtx
 	method, path := string(ctx.Method()), string(ctx.Path())
 	server := ctx.Done()
+	if done := detached.Done(c.Context()); done != nil {
+		server = done
+	}
 
 	h := &ctx.Response.Header
 	h.SetContentType("text/event-stream; charset=utf-8")
