@@ -21,6 +21,15 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `Idempotency` tells clients apart by the `X-API-Key` header too. Behind `KeyAuth` two keys
   used from one address shared their answers unless `Scope` was set. `KeyAuth` on another
   `Header` still needs `Scope`.
+- **`Cache` with `KeyAuth` in `UseAll` or `UseProtocol` gave the answer to one key to others**
+  on GraphQL and MCP over HTTP on a port of their own, and with `Cache` first to clients without
+  a key. It takes `Cache` for `POST`, or a GraphQL query sent by `GET`. Every middleware there had a
+  `Context` of its own, so what one did with `SetPrivate`, `Set` and the JWT claims was lost to
+  the next; a `Scope` or `KeyFunc` that reads the user from `c.Get` got nothing. They share it now, as on a route.
+  On an older version keep `Cache` off these servers.
+- `Cache` leaves a request with an `X-API-Key` header alone, as it does one with
+  `Authorization`. An app that checks the key in middleware of its own had to call `SetPrivate`,
+  or its answers were kept for everyone.
 - GraphQL and MCP over HTTP answer a request with a token with `Cache-Control: no-store`. With
   `Cache` in `UseProtocol`, or in `UseAll` for one on a port of its own, and a `TokenLookup`
   other than the `Authorization` header or a cookie, the answer to one user was given to others and to
