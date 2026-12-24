@@ -14,7 +14,7 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 ### Security
 
 - GraphQL and MCP over HTTP answer a request with a token with `Cache-Control: no-store`. With
-  `Cache` in `UseAll` or `UseProtocol` in front of one on a port of its own, and a `TokenLookup`
+  `Cache` in `UseProtocol`, or in `UseAll` for one on a port of its own, and a `TokenLookup`
   other than the `Authorization` header or a cookie, the answer to one user was given to others and to
   clients without a token. On an older version keep `Cache` off these servers.
 
