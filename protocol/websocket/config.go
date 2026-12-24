@@ -29,7 +29,9 @@ type WebSocketConfig struct {
 	// AllowedOrigins is the allowlist of Origin headers permitted to open a
 	// WebSocket connection (defends against Cross-Site WebSocket Hijacking).
 	// Use ["*"] to explicitly allow any origin. When empty, only same-origin
-	// requests (Origin matches Host) and requests with no Origin are allowed.
+	// requests (Origin matches Host) and requests with no Origin are allowed. A
+	// site that gives its own name the server's address passes for the same
+	// origin: middleware.AllowedHosts stops it.
 	AllowedOrigins []string
 
 	// RequireAuth, when true, rejects the upgrade unless a valid JWT is present
