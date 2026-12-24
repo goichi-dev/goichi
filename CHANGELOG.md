@@ -28,6 +28,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Fixed
 
+- `WebSocketServer` and the GraphQL server keep the headers of middleware on an answer that
+  refuses a request, such as the 401, 403 and 503 of a WebSocket. The security headers, the
+  `X-Request-ID` and the CORS headers were missing from it, and the request ID from its log record.
 - The app logs a warning at start for each protocol that runs none of the middleware given to
   `UseAll` or `UseProtocol`: `ConnectServer` on a port of its own, gRPC, MQTT, raw MCP and the
   TCP proxy. The documentation of `UseAll` said "every protocol server", so `KeyAuth` in it left

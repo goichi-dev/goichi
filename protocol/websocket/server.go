@@ -8,6 +8,7 @@ import (
 	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/internal/netutil"
+	"github.com/goichi-dev/goichi/internal/refuse"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 	"log"
@@ -95,6 +96,10 @@ func NewWebSocketServer(config WebSocketConfig) *WebSocketServer {
 		ReadBufferSize:  config.ReadBufferSize,
 		WriteBufferSize: config.WriteBufferSize,
 		CheckOrigin:     ws.checkOrigin,
+		Error: func(ctx *fasthttp.RequestCtx, status int, _ error) {
+			ctx.Response.Header.Set("Sec-WebSocket-Version", "13")
+			refuse.Text(ctx, status, fasthttp.StatusMessage(status))
+		},
 	}
 	return ws
 }
@@ -257,13 +262,13 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 	// The path check stays permissive: the server may be mounted under a prefix
 	// So we only check path if we are NOT running as a mounted handler?
 	if ws.IsRunning() && string(ctx.Path()) != ws.config.Path {
-		ctx.Error("Not Found", fasthttp.StatusNotFound)
+		refuse.Text(ctx, fasthttp.StatusNotFound, "Not Found")
 		return
 	}
 
 	// Reject unauthenticated upgrades when unified auth is configured.
 	if !ws.checkAuth(ctx) {
-		ctx.Error("Unauthorized", fasthttp.StatusUnauthorized)
+		refuse.Text(ctx, fasthttp.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -272,7 +277,7 @@ func (ws *WebSocketServer) handleRequest(ctx *fasthttp.RequestCtx) {
 	atCapacity := len(ws.connections) >= ws.config.MaxConnections
 	ws.mu.RUnlock()
 	if atCapacity {
-		ctx.Error("Too Many Connections", fasthttp.StatusServiceUnavailable)
+		refuse.Text(ctx, fasthttp.StatusServiceUnavailable, "Too Many Connections")
 		return
 	}
 
