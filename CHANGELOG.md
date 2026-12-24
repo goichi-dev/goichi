@@ -13,6 +13,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Fixed
 
+- The app logs a warning at start for each protocol that runs none of the middleware given to
+  `UseAll` or `UseProtocol`: `ConnectServer` on a port of its own, gRPC, MQTT, raw MCP and the
+  TCP proxy. The documentation of `UseAll` said "every protocol server", so `KeyAuth` in it left
+  a Connect service open to anyone. Protect these with `SetJWTAuth`, a Connect service
+  also by putting it on the shared port.
 - **A route with the parameter syntax of another router is refused** (behaviour change):
   `/:id?`, `/:id<int>`, `/:id(\d+)` and `/:a-:b` panic when they are registered. The whole
   text was taken as the name, so `c.Param("id")` was empty and the check on the type was not
