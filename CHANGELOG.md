@@ -11,6 +11,27 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Security
+
+- **`Cache` gave an answer again without its `Content-Disposition` and `Content-Security-Policy`**
+  (versions up to 0.26.0). A file of a user sent as an attachment from a handler's own code, such as
+  `c.Bytes`, opened as a page of the site from the second request on. `SendFile` and `Download`
+  were never cached. Both headers are kept now, as are `Content-Language` and `Location`; the
+  replays of `Idempotency` keep them too. On an older version leave `Cache` off such routes, or
+  set `Cache-Control: no-store` on them.
+- **`Cache` behind `session` kept the answer to a visitor's first request** (versions up to
+  0.26.0), when the handler had just started a session: the cookie that would have stopped it is
+  set later. The next visitor without a cookie got that answer, such as the cart or the code in
+  it. An answer whose session changed is not kept now. On an older version put `Cache` in front of
+  `session`, or call `c.SetPrivate()` where a session starts.
+
+### Fixed
+
+- A file (`SendFile`, `Static`, `Download`) or an event stream (`SSE`) behind `Timeout` was
+  answered `200` with an empty body.
+- `Idempotency` in front of `Compress` replayed the compressed bytes without `Content-Encoding`,
+  which the client could not read.
+
 ## [0.26.0] - 2026-12-24
 
 ### Security
