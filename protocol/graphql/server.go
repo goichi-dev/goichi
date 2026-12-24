@@ -18,6 +18,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/playground"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/netutil"
+	"github.com/goichi-dev/goichi/internal/refuse"
 	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
@@ -194,12 +195,12 @@ func (gs *GraphQLServer) Handler() func(c *fasthttp.RequestCtx) {
 			if playHandler != nil {
 				playHandler(ctx)
 			} else {
-				ctx.Error("Not Found", fasthttp.StatusNotFound)
+				refuse.Text(ctx, fasthttp.StatusNotFound, "Not Found")
 			}
 		case strings.HasSuffix(path, "/query") || strings.HasSuffix(path, "/graphql"):
 			gqlHandler(ctx)
 		default:
-			ctx.Error("Not Found", fasthttp.StatusNotFound)
+			refuse.Text(ctx, fasthttp.StatusNotFound, "Not Found")
 		}
 	}
 
@@ -244,10 +245,10 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 			if playHandler != nil {
 				playHandler(ctx)
 			} else {
-				ctx.Error("Not Found", fasthttp.StatusNotFound)
+				refuse.Text(ctx, fasthttp.StatusNotFound, "Not Found")
 			}
 		default:
-			ctx.Error("Not Found", fasthttp.StatusNotFound)
+			refuse.Text(ctx, fasthttp.StatusNotFound, "Not Found")
 		}
 	}
 
