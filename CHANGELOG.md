@@ -11,8 +11,19 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.26.0] - 2026-12-24
+
 ### Security
 
+These affect versions up to 0.25.0.
+
+- **`Cache` with `KeyAuth` in `UseAll` or `UseProtocol` gave the answer to one key to others**
+  on GraphQL and MCP over HTTP on a port of their own, and with `Cache` first to clients without
+  a key. For GraphQL sent by `GET` it takes no more than `Cache` as it comes; for `POST`, `Cache`
+  has to be set to keep it. Every middleware there had a `Context` of its own, so what one did
+  with `SetPrivate`, `Set` and the JWT claims was lost to the next, and a `Scope` or `KeyFunc`
+  that reads the user from `c.Get` got nothing. They share it now, as on a route. On an older
+  version keep `Cache` off these servers.
 - `Idempotency` in `Use`, `UseAll` or `UseProtocol` runs before unified JWT auth. With a
   `TokenLookup` other than the `Authorization` header it told clients apart by address only, so
   another client behind the same address that sent the same key and request got the first one's
@@ -21,12 +32,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `Idempotency` tells clients apart by the `X-API-Key` header too. Behind `KeyAuth` two keys
   used from one address shared their answers unless `Scope` was set. `KeyAuth` on another
   `Header` still needs `Scope`.
-- **`Cache` with `KeyAuth` in `UseAll` or `UseProtocol` gave the answer to one key to others**
-  on GraphQL and MCP over HTTP on a port of their own, and with `Cache` first to clients without
-  a key. It takes `Cache` for `POST`, or a GraphQL query sent by `GET`. Every middleware there had a
-  `Context` of its own, so what one did with `SetPrivate`, `Set` and the JWT claims was lost to
-  the next; a `Scope` or `KeyFunc` that reads the user from `c.Get` got nothing. They share it now, as on a route.
-  On an older version keep `Cache` off these servers.
+- For both, the default `Scope` names clients who send `Authorization` or `X-API-Key` in a new
+  way. **With a `Store` that outlives the upgrade, a retry sent after it runs again** when the
+  first try was before it. Where that matters, such as payments, upgrade when no retries are due.
 - `Cache` leaves a request with an `X-API-Key` header alone, as it does one with
   `Authorization`. An app that checks the key in middleware of its own had to call `SetPrivate`,
   or its answers were kept for everyone.
@@ -394,7 +402,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.26.0
 [0.25.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.25.0
 [0.24.3]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.3
 [0.24.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.2
