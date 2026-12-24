@@ -27,6 +27,9 @@ type CSRFConfig struct {
 //
 // GET and HEAD routes must not change state, or they stay open to CSRF. CSRF
 // panics on a TrustedOrigins entry that is not a bare origin.
+//
+// A site that gives its own name the address of the app (DNS rebinding) is the
+// same origin to a browser and passes. AllowedHosts stops it.
 func CSRF(cfg ...CSRFConfig) core.Middleware {
 	var c CSRFConfig
 	if len(cfg) > 0 {
