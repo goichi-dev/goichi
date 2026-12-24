@@ -103,7 +103,8 @@ type IdempotencyConfig struct {
 	Required bool
 	// Scope says whose key it is; the same key from two scopes names two
 	// requests. Defaults to the subject and issuer of a token JWT checked, else
-	// the Authorization header, else the client's address. With sessions or
+	// the token where the app's JWT auth reads it, else the Authorization
+	// header, else the client's address. With sessions or
 	// API keys, return the user.
 	Scope func(c *core.Context) string
 	// TTL is how long an answer is kept. Defaults to 24 hours.
@@ -276,6 +277,11 @@ func defaultIdempotencyScope(c *core.Context) string {
 		if sub, ok := claims["sub"].(string); ok && sub != "" {
 			iss, _ := claims["iss"].(string)
 			return "jwt\n" + iss + "\n" + sub
+		}
+	}
+	if c.TokenLookup != "" {
+		if token := ExtractToken(c, c.TokenLookup); token != "" {
+			return "token\n" + token
 		}
 	}
 	if auth := c.RequestCtx.Request.Header.Peek("Authorization"); len(auth) > 0 {

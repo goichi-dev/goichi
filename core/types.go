@@ -140,6 +140,11 @@ type Context struct {
 	Validator func(v any) error
 	// Proxies, when set, are the reverse proxies ClientIP believes.
 	Proxies *ProxyTrust
+
+	// TokenLookup is where unified JWT auth reads the token, as "source:key",
+	// when that is not the Authorization header. Middleware that runs before the
+	// token is checked tells clients apart with it.
+	TokenLookup string
 	// Route is the pattern of the matched route as it was registered, such as
 	// "/users/:id", for logs and metrics without one series per user. It is
 	// empty for a request no route matched.

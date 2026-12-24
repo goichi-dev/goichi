@@ -13,6 +13,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Security
 
+- `Idempotency` in `Use`, `UseAll` or `UseProtocol` runs before unified JWT auth. With a
+  `TokenLookup` other than the `Authorization` header it told clients apart by address only, so
+  another client behind the same address that sent the same key and request got the first one's
+  answer, without a token too. It tells them apart by the token now. On an older version set
+  `Scope`, or give `Idempotency` to the routes.
 - GraphQL and MCP over HTTP answer a request with a token with `Cache-Control: no-store`. With
   `Cache` in `UseProtocol`, or in `UseAll` for one on a port of its own, and a `TokenLookup`
   other than the `Authorization` header or a cookie, the answer to one user was given to others and to
