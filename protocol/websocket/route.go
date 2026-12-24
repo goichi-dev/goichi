@@ -35,7 +35,9 @@ type Config struct {
 	// "https://app.example.com". Browsers send cookies along and do not stop
 	// other sites from connecting, so empty allows only pages served from the
 	// same host, and "*" must be asked for. A client that sends no Origin, which
-	// is any program but a browser, is always let through: authenticate it.
+	// is any program but a browser, is always let through: authenticate it. On an
+	// app that trusts its network, put middleware.AllowedHosts in front: a site can
+	// give its own name the app's address and so pass for the same host.
 	AllowedOrigins []string
 	// Subprotocols lists the subprotocols the server speaks, preferred first.
 	Subprotocols []string

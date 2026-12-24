@@ -491,6 +491,11 @@ GET, HEAD and OPTIONS always pass, so they must not change anything. Clients
 that are not browsers send neither `Sec-Fetch-Site` nor `Origin` and pass too.
 List other origins of your own in `CSRFConfig.TrustedOrigins`.
 
+"Another site" means another name than the one in `Host`. A site that points its own
+name at your app's address (DNS rebinding) is the same site to the browser, so `CSRF`
+and the origin check of WebSockets let it through. It does not get your users' cookies,
+but it reaches an app that trusts its network instead of a login. `AllowedHosts` stops it.
+
 ### Allowed hosts
 
 `AllowedHosts` answers only requests sent to the app's own names:
