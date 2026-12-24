@@ -103,9 +103,9 @@ type IdempotencyConfig struct {
 	Required bool
 	// Scope says whose key it is; the same key from two scopes names two
 	// requests. Defaults to the subject and issuer of a token JWT checked, else
-	// the token where the app's JWT auth reads it, else the Authorization
-	// header, else the client's address. With sessions or
-	// API keys, return the user.
+	// what the request sent of the token where the app's JWT auth reads it, the
+	// Authorization header and the X-API-Key header, else the client's address.
+	// With sessions, or KeyAuth on another Header, return the user.
 	Scope func(c *core.Context) string
 	// TTL is how long an answer is kept. Defaults to 24 hours.
 	TTL time.Duration
@@ -279,15 +279,16 @@ func defaultIdempotencyScope(c *core.Context) string {
 			return "jwt\n" + iss + "\n" + sub
 		}
 	}
+	token := ""
 	if c.TokenLookup != "" {
-		if token := ExtractToken(c, c.TokenLookup); token != "" {
-			return "token\n" + token
-		}
+		token = ExtractToken(c, c.TokenLookup)
 	}
-	if auth := c.RequestCtx.Request.Header.Peek("Authorization"); len(auth) > 0 {
-		return "auth\n" + string(auth)
+	auth := c.RequestCtx.Request.Header.Peek("Authorization")
+	key := c.RequestCtx.Request.Header.Peek("X-API-Key")
+	if token == "" && len(auth) == 0 && len(key) == 0 {
+		return "ip\n" + c.ClientIP().String()
 	}
-	return "ip\n" + c.ClientIP().String()
+	return "sent\n" + strconv.Quote(token) + strconv.Quote(string(auth)) + strconv.Quote(string(key))
 }
 
 // parseIdempotencyKey reads the header as a structured-field string, or as a

@@ -362,8 +362,8 @@ app.POST("/payments", pay, middleware.JWT(jwtConfig), middleware.Idempotency(mid
 A retry while the first request still runs gets 409, and the same key on a
 different request (method, host, path, query, content type or body) gets 422.
 Keys belong to whoever sent them: the subject of the token `JWT` checked, else
-the `Authorization` header, else the client address; set `Scope` to the user
-with sessions or API keys, so one user can never receive another's answer.
+the token, `Authorization` and `X-API-Key` header the request sent, else the client
+address; set `Scope` to the user with sessions or `KeyAuth` on another `Header`, so one user can never receive another's answer.
 Answers of 1xx, 408, 429 and 5xx, handler errors and panics are not kept, so the
 client can try again. **An answer over `MaxBodySize` (1 MiB) or a streamed one is not
 kept either, so a retry runs the handler again**: keep the answers of such routes
