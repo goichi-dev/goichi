@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 )
 
@@ -288,9 +289,10 @@ func (r *remoteCache) resting(now time.Time) bool {
 	return now.UnixNano() < r.restUntil.Load()
 }
 
-func (r *remoteCache) failed(now time.Time, err error) {
+func (r *remoteCache) failed(err error) {
+	now := time.Now()
 	if r.restUntil.Swap(now.Add(cacheStoreRest).UnixNano()) < now.UnixNano() {
-		log.Printf("[ERROR] cache: store: %v", err)
+		log.Printf("[ERROR] cache: store: %v", logtext.Value(err))
 	}
 }
 
@@ -298,11 +300,11 @@ func (r *remoteCache) get(key string, now time.Time) (*cacheEntry, bool) {
 	if r.resting(now) {
 		return nil, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
-	raw, err := r.store.Get(ctx, key)
-	cancel()
+	raw, err := askStore(context.Background(), r.timeout, func(ctx context.Context) ([]byte, error) {
+		return r.store.Get(ctx, key)
+	}, nil)
 	if err != nil {
-		r.failed(now, err)
+		r.failed(err)
 		return nil, false
 	}
 	if raw == nil {
@@ -329,11 +331,11 @@ func (r *remoteCache) set(key string, status int, contentType []byte, headers st
 		value = append(value, headers...)
 	}
 	value = append(value, body...)
-	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
-	err := r.store.Set(ctx, key, value, ttl)
-	cancel()
+	_, err := askStore(context.Background(), r.timeout, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, r.store.Set(ctx, key, value, ttl)
+	}, nil)
 	if err != nil {
-		r.failed(now, err)
+		r.failed(err)
 	}
 }
 

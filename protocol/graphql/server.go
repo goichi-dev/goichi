@@ -92,7 +92,22 @@ func (gs *GraphQLServer) GetPaths() []string {
 func (gs *GraphQLServer) SetFastHTTPOuterMiddleware(wrap func(next fasthttp.RequestHandler) fasthttp.RequestHandler) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
-	gs.outerMW = wrap
+	if gs.outerMW = nil; wrap != nil {
+		gs.outerMW = func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
+			return reqctx.Give(wrap(next), gs.serving)
+		}
+	}
+}
+
+// serving returns what ends the contexts of requests at Stop, or nil when the
+// server has no port of its own or is stopping.
+func (gs *GraphQLServer) serving() *reqctx.Server {
+	gs.mu.RLock()
+	defer gs.mu.RUnlock()
+	if !gs.isRunning {
+		return nil
+	}
+	return gs.requests
 }
 
 // buildGQLHandler constructs the query handler with complexity limiting,
