@@ -79,7 +79,7 @@ func AllowedHosts(cfg AllowedHostsConfig) core.Middleware {
 	}
 
 	allowed := func(raw []byte) bool {
-		if _, ok := exact[string(raw)]; ok {
+		if _, ok := exact[string(raw)]; ok && bytes.IndexByte(raw, ':') < 0 {
 			return true
 		}
 		host, ok := hostName(raw)
