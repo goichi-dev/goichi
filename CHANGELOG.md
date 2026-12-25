@@ -25,6 +25,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - An event stream (`SSE`) behind two or more `Timeout`s, say one for the app and one for the route, is told when the
   server shuts down. It was not, so `Shutdown` waited until its time was up and returned an error.
+- Behind `WrapHTTP`, a context derived from `r.Context()` ends for the reason the request did: `context deadline exceeded`
+  after a `Timeout`. It said `context canceled`, as if the client had left, and so did `context.Cause`.
 
 ## [0.26.0] - 2026-12-24
 
