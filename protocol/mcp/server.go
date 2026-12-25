@@ -142,6 +142,7 @@ type MCPServer struct {
 	resources map[string]*Resource
 	prompts   map[string]*Prompt
 	sessions  map[string]*MCPSession
+	starting  sync.Mutex
 	mu        sync.RWMutex
 	done      chan struct{}
 
@@ -229,6 +230,8 @@ func (ms *MCPServer) RegisterPrompt(prompt *Prompt) {
 }
 
 func (ms *MCPServer) Start(ctx context.Context) error {
+	ms.starting.Lock()
+	defer ms.starting.Unlock()
 	ms.mu.Lock()
 	if ms.isRunning {
 		ms.mu.Unlock()

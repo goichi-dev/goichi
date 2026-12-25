@@ -43,6 +43,8 @@ This affects versions up to 0.26.0.
   are JSON, and MCP says 431 for a header that is too large and 408 for a request that is too slow, where it said 400.
 - `Stop` of a GraphQL or WebSocket server that was started again right after a `Stop` could return `use of closed network
   connection`. Two calls of `Start` at once started two servers on one port, and `Stop` ended only one of them.
+- Two calls of `Start` at once on raw MCP, gRPC or MQTT start it once and return no error. The second said that the port was
+  taken, and on a listener of your own it could stop the MQTT broker the first had started.
 - A client that connected to raw MCP just before `Stop` could still get answers after it.
 - An MCP tool or prompt whose time is up is always answered with `timed out`. A client library given its context gives up at
   that very moment, and its error, with the addresses in it, could go out instead: in 1 to 11 of 100 timeouts with

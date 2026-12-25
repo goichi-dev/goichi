@@ -22,6 +22,7 @@ type GRPCServer struct {
 	config    GRPCConfig
 	server    *grpc.Server
 	isRunning bool
+	starting  sync.Mutex
 	mu        sync.RWMutex
 	listener  net.Listener
 	conns     *netutil.Tracked
@@ -99,6 +100,8 @@ func (gs *GRPCServer) GetPaths() []string {
 }
 
 func (gs *GRPCServer) Start(ctx context.Context) error {
+	gs.starting.Lock()
+	defer gs.starting.Unlock()
 	gs.mu.Lock()
 	if gs.isRunning {
 		gs.mu.Unlock()
