@@ -74,7 +74,7 @@ func (p *handlerPanic) Unwrap() error {
 // a timeout could race (or corrupt) a later request if it kept writing to the
 // shared context. To make the timeout race-free, the handler runs against an
 // isolated context built from a *copy* of the request and writes into its own
-// response. Only if the handler finishes first do we copy that response back to
+// response. Only if the handler finishes in time do we copy that response back to
 // the real client; on timeout the detached work is simply discarded.
 //
 // An answer that streams, such as SSE or a file, has begun once the handler
