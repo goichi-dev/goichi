@@ -24,6 +24,7 @@ const (
 type lifecycle struct {
 	mu      sync.Mutex
 	serving int
+	limit   time.Duration
 	closing bool
 	ctx     context.Context
 	stop    chan struct{}
@@ -37,13 +38,16 @@ func newLifecycle() *lifecycle {
 	return &lifecycle{stop: make(chan struct{}), stopped: make(chan struct{}), requests: reqctx.NewServer()}
 }
 
-func (l *lifecycle) enter() bool {
+// enter counts a server that starts, with the time a signal gives its running
+// requests to finish.
+func (l *lifecycle) enter(limit time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closing {
 		return false
 	}
 	l.serving++
+	l.limit = max(l.limit, limit)
 	return true
 }
 
@@ -68,17 +72,32 @@ func (l *lifecycle) leave(err error) (last bool) {
 	return l.serving == 0 && l.closing
 }
 
-// Shutdown stops the app from code, as SIGINT and SIGTERM do: for a Windows
-// service, a test or an app with signal handling of its own. New connections
-// are refused at once and requests already running may finish until ctx ends.
-// Then the OnShutdown functions run, whatever came of the requests, and
-// Shutdown and Listen return: with nil, or with ctx's error when requests were
-// still running.
+// Stop stops the app from code, as SIGINT and SIGTERM do: for a Windows service,
+// a test or an app with signal handling of its own. New connections are refused
+// at once and requests already running have ServerConfig.ShutdownTimeout to
+// finish. Then the OnShutdown functions run, whatever came of the requests, and
+// Stop and Listen return: with nil, or with context.DeadlineExceeded when
+// requests were still running.
 //
-// An app that was shut down stays so: a Listen that comes later returns nil
-// without serving. Give ctx a deadline, or one client that never finishes keeps
-// the app from stopping. A handler that calls Shutdown must do so in a new
-// goroutine, since Shutdown waits for that handler.
+// Stop waits for the running requests, so a handler calls it in a new goroutine:
+// go app.Stop(). An app that was stopped stays so: a Listen that comes later
+// returns nil without serving.
+func (a *App) Stop() error {
+	a.life.mu.Lock()
+	limit := a.life.limit
+	a.life.mu.Unlock()
+	if limit == 0 {
+		limit = a.shutdownTimeout(gracefulShutdownTimeout)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	return a.Shutdown(ctx)
+}
+
+// Shutdown is Stop with a limit of the caller's own: requests already running
+// may finish until ctx ends, and its error is what Shutdown and Listen return
+// when some were still running then. Give ctx a deadline, or one client that
+// never finishes keeps the app from stopping.
 func (a *App) Shutdown(ctx context.Context) error {
 	first, idle := a.life.request(ctx)
 	if !first {
@@ -105,6 +124,21 @@ func (a *App) leave(err error) {
 	if a.life.leave(err) {
 		a.finishShutdown()
 	}
+}
+
+// notServing logs why Listen returns although nobody stopped the app, for the
+// many main functions that do not look at its error. What goes wrong while the
+// app stops is logged there.
+func (a *App) notServing(err error) error {
+	if err != nil {
+		a.life.mu.Lock()
+		closing := a.life.closing
+		a.life.mu.Unlock()
+		if !closing {
+			log.Printf("❌ %s is not serving: %v", a.Config.Server.AppName, err)
+		}
+	}
+	return err
 }
 
 func (a *App) shutdownTimeout(def time.Duration) time.Duration {
@@ -137,7 +171,7 @@ func (a *App) awaitStop(failed <-chan error, timeout time.Duration) (context.Con
 }
 
 func (a *App) serveUntilStopped(root, httpLn net.Listener, m cmux.CMux, timeout time.Duration) error {
-	if !a.life.enter() {
+	if !a.life.enter(timeout) {
 		_ = root.Close()
 		return nil
 	}
