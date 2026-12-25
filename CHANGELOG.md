@@ -16,8 +16,19 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `middleware.AllowedHosts` answers only requests sent to the app's own names, against DNS
   rebinding and made-up `Host` headers.
 
+### Changed
+
+- `Idempotency`, `Timeout` and `session` allocate less per request: 26 to 9, 41 to 28 and 13 to 11 times in our
+  benchmark. Apart from the fixes below, what they do and what they store is unchanged.
+
 ### Fixed
 
+- An event stream (`SSE`) behind two or more `Timeout`s, say one for the app and one for the route, is told when the
+  server shuts down. It was not, so `Shutdown` waited until its time was up and returned an error.
+- `Timeout` answers 503 whenever the handler is not done in time. A query or a request that is given `c.Context()` gives up
+  at that very moment, and its error could go out instead, as a 500: in 1 to 39 of 100 timeouts, depending on the driver.
+- Behind `WrapHTTP`, a context derived from `r.Context()` ends for the reason the request did: `context deadline exceeded`
+  after a `Timeout`. It said `context canceled`, as if the client had left, and so did `context.Cause`.
 - `App.Test` returns the answer to a request the server refuses before reading all of it, such as 413 for a body over the
   limit, and not an error. After `100 Continue` or `103 Early Hints` it returns the answer itself.
 

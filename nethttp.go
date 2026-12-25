@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/goichi-dev/goichi/internal/formbody"
@@ -288,25 +287,13 @@ func (n *netHTTPRequest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n.h.ServeHTTP(w, r)
 }
 
-// requestContext gives the handler a context of its own with the values of
-// parent. A fasthttp RequestCtx cannot be its parent: when Shutdown finishes,
-// its Done turns nil again and its Err nil, and the context package panics,
-// in a goroutine nobody can recover, when a derived context sees that after
-// the close.
+// requestContext gives the handler a context that ends when parent does, for the
+// same reason, or when it is cancelled.
 func requestContext(parent context.Context) (context.Context, context.CancelFunc) {
-	inner, cancel := context.WithCancel(context.WithoutCancel(parent))
-	ctx := &handlerContext{Context: inner}
-	ctx.deadline, ctx.timed = parent.Deadline()
-	if done := doneOf(parent); done != nil {
-		go func() {
-			select {
-			case <-done:
-				cancel()
-			case <-inner.Done():
-			}
-		}()
+	if _, ok := parent.(interface{ AfterFunc(func()) func() bool }); !ok {
+		parent = &steadyContext{parent, doneOf(parent)}
 	}
-	return ctx, cancel
+	return context.WithCancel(parent)
 }
 
 func doneOf(ctx context.Context) (done <-chan struct{}) {
@@ -318,23 +305,27 @@ func doneOf(ctx context.Context) (done <-chan struct{}) {
 	return ctx.Done()
 }
 
-// handlerContext reports the deadline of the context it was made from, which
-// ends it, without a timer of its own: the handler must not see the deadline
-// pass before middleware.Timeout does.
-type handlerContext struct {
+// steadyContext stays ended once it has ended. A context SetContext got may
+// come from the fasthttp RequestCtx, which does not: when Shutdown finishes, its
+// Done turns nil again and its Err nil, and the context package panics, in a
+// goroutine nobody can recover, when a derived context sees that after the close.
+type steadyContext struct {
 	context.Context
-	deadline time.Time
-	timed    bool
+	done <-chan struct{}
 }
 
-func (h *handlerContext) Deadline() (time.Time, bool) { return h.deadline, h.timed }
+func (s *steadyContext) Done() <-chan struct{} { return s.done }
 
-func (h *handlerContext) Err() error {
-	err := h.Context.Err()
-	if err != nil && h.timed && !time.Now().Before(h.deadline) {
-		return context.DeadlineExceeded
+func (s *steadyContext) Err() error {
+	select {
+	case <-s.done:
+	default:
+		return nil
 	}
-	return err
+	if err := s.Context.Err(); err != nil {
+		return err
+	}
+	return context.Canceled
 }
 
 // sameArgs makes the query and the form the handler reads the ones goichi

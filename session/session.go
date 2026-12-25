@@ -221,21 +221,27 @@ func load(c *core.Context, cfg *Config) (*Session, error) {
 	if !validID(id) {
 		return s, nil
 	}
-	data, err := cfg.Store.Get(c.Context(), id)
+	var data []byte
+	var err error
+	if m, ok := cfg.Store.(*MemoryStore); ok {
+		data = m.peek(id)
+	} else {
+		data, err = cfg.Store.Get(c.Context(), id)
+	}
 	if err != nil || data == nil {
 		return s, err
 	}
-	var rec record
-	if json.Unmarshal(data, &rec) != nil {
+	if json.Unmarshal(data, &s.rec) != nil {
+		s.rec = record{}
 		return s, nil
 	}
 	now := time.Now()
-	if now.Sub(time.Unix(rec.Created, 0)) >= cfg.AbsoluteTimeout || now.Sub(time.Unix(rec.Touched, 0)) >= cfg.IdleTimeout {
+	if now.Sub(time.Unix(s.rec.Created, 0)) >= cfg.AbsoluteTimeout || now.Sub(time.Unix(s.rec.Touched, 0)) >= cfg.IdleTimeout {
+		s.rec = record{}
 		_ = cfg.Store.Delete(c.Context(), id)
 		return s, nil
 	}
 	s.id = id
-	s.rec = rec
 	return s, nil
 }
 

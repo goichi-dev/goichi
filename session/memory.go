@@ -34,19 +34,25 @@ func NewMemoryStore() *MemoryStore {
 
 // Get implements Store.
 func (m *MemoryStore) Get(_ context.Context, id string) ([]byte, error) {
+	return append([]byte(nil), m.peek(id)...), nil
+}
+
+// peek is Get without the copy: the data stored is never changed, only
+// replaced, and the caller must not change it either.
+func (m *MemoryStore) peek(id string) []byte {
 	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.expire(now)
 	it, ok := m.items[id]
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	if !now.Before(it.expires) {
 		m.remove(it)
-		return nil, nil
+		return nil
 	}
-	return append([]byte(nil), it.data...), nil
+	return it.data
 }
 
 // Set implements Store.
