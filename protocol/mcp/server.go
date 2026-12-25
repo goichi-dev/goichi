@@ -374,6 +374,9 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 			return
 		}
 		resp := ms.handleRequest(ctx, session, req)
+		if idle > 0 {
+			_ = conn.SetWriteDeadline(time.Now().Add(idle))
+		}
 		if err := encoder.Encode(resp); err != nil {
 			log.Printf("[MCP] Encode error: %v", err)
 			return

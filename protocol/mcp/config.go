@@ -16,8 +16,9 @@ type MCPConfig struct {
 	// MaxResourceCount caps how many resources may be registered. Default 100.
 	MaxResourceCount int
 
-	// Timeout is the deadline in seconds for one tool call, and how long a
-	// client may stay silent between requests. Default 30, negative for no limit.
+	// Timeout is the deadline in seconds for one tool call, how long a client
+	// may stay silent between requests, and how long it may take to accept an
+	// answer. Default 30, negative for no limit.
 	Timeout int
 
 	// MaxRequestBytes caps the size of a single JSON-RPC request to prevent
