@@ -537,9 +537,9 @@ credentials travel in clear text, so serve them over HTTPS only.
 
 ### Timeouts
 
-`Timeout` answers `503` when a handler runs too long, and cancels the handler's
-`c.Context()` at that moment, so a query given that context stops instead of
-running on for nobody:
+`Timeout` answers `503` when a handler runs too long, whatever it returns after
+that, and cancels the handler's `c.Context()` at that moment, so a query given that
+context stops instead of running on for nobody:
 
 ```go
 api.GET("/report", func(c *goichi.Context) error {
@@ -1254,7 +1254,7 @@ one `net/http` would read differently, such as a value it skips so that a later
 cookie of the same name wins, is left out. A request target `net/http` cannot
 read, such as a path with a bad percent escape, is answered 400. Route
 parameters arrive as `r.PathValue`. `r.Context()` holds the values and the deadline of
-`Context.Context` and ends with it, or when the handler returns. Headers set by middleware, such as the security headers, stay
+`Context.Context` and ends with it, for the same reason, or when the handler returns. Headers set by middleware, such as the security headers, stay
 unless the handler sets the same one. A panic is logged and answered 500, or
 closes the connection once the handler has hijacked it.
 
@@ -1263,8 +1263,8 @@ work, except behind `middleware.Timeout`, which holds the whole answer back:
 there the handler gets a writer without them. After a hijack the server's
 timeouts no longer apply, as in `net/http`: give the connection read deadlines
 or pings, and set `MaxConnsPerIP`, which still counts it. The body is read whole first, within
-`MaxRequestBodySize`. Each request costs about 7 µs and 25 allocations more than
-a goichi handler, so keep hot routes native.
+`MaxRequestBodySize`. Each request costs a few microseconds and about 30
+allocations more than a goichi handler, so keep hot routes native.
 
 ## API reference
 

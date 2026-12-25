@@ -10,11 +10,6 @@ import (
 
 type key struct{}
 
-// With marks ctx as that of a copy of rc.
-func With(ctx context.Context, rc *fasthttp.RequestCtx) context.Context {
-	return context.WithValue(ctx, key{}, serverDone(rc))
-}
-
 // Done returns the channel that closes when the server of the request copied
 // shuts down, which the copy does not know, or nil when ctx is not marked.
 func Done(ctx context.Context) <-chan struct{} {
