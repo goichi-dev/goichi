@@ -27,6 +27,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   server shuts down. It was not, so `Shutdown` waited until its time was up and returned an error.
 - Behind `WrapHTTP`, a context derived from `r.Context()` ends for the reason the request did: `context deadline exceeded`
   after a `Timeout`. It said `context canceled`, as if the client had left, and so did `context.Cause`.
+- `App.Test` returns the answer to a request the server refuses before reading all of it, such as 413 for a body over the
+  limit, and not an error. After `100 Continue` or `103 Early Hints` it returns the answer itself.
 
 ## [0.26.0] - 2026-12-24
 

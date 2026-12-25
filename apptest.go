@@ -56,11 +56,21 @@ func (a *App) Test(req *http.Request, timeout ...time.Duration) (*http.Response,
 	if req.Host == "" && (req.URL == nil || req.URL.Host == "") {
 		req.Host = "example.com"
 	}
-	if err := req.Write(conn); err != nil {
-		return nil, fmt.Errorf("goichi: Test: writing request: %w", err)
+	unsent := req.Write(conn)
+	if unsent != nil {
+		// The server may have answered and hung up without reading all of the
+		// request, for a body over the limit. What it said can still be read.
+		_ = conn.Close()
 	}
 
-	resp, err := http.ReadResponse(bufio.NewReader(conn), req)
+	r := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(r, req)
+	for err == nil && resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols {
+		resp, err = http.ReadResponse(r, req) // 100 Continue and 103 Early Hints come before the answer
+	}
+	if err != nil && unsent != nil {
+		return nil, fmt.Errorf("goichi: Test: writing request: %w", unsent)
+	}
 	if err != nil {
 		return nil, testError(err, wait)
 	}
