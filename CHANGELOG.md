@@ -21,6 +21,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `Idempotency`, `Timeout` and `session` allocate less per request: 26 to 9, 41 to 28 and 13 to 11 times in our
   benchmark. What they do and what they store is unchanged.
 
+### Fixed
+
+- An event stream (`SSE`) behind two or more `Timeout`s, say one for the app and one for the route, is told when the
+  server shuts down. It was not, so `Shutdown` waited until its time was up and returned an error.
+
 ## [0.26.0] - 2026-12-24
 
 ### Security

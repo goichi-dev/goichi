@@ -16,10 +16,11 @@ type Ctx struct {
 	server   <-chan struct{}
 	deadline time.Time
 
-	mu     sync.Mutex
-	done   chan struct{}
-	err    error
-	afters map[*func()]struct{}
+	mu         sync.Mutex
+	done       chan struct{}
+	err        error
+	withParent bool
+	afters     map[*func()]struct{}
 }
 
 // New returns a context marked as that of a copy of rc, with the values of
@@ -29,17 +30,26 @@ func New(parent context.Context, rc *fasthttp.RequestCtx, d time.Duration) *Ctx 
 	if p, ok := parent.Deadline(); ok && p.Before(deadline) {
 		deadline = p
 	}
-	return &Ctx{parent: parent, server: serverDone(rc), deadline: deadline}
+	server := Done(parent) // rc may be a copy itself, which does not know
+	if server == nil {
+		server = serverDone(rc)
+	}
+	return &Ctx{parent: parent, server: server, deadline: deadline}
 }
 
-// End ends the context with err. Only the first call counts.
-func (c *Ctx) End(err error) {
+// End ends the context with err. Only the first end counts.
+func (c *Ctx) End(err error) { c.end(err, false) }
+
+// EndWithParent ends the context the way its parent ended.
+func (c *Ctx) EndWithParent() { c.end(c.parent.Err(), true) }
+
+func (c *Ctx) end(err error, withParent bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
 		return
 	}
-	c.err = err
+	c.err, c.withParent = err, withParent
 	if c.done != nil {
 		close(c.done)
 	}
@@ -73,7 +83,19 @@ func (c *Ctx) Value(k any) any {
 	if k == (key{}) {
 		return c.server
 	}
-	return c.parent.Value(k)
+	v := c.parent.Value(k)
+	if _, ok := v.(context.Context); ok && !c.endedWithParent() {
+		// context.Cause looks for the context that knows the cause this way.
+		// The parent's cause is not that of c, unless it ended c.
+		return context.WithoutCancel(c.parent).Value(k)
+	}
+	return v
+}
+
+func (c *Ctx) endedWithParent() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.withParent
 }
 
 func (c *Ctx) String() string { return "goichi timeout context" }

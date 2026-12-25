@@ -22,6 +22,25 @@ var timers = sync.Pool{New: func() any {
 	return t
 }}
 
+// startTimer returns a timer that fires after d, one used before if it can. A
+// timer must not get into or out of a testing/synctest bubble, whose clock has no
+// monotonic reading, which shows in the deadline.
+func startTimer(d time.Duration, deadline time.Time) (t *time.Timer, shared bool) {
+	if deadline == deadline.Round(0) {
+		return time.NewTimer(d), false
+	}
+	t = timers.Get().(*time.Timer)
+	t.Reset(d)
+	return t, true
+}
+
+func stopTimer(t *time.Timer, shared bool) {
+	t.Stop()
+	if shared {
+		timers.Put(t)
+	}
+}
+
 // timedRun is one handler running on a copy of its request.
 type timedRun struct {
 	sub      fasthttp.RequestCtx
@@ -79,8 +98,8 @@ func Timeout(d time.Duration) core.Middleware {
 			parent := c.Context()
 			ctx := detached.New(parent, c.RequestCtx, d)
 			defer ctx.End(context.Canceled)
-			if err := parent.Err(); err != nil {
-				ctx.End(err)
+			if parent.Err() != nil {
+				ctx.EndWithParent()
 			} else if d <= 0 {
 				ctx.End(context.DeadlineExceeded)
 			}
@@ -92,19 +111,16 @@ func Timeout(d time.Duration) core.Middleware {
 			r.ctx.RequestCtx = &r.sub
 			go r.run(next)
 
-			timer := timers.Get().(*time.Timer)
-			timer.Reset(d)
-			defer func() {
-				timer.Stop()
-				timers.Put(timer)
-			}()
+			deadline, _ := ctx.Deadline()
+			timer, shared := startTimer(d, deadline)
+			defer stopTimer(timer, shared)
 			select {
 			case <-r.done:
 				return r.finish(c)
 			case <-timer.C:
 				ctx.End(context.DeadlineExceeded)
 			case <-parent.Done():
-				ctx.End(parent.Err())
+				ctx.EndWithParent()
 			}
 			if !r.settled.CompareAndSwap(false, true) {
 				<-r.done
