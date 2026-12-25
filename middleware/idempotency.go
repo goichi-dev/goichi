@@ -177,6 +177,8 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 	}
 	if cfg.Store == nil {
 		cfg.Store = newMemoryIdempotency(cfg.MaxEntries, cfg.MaxBytes)
+	} else {
+		cfg.Store = boundedIdempotency{cfg.Store, cfg.StoreTimeout}
 	}
 	methods := make(map[string]bool, len(cfg.Methods))
 	for _, m := range cfg.Methods {
@@ -208,9 +210,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 			}
 			token := rand.Text()
 
-			sctx, cancel := storeContext(c.Context(), &cfg)
-			stored, busy, err := cfg.Store.Reserve(sctx, key, token, cfg.LockTimeout)
-			cancel()
+			stored, busy, err := cfg.Store.Reserve(c.Context(), key, token, cfg.LockTimeout)
 			var answer *idempotentAnswer
 			if err == nil && stored != nil {
 				answer, err = decodeIdempotentAnswer(stored)
@@ -245,9 +245,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 				if saved {
 					return
 				}
-				rctx, cancel := storeContext(context.WithoutCancel(c.Context()), &cfg)
-				defer cancel()
-				if err := cfg.Store.Release(rctx, key, token); err != nil {
+				if err := cfg.Store.Release(context.WithoutCancel(c.Context()), key, token); err != nil {
 					log.Printf("[ERROR] idempotency store: %v", logtext.Value(err))
 				}
 			}()
@@ -271,9 +269,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 				headers:     keepHeaders(&res.Header, bodyHeaders, before),
 				body:        res.Body(),
 			}).encode()
-			sctx, cancel = storeContext(context.WithoutCancel(c.Context()), &cfg)
-			defer cancel()
-			if err := cfg.Store.Save(sctx, key, token, kept, cfg.TTL); err != nil {
+			if err := cfg.Store.Save(context.WithoutCancel(c.Context()), key, token, kept, cfg.TTL); err != nil {
 				log.Printf("[ERROR] idempotency store: %v", logtext.Value(err))
 			}
 			return nil
@@ -281,13 +277,42 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 	}
 }
 
-// storeContext bounds a call to the Store. The memory store never waits, so it
-// needs no timer.
-func storeContext(ctx context.Context, cfg *IdempotencyConfig) (context.Context, context.CancelFunc) {
-	if _, ok := cfg.Store.(*memoryIdempotency); ok {
-		return ctx, func() {}
-	}
-	return context.WithTimeout(ctx, cfg.StoreTimeout)
+// boundedIdempotency gives each call to a Store no longer than timeout. The
+// memory store never waits, so it needs none.
+type boundedIdempotency struct {
+	store   IdempotencyStore
+	timeout time.Duration
+}
+
+type reservation struct {
+	answer []byte
+	busy   bool
+}
+
+// Reserve frees the key again when it fails: the store may hold it all the same,
+// for a request that did not run, and the client was told to come back. Nobody
+// waits for that, so a slow store gets more time for it.
+func (b boundedIdempotency) Reserve(ctx context.Context, key, token string, lock time.Duration) ([]byte, bool, error) {
+	after := context.WithoutCancel(ctx)
+	r, err := askStore(ctx, b.timeout, func(ctx context.Context) (reservation, error) {
+		answer, busy, err := b.store.Reserve(ctx, key, token, lock)
+		return reservation{answer, busy}, err
+	}, func() { _ = boundedIdempotency{b.store, 10 * b.timeout}.Release(after, key, token) })
+	return r.answer, r.busy, err
+}
+
+func (b boundedIdempotency) Save(ctx context.Context, key, token string, answer []byte, ttl time.Duration) error {
+	_, err := askStore(ctx, b.timeout, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, b.store.Save(ctx, key, token, answer, ttl)
+	}, nil)
+	return err
+}
+
+func (b boundedIdempotency) Release(ctx context.Context, key, token string) error {
+	_, err := askStore(ctx, b.timeout, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, b.store.Release(ctx, key, token)
+	}, nil)
+	return err
 }
 
 func idempotencyKey(scope, idem string) string {

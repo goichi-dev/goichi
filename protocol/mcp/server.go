@@ -11,8 +11,10 @@ import (
 	"github.com/goichi-dev/goichi/middleware"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -68,6 +70,37 @@ type MCPSession struct {
 	metadata      map[string]any
 	authenticated bool
 	local         bool
+
+	mu       sync.Mutex
+	busy     bool
+	stopping bool
+	ended    chan struct{}
+}
+
+// begin reports whether a request that has arrived is still answered.
+func (s *MCPSession) begin() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.busy = !s.stopping
+	return s.busy
+}
+
+// finish reports whether the client may send another request.
+func (s *MCPSession) finish() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.busy = false
+	return !s.stopping
+}
+
+// stop closes the connection, or lets the request being answered finish first.
+func (s *MCPSession) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopping = true
+	if !s.busy {
+		s.conn.Close()
+	}
 }
 
 // errRequestTooLarge is returned when a single JSON-RPC request exceeds the
@@ -239,18 +272,16 @@ func (ms *MCPServer) Start(ctx context.Context) error {
 	return nil
 }
 
+// Stop closes the connections. A tool call that is running may finish until ctx
+// ends, then its context is cancelled.
 func (ms *MCPServer) Stop(ctx context.Context) error {
 	ms.mu.Lock()
-	defer ms.mu.Unlock()
-
 	if !ms.isRunning {
+		ms.mu.Unlock()
 		return nil
 	}
 
-	for _, session := range ms.sessions {
-		session.conn.Close()
-		session.cancel()
-	}
+	sessions := slices.Collect(maps.Values(ms.sessions))
 
 	if ms.listener != nil {
 		ms.listener.Close()
@@ -259,9 +290,24 @@ func (ms *MCPServer) Stop(ctx context.Context) error {
 
 	ms.isRunning = false
 	close(ms.done)
+	ms.mu.Unlock()
+
+	for _, session := range sessions {
+		session.stop()
+	}
+	var err error
+	for _, session := range sessions {
+		select {
+		case <-session.ended:
+		case <-ctx.Done():
+			err = ctx.Err()
+			session.conn.Close()
+			session.cancel()
+		}
+	}
 
 	log.Printf("[MCP] Server stopped")
-	return nil
+	return err
 }
 
 func (ms *MCPServer) IsRunning() bool {
@@ -282,6 +328,7 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 		cancel:   cancel,
 		metadata: make(map[string]any),
 		local:    isLoopback(conn.RemoteAddr().String()),
+		ended:    make(chan struct{}),
 	}
 
 	ms.mu.Lock()
@@ -300,6 +347,7 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 		delete(ms.sessions, sessionID)
 		ms.mu.Unlock()
 		cancel()
+		close(session.ended)
 	}()
 
 	lr := &limitedReader{r: conn, max: ms.config.MaxRequestBytes}
@@ -322,9 +370,18 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 			return
 		}
 
+		if !session.begin() {
+			return
+		}
 		resp := ms.handleRequest(ctx, session, req)
+		if idle > 0 {
+			_ = conn.SetWriteDeadline(time.Now().Add(idle))
+		}
 		if err := encoder.Encode(resp); err != nil {
 			log.Printf("[MCP] Encode error: %v", err)
+			return
+		}
+		if !session.finish() {
 			return
 		}
 	}

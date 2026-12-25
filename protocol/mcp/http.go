@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/internal/netutil"
+	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
 )
@@ -25,6 +27,7 @@ import (
 var (
 	supportedVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26"}
 	forwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Real-IP", "CF-Connecting-IP"}
+	errTimedOut       = errors.New("timed out")
 )
 
 const (
@@ -119,6 +122,8 @@ type HTTPServer struct {
 	server     *fasthttp.Server
 	listener   net.Listener
 	isRunning  bool
+	requests   *reqctx.Server
+	serve      fasthttp.RequestHandler
 	outerMW    func(fasthttp.RequestHandler) fasthttp.RequestHandler
 	authVerify middleware.TokenVerifier
 	authLookup string
@@ -159,7 +164,9 @@ func GetClaims(ctx context.Context) middleware.JWTClaims {
 // and prompts registered on srv.
 func NewHTTPServer(srv *MCPServer, config HTTPConfig) *HTTPServer {
 	config.SetDefaults()
-	return &HTTPServer{mcp: srv, config: config}
+	hs := &HTTPServer{mcp: srv, config: config, requests: reqctx.NewServer()}
+	hs.serve = reqctx.Give(hs.answer, hs.serving)
+	return hs
 }
 
 func (hs *HTTPServer) GetName() string { return "mcp-http" }
@@ -197,12 +204,27 @@ func (hs *HTTPServer) SetListener(ln net.Listener) {
 func (hs *HTTPServer) SetFastHTTPOuterMiddleware(wrap func(next fasthttp.RequestHandler) fasthttp.RequestHandler) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
-	hs.outerMW = wrap
+	if hs.outerMW = nil; wrap != nil {
+		hs.outerMW = func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
+			return reqctx.Give(wrap(next), hs.serving)
+		}
+	}
+}
+
+// serving returns what ends the contexts of requests at Stop, or nil when the
+// server has no port of its own or is stopping.
+func (hs *HTTPServer) serving() *reqctx.Server {
+	hs.mu.RLock()
+	defer hs.mu.RUnlock()
+	if !hs.isRunning {
+		return nil
+	}
+	return hs.requests
 }
 
 // Handler returns the endpoint handler, wrapped in the protocol middleware.
 func (hs *HTTPServer) Handler() func(ctx *fasthttp.RequestCtx) {
-	h := fasthttp.RequestHandler(hs.serve)
+	h := hs.serve
 	hs.mu.RLock()
 	outer := hs.outerMW
 	hs.mu.RUnlock()
@@ -231,7 +253,7 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 	hs.listener = ln
 
 	path := hs.config.Path
-	endpoint := fasthttp.RequestHandler(hs.serve)
+	endpoint := hs.serve
 	if hs.outerMW != nil {
 		endpoint = hs.outerMW(endpoint)
 	}
@@ -276,17 +298,21 @@ func (hs *HTTPServer) Stop(ctx context.Context) error {
 	srv := hs.server
 	ln := hs.listener
 	running := hs.isRunning
+	requests := hs.requests
 	hs.isRunning = false
 	hs.server = nil
 	if running {
 		hs.listener = nil
+		hs.requests = reqctx.NewServer()
 	}
 	hs.mu.Unlock()
 
 	if !running || srv == nil {
 		return nil
 	}
+	requests.Close()
 	err := srv.ShutdownWithContext(ctx)
+	requests.Expire()
 	if ln != nil {
 		_ = ln.Close()
 	}
@@ -322,7 +348,7 @@ type rpcReply struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
-func (hs *HTTPServer) serve(ctx *fasthttp.RequestCtx) {
+func (hs *HTTPServer) answer(ctx *fasthttp.RequestCtx) {
 	if !ctx.IsPost() {
 		ctx.Response.Header.Set("Allow", "POST")
 		httpError(ctx, fasthttp.StatusMethodNotAllowed, "method not allowed")
@@ -400,7 +426,7 @@ func (hs *HTTPServer) serve(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	reqCtx := context.Background()
+	reqCtx := reqctx.Handed(ctx)
 	if claims != nil {
 		reqCtx = context.WithValue(reqCtx, claimsCtxKey{}, claims)
 	}
@@ -642,9 +668,13 @@ func (hs *HTTPServer) getPrompt(ctx context.Context, params json.RawMessage) (an
 	return result, nil
 }
 
+// runWithTimeout runs fn for as long as it may take. A database driver given the
+// context gives up at the same moment as the time is over: what fn returns then
+// is late, whoever is first.
 func runWithTimeout(ctx context.Context, seconds int, fn func(context.Context) (any, error)) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
 
 	type outcome struct {
 		v   any
@@ -652,21 +682,24 @@ func runWithTimeout(ctx context.Context, seconds int, fn func(context.Context) (
 	}
 	done := make(chan outcome, 1)
 	go func() {
+		o := outcome{err: errors.New("internal error")}
 		defer func() {
 			if r := recover(); r != nil {
 				log.Printf("[MCP-HTTP] handler panic: %v", logtext.Value(r))
-				done <- outcome{err: fmt.Errorf("internal error")}
 			}
+			if !time.Now().Before(deadline) {
+				o = outcome{err: errTimedOut}
+			}
+			done <- o
 		}()
-		v, err := fn(ctx)
-		done <- outcome{v: v, err: err}
+		o.v, o.err = fn(ctx)
 	}()
 
 	select {
 	case o := <-done:
 		return o.v, o.err
 	case <-ctx.Done():
-		return nil, fmt.Errorf("timed out")
+		return nil, errTimedOut
 	}
 }
 

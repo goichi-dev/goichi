@@ -37,12 +37,18 @@ func Handler(h http.Handler, app *Server) fasthttp.RequestHandler {
 		defer KeepBody(r).End()
 		h.ServeHTTP(w, r)
 	}))
+	return Give(adapted, func() *Server { return app })
+}
+
+// Give returns h with a context handed to each request that has none yet, one
+// that the Server app returns ends.
+func Give(h fasthttp.RequestHandler, app func() *Server) fasthttp.RequestHandler {
 	return func(rc *fasthttp.RequestCtx) {
 		if rc.UserValue(handedKey{}) == nil {
-			c := New(rc, app)
+			c := New(rc, app())
 			Hand(rc, c)
 			defer func() { c.End(!rc.Hijacked() && !rc.Response.IsBodyStream()) }()
 		}
-		adapted(rc)
+		h(rc)
 	}
 }

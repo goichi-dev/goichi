@@ -11,6 +11,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Security
+
+This affects versions up to 0.26.0.
+
+- **A client of raw MCP (`MCPServer`) that sends requests and never reads the answers kept its connection for good**, also
+  without a token, and what waited to be sent with it. `MCPConfig.Timeout` limits that now, as it does silence.
+
 ### Added
 
 - `middleware.AllowedHosts` answers only requests sent to the app's own names, against DNS
@@ -37,6 +44,20 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `Stop` of a GraphQL or WebSocket server that was started again right after a `Stop` could return `use of closed network
   connection`. Two calls of `Start` at once started two servers on one port, and `Stop` ended only one of them.
 - A client that connected to raw MCP just before `Stop` could still get answers after it.
+- An MCP tool or prompt whose time is up is always answered with `timed out`. A client library given its context gives up at
+  that very moment, and its error, with the addresses in it, could go out instead: in 1 to 11 of 100 timeouts with
+  go-redis and `httpclient`.
+- The context of an MCP tool or prompt called over HTTP ends when the time for a shutdown is over, and when a `Timeout` in
+  `UseAll` or `UseProtocol` answers in its place. The tool worked on for nobody, for up to `HTTPConfig.Timeout`.
+- A tool called over TCP (`MCPServer`) may finish at shutdown, like any other request: `Stop` waits for it until its
+  context ends. It was cancelled at once and its client got no answer.
+- Behind a `Timeout` in `UseAll` or `UseProtocol`, requests to GraphQL and MCP over HTTP on ports of their own may finish at
+  shutdown. They were answered 503 as soon as it started.
+- `Cache` and `Idempotency` wait for their `Store` no longer than `StoreTimeout`, also when it does not keep to its context.
+  go-redis does not unless `ContextTimeoutEnabled` is set, so while a Redis hung every request waited 5 seconds. The second
+  for which `Cache` leaves a failed `Store` alone starts when it failed, and not when the request came in.
+- `Idempotency` frees a key the `Store` held too late, after the request was answered 503. Retries got 409 until
+  `LockTimeout` was over, although nothing ran.
 
 ## [0.26.0] - 2026-12-24
 
