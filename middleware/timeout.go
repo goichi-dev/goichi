@@ -45,6 +45,7 @@ func stopTimer(t *time.Timer, shared bool) {
 type timedRun struct {
 	sub      fasthttp.RequestCtx
 	ctx      core.Context
+	until    time.Time
 	done     chan struct{}
 	settled  atomic.Bool
 	err      error
@@ -73,7 +74,7 @@ func (p *handlerPanic) Unwrap() error {
 // a timeout could race (or corrupt) a later request if it kept writing to the
 // shared context. To make the timeout race-free, the handler runs against an
 // isolated context built from a *copy* of the request and writes into its own
-// response. Only if the handler finishes first do we copy that response back to
+// response. Only if the handler finishes in time do we copy that response back to
 // the real client; on timeout the detached work is simply discarded.
 //
 // An answer that streams, such as SSE or a file, has begun once the handler
@@ -95,8 +96,9 @@ func Timeout(d time.Duration) core.Middleware {
 			c.RequestCtx.Request.CopyTo(&r.sub.Request)
 			c.RequestCtx.Response.CopyTo(&r.sub.Response)
 
+			r.until = time.Now().Add(d)
 			parent := c.Context()
-			ctx := detached.New(parent, c.RequestCtx, d)
+			ctx := detached.New(parent, c.RequestCtx, r.until)
 			defer ctx.End(context.Canceled)
 			if parent.Err() != nil {
 				ctx.EndWithParent()
@@ -111,8 +113,7 @@ func Timeout(d time.Duration) core.Middleware {
 			r.ctx.RequestCtx = &r.sub
 			go r.run(next)
 
-			deadline, _ := ctx.Deadline()
-			timer, shared := startTimer(d, deadline)
+			timer, shared := startTimer(d, r.until)
 			defer stopTimer(timer, shared)
 			byParent := false
 			select {
@@ -124,13 +125,13 @@ func Timeout(d time.Duration) core.Middleware {
 			}
 			// The answer is settled before the handler learns that its time is up: it may
 			// return at once, and its error would go out instead of the 503.
-			inTime := !r.settled.CompareAndSwap(false, true)
+			answered := !r.settled.CompareAndSwap(false, true)
 			if byParent {
 				ctx.EndWithParent()
 			} else {
 				ctx.End(context.DeadlineExceeded)
 			}
-			if inTime {
+			if answered {
 				<-r.done
 				return r.finish(c)
 			}
@@ -149,7 +150,7 @@ func (r *timedRun) run(next core.Handler) {
 			return
 		}
 		p := &handlerPanic{value: v, stack: debug.Stack()}
-		if r.settled.CompareAndSwap(false, true) {
+		if r.inTime() {
 			r.panicked = p
 			r.done <- struct{}{}
 			return
@@ -157,12 +158,20 @@ func (r *timedRun) run(next core.Handler) {
 		log.Printf("[PANIC] after the request timed out: %v", logtext.Value(p))
 	}()
 	err := next(&r.ctx)
-	if r.settled.CompareAndSwap(false, true) {
+	if r.inTime() {
 		r.err = err
 		r.done <- struct{}{}
 		return
 	}
 	_ = r.sub.Response.CloseBodyStream()
+}
+
+// inTime reports whether the answer of the handler that has just ended counts. A
+// connection that got the deadline of the handler's context gives up at the same
+// moment as the timer fires, and the handler may be here before it: late all the
+// same.
+func (r *timedRun) inTime() bool {
+	return time.Now().Before(r.until) && r.settled.CompareAndSwap(false, true)
 }
 
 // finish publishes the answer of a handler that ended in time to the real

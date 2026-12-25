@@ -24,9 +24,8 @@ type Ctx struct {
 }
 
 // New returns a context marked as that of a copy of rc, with the values of
-// parent, that says it ends after d.
-func New(parent context.Context, rc *fasthttp.RequestCtx, d time.Duration) *Ctx {
-	deadline := time.Now().Add(d)
+// parent, that says it ends at deadline, or with parent if that is sooner.
+func New(parent context.Context, rc *fasthttp.RequestCtx, deadline time.Time) *Ctx {
 	if p, ok := parent.Deadline(); ok && p.Before(deadline) {
 		deadline = p
 	}

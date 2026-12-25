@@ -25,8 +25,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - An event stream (`SSE`) behind two or more `Timeout`s, say one for the app and one for the route, is told when the
   server shuts down. It was not, so `Shutdown` waited until its time was up and returned an error.
-- `Timeout` answers 503 whatever the handler does when its time is up. A handler that stopped at once with a context made
-  from `c.Context()`, as a database query makes one, nearly always sent its own error instead, a 500.
+- `Timeout` answers 503 whenever the handler is not done in time. A query or a request that is given `c.Context()` gives up
+  at that very moment, and its error could go out instead, as a 500: in 1 to 39 of 100 timeouts, depending on the driver.
 - Behind `WrapHTTP`, a context derived from `r.Context()` ends for the reason the request did: `context deadline exceeded`
   after a `Timeout`. It said `context canceled`, as if the client had left, and so did `context.Cause`.
 - `App.Test` returns the answer to a request the server refuses before reading all of it, such as 413 for a body over the
