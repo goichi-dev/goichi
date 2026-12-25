@@ -624,7 +624,9 @@ go func() {
 		log.Printf("certificates: %v", err)
 	}
 }()
-log.Fatal(app.Listen(":443"))
+if err := app.Listen(":443"); err != nil {
+	log.Fatal(err)
+}
 ```
 
 The CA proves each name on port 443 itself (TLS-ALPN-01), so port 80 may stay
@@ -648,25 +650,30 @@ ACME manager, since each child would request and renew the certificates itself.
 
 ## Stopping the server
 
-`Listen` and `ListenGraceful` stop on SIGINT and SIGTERM. `Shutdown` does the
-same from code, for a Windows service or an app with signal handling of its own:
+`Listen` and `ListenGraceful` stop by themselves on SIGINT and SIGTERM, so there is
+no signal handling to write. New connections are refused at once, running requests
+may finish, and then the `OnShutdown` functions run:
 
 ```go
 app.OnShutdown(func() { db.Close() })
-
-ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-defer cancel()
-err := app.Shutdown(ctx)
+if err := app.Listen(":3000"); err != nil {
+	log.Fatal(err)
+}
 ```
 
-New connections are refused at once, running requests may finish until `ctx`
-ends, and then the `OnShutdown` functions run. `ServerConfig.ShutdownTimeout`
-sets the limit for a signal.
+They return nil when the app has stopped, so `log.Fatal(app.Listen(":3000"))` would end
+a clean stop with status 1. Running requests have 5 seconds with `Listen` and 10
+with `ListenGraceful`, or `ServerConfig.ShutdownTimeout`.
+
+`app.Stop()` does the same from code, for a Windows service, a test or an app with
+signal handling of its own. It returns when the app has stopped, so a handler calls
+it as `go app.Stop()`. `app.Shutdown(ctx)` takes a limit of your own.
 
 `ServerConfig.Multiprocess` with `ListenGraceful` runs `NumChildren` processes on
 one port, one per CPU by default. It needs `SO_REUSEPORT`, so not Windows, and cannot
 be combined with `EnablePortMultiplexing`. What lives in memory, such as rate limits
-and sessions, is then kept per process.
+and sessions, is then kept per process. `Stop` in a handler stops the process that
+runs it, and the first process starts another: send that one SIGTERM to stop them all.
 
 `c.Context()` follows that: a query of a running request goes on and is cancelled
 only when the time is over, while an answer that streams (`SSE`) or a WebSocket,
