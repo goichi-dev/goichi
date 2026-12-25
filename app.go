@@ -45,7 +45,7 @@ type ServerConfig struct {
 	MaxRequestBodySize     int
 
 	// ShutdownTimeout is how long running requests may take to finish after
-	// SIGINT or SIGTERM. Zero means 5 seconds with Listen and 10 with
+	// SIGINT, SIGTERM or App.Stop. Zero means 5 seconds with Listen and 10 with
 	// ListenGraceful. App.Shutdown uses the context it is given instead.
 	ShutdownTimeout time.Duration
 
@@ -464,8 +464,8 @@ func (a *App) IsMaster() bool {
 }
 
 // OnShutdown registers functions to run once the server has stopped: after
-// SIGINT, SIGTERM or Shutdown, when the running requests have finished or run
-// out of time.
+// SIGINT, SIGTERM, Stop or Shutdown, when the running requests have finished or
+// run out of time.
 func (a *App) OnShutdown(f ...func()) {
 	a.onShutdown = append(a.onShutdown, f...)
 }
@@ -482,13 +482,16 @@ func (a *App) runShutdownHooks() {
 }
 
 // Listen binds addr and serves every registered protocol until the process
-// receives SIGINT or SIGTERM, or Shutdown is called.
+// receives SIGINT or SIGTERM, or Stop or Shutdown is called. It returns nil when
+// the app has stopped, so log.Fatal(app.Listen(addr)) would end a clean stop
+// with status 1: look at the error first. A reason not to serve, such as a port
+// that is taken, is also logged.
 func (a *App) Listen(addr string) error {
 	if err := a.prepare(); err != nil {
-		return err
+		return a.notServing(err)
 	}
 
-	return a.serveOn(func() (net.Listener, error) { return net.Listen("tcp", addr) }, addr, listenShutdownTimeout)
+	return a.notServing(a.serveOn(func() (net.Listener, error) { return net.Listen("tcp", addr) }, addr, listenShutdownTimeout))
 }
 
 // checkMultiprocess rejects the configurations in which the multiprocess model
@@ -528,7 +531,8 @@ func (a *App) superviseChildren() error {
 	}
 
 	children := &childSet{pids: make(map[int]struct{}, num), empty: make(chan struct{})}
-	if !a.life.enter() {
+	timeout := a.shutdownTimeout(gracefulShutdownTimeout) + masterExtraWait
+	if !a.life.enter(timeout) {
 		return nil
 	}
 	for i := 0; i < num; i++ {
@@ -558,7 +562,7 @@ func (a *App) superviseChildren() error {
 		log.Printf("👪 %s master supervising %d child processes", a.Config.Server.AppName, num)
 	}
 
-	ctx, cancel, err := a.awaitStop(nil, a.shutdownTimeout(gracefulShutdownTimeout)+masterExtraWait)
+	ctx, cancel, err := a.awaitStop(nil, timeout)
 	if err != nil {
 		a.leave(err)
 		return err
@@ -627,22 +631,22 @@ func (cs *childSet) terminate() {
 func (a *App) ListenGraceful(addr string) error {
 	if a.Config.Server.Multiprocess {
 		if err := a.checkMultiprocess(); err != nil {
-			return err
+			return a.notServing(err)
 		}
 		if os.Getenv("GOICHI_CHILD") != "1" {
 			if err := a.ValidateConfig(); err != nil {
-				return err
+				return a.notServing(err)
 			}
-			return a.superviseChildren()
+			return a.notServing(a.superviseChildren())
 		}
 	}
 
 	if err := a.prepare(); err != nil {
-		return err
+		return a.notServing(err)
 	}
 
 	lc := getListenConfig(a.Config.Server.Multiprocess)
-	return a.serveOn(func() (net.Listener, error) { return lc.Listen(context.Background(), "tcp", addr) }, addr, gracefulShutdownTimeout)
+	return a.notServing(a.serveOn(func() (net.Listener, error) { return lc.Listen(context.Background(), "tcp", addr) }, addr, gracefulShutdownTimeout))
 }
 
 // prepare validates the configuration and finalises the route table. It runs

@@ -201,18 +201,14 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 				return idempotencyAnswer(c, core.StatusBadRequest, "malformed Idempotency-Key header")
 			}
 
-			scope := sha256.Sum256([]byte(cfg.Scope(c)))
-			sum := sha256.New()
-			sum.Write(scope[:])
-			sum.Write([]byte(idem))
-			key := hex.EncodeToString(sum.Sum(nil))
+			key := idempotencyKey(cfg.Scope(c), idem)
 			fp, err := requestFingerprint(c)
 			if err != nil {
 				return idempotencyAnswer(c, core.StatusBadRequest, "unreadable request body")
 			}
 			token := rand.Text()
 
-			sctx, cancel := context.WithTimeout(c.Context(), cfg.StoreTimeout)
+			sctx, cancel := storeContext(c.Context(), &cfg)
 			stored, busy, err := cfg.Store.Reserve(sctx, key, token, cfg.LockTimeout)
 			cancel()
 			var answer *idempotentAnswer
@@ -249,7 +245,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 				if saved {
 					return
 				}
-				rctx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), cfg.StoreTimeout)
+				rctx, cancel := storeContext(context.WithoutCancel(c.Context()), &cfg)
 				defer cancel()
 				if err := cfg.Store.Release(rctx, key, token); err != nil {
 					log.Printf("[ERROR] idempotency store: %v", logtext.Value(err))
@@ -275,7 +271,7 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 				headers:     keepHeaders(&res.Header, bodyHeaders, before),
 				body:        res.Body(),
 			}).encode()
-			sctx, cancel = context.WithTimeout(context.WithoutCancel(c.Context()), cfg.StoreTimeout)
+			sctx, cancel = storeContext(context.WithoutCancel(c.Context()), &cfg)
 			defer cancel()
 			if err := cfg.Store.Save(sctx, key, token, kept, cfg.TTL); err != nil {
 				log.Printf("[ERROR] idempotency store: %v", logtext.Value(err))
@@ -283,6 +279,26 @@ func Idempotency(cfg IdempotencyConfig) core.Middleware {
 			return nil
 		}
 	}
+}
+
+// storeContext bounds a call to the Store. The memory store never waits, so it
+// needs no timer.
+func storeContext(ctx context.Context, cfg *IdempotencyConfig) (context.Context, context.CancelFunc) {
+	if _, ok := cfg.Store.(*memoryIdempotency); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, cfg.StoreTimeout)
+}
+
+func idempotencyKey(scope, idem string) string {
+	var b [sha256.Size + maxIdempotencyKey]byte
+	whose := sha256.Sum256([]byte(scope))
+	n := copy(b[:], whose[:])
+	n += copy(b[n:], idem)
+	sum := sha256.Sum256(b[:n])
+	var text [2 * sha256.Size]byte
+	hex.Encode(text[:], sum[:])
+	return string(text[:])
 }
 
 func idempotencyAnswer(c *core.Context, status int, msg string) error {
@@ -349,9 +365,9 @@ func parseIdempotencyKey(raw [][]byte) (string, bool) {
 func requestFingerprint(c *core.Context) ([32]byte, error) {
 	ctx := c.RequestCtx
 	h := sha256.New()
+	var size [21]byte
 	field := func(b []byte) {
-		h.Write([]byte(strconv.Itoa(len(b))))
-		h.Write([]byte{':'})
+		h.Write(append(strconv.AppendInt(size[:0], int64(len(b)), 10), ':'))
 		h.Write(b)
 	}
 	field(ctx.Method())
@@ -371,7 +387,9 @@ func requestFingerprint(c *core.Context) ([32]byte, error) {
 	} else {
 		field(ctx.PostBody())
 	}
-	return [32]byte(h.Sum(nil)), nil
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum, nil
 }
 
 func hashForm(field func([]byte), form *multipart.Form) error {
