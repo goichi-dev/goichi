@@ -93,7 +93,7 @@ func (a *App) testListener() (*fasthttputil.InmemoryListener, error) {
 		cfg := &a.Config.Server
 		server := a.newServer()
 		go func() {
-			_ = server.Serve(newTimeoutListener(ln, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout))
+			_ = server.Serve(newTimeoutListener(ln, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout, cfg.Concurrency))
 		}()
 		a.testLn = ln
 	})
