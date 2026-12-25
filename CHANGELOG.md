@@ -19,12 +19,14 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 ### Changed
 
 - `Idempotency`, `Timeout` and `session` allocate less per request: 26 to 9, 41 to 28 and 13 to 11 times in our
-  benchmark. What they do and what they store is unchanged.
+  benchmark. Apart from the fixes below, what they do and what they store is unchanged.
 
 ### Fixed
 
 - An event stream (`SSE`) behind two or more `Timeout`s, say one for the app and one for the route, is told when the
   server shuts down. It was not, so `Shutdown` waited until its time was up and returned an error.
+- `Timeout` answers 503 whatever the handler does when its time is up. A handler that stopped at once with a context made
+  from `c.Context()`, as a database query makes one, nearly always sent its own error instead, a 500.
 - Behind `WrapHTTP`, a context derived from `r.Context()` ends for the reason the request did: `context deadline exceeded`
   after a `Timeout`. It said `context canceled`, as if the client had left, and so did `context.Cause`.
 - `App.Test` returns the answer to a request the server refuses before reading all of it, such as 413 for a body over the
