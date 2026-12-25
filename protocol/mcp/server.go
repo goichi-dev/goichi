@@ -285,6 +285,12 @@ func (ms *MCPServer) handleConnection(conn net.Conn) {
 	}
 
 	ms.mu.Lock()
+	if !ms.isRunning {
+		ms.mu.Unlock()
+		cancel()
+		conn.Close()
+		return
+	}
 	ms.sessions[sessionID] = session
 	ms.mu.Unlock()
 

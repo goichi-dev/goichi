@@ -260,8 +260,9 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 		handler = outer(handler)
 	}
 
-	gs.server = &fasthttp.Server{
+	server := &fasthttp.Server{
 		Handler:               handler,
+		ErrorHandler:          netutil.RequestError,
 		SecureErrorLogMessage: true,
 		ReadTimeout:           30 * time.Second,
 		WriteTimeout:          60 * time.Second,
@@ -270,22 +271,22 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(gs.config.Address, strconv.Itoa(gs.config.Port))
-	gs.mu.RLock()
-	given := gs.listener
-	gs.mu.RUnlock()
-	ln, err := netutil.Open(given, addr, gs.config.TLSCertFile, gs.config.TLSKeyFile)
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	if gs.isRunning {
+		return nil
+	}
+	ln, err := netutil.OpenHTTP(gs.listener, addr, gs.config.TLSCertFile, gs.config.TLSKeyFile, server.ReadTimeout)
 	if err != nil {
 		return fmt.Errorf("graphql: %w", err)
 	}
-
-	gs.mu.Lock()
+	gs.server = server
 	gs.listener = ln
 	gs.requests = requests
 	gs.isRunning = true
-	gs.mu.Unlock()
 
 	go func() {
-		if err := gs.server.Serve(ln); err != nil {
+		if err := server.Serve(ln); err != nil {
 			log.Printf("[GraphQL] Server error: %v", err)
 		}
 	}()

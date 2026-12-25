@@ -22,6 +22,7 @@ import (
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/autodoc"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/goichi-dev/goichi/openapi"
 	"github.com/goichi-dev/goichi/protocol"
@@ -679,27 +680,10 @@ func (a *App) newServer() *fasthttp.Server {
 		MaxConnsPerIP:         a.Config.Server.MaxConnsPerIP,
 		MaxRequestsPerConn:    a.Config.Server.MaxRequestsPerConn,
 		ReadBufferSize:        a.Config.Server.ReadBufferSize,
-		ErrorHandler:          requestError,
+		ErrorHandler:          netutil.RequestError,
 		CloseOnShutdown:       true,
 		Name:                  a.Config.Server.ServerHeader,
 		NoDefaultServerHeader: a.Config.Server.ServerHeader == "",
-	}
-}
-
-func requestError(ctx *fasthttp.RequestCtx, err error) {
-	status, msg := core.StatusBadRequest, "malformed request"
-	if _, ok := errors.AsType[*fasthttp.ErrSmallBuffer](err); ok {
-		status, msg = fasthttp.StatusRequestHeaderFieldsTooLarge, "request header too large"
-	} else if errors.Is(err, fasthttp.ErrBodyTooLarge) {
-		status, msg = fasthttp.StatusRequestEntityTooLarge, "request body too large"
-	} else if t, ok := errors.AsType[net.Error](err); ok && t.Timeout() {
-		status, msg = fasthttp.StatusRequestTimeout, "request timeout"
-	}
-	ctx.SetStatusCode(status)
-	_ = core.WriteJSONError(ctx, msg)
-	tooLarge := status == fasthttp.StatusRequestEntityTooLarge || status == fasthttp.StatusRequestHeaderFieldsTooLarge
-	if conn := ctx.Conn(); tooLarge && conn != nil {
-		_ = conn.SetReadDeadline(tooLargeMark)
 	}
 }
 
