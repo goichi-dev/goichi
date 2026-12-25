@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -35,6 +34,8 @@ const (
 	codeInvalidParams  = -32602
 	codeInternalError  = -32603
 	codeNotFound       = -32002
+
+	readTimeout = 30 * time.Second
 )
 
 // HTTPConfig configures the Streamable HTTP transport of an MCP server, the
@@ -223,7 +224,7 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 	}
 
 	addr := net.JoinHostPort(hs.config.Address, strconv.Itoa(hs.config.Port))
-	ln, err := netutil.Open(hs.listener, addr, hs.config.TLSCertFile, hs.config.TLSKeyFile)
+	ln, err := netutil.OpenHTTP(hs.listener, addr, hs.config.TLSCertFile, hs.config.TLSKeyFile, readTimeout)
 	if err != nil {
 		return fmt.Errorf("mcp-http: %w", err)
 	}
@@ -243,8 +244,8 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 			endpoint(ctx)
 		},
 		MaxRequestBodySize:    hs.config.MaxRequestBytes,
-		ErrorHandler:          serverError,
-		ReadTimeout:           30 * time.Second,
+		ErrorHandler:          netutil.RequestError,
+		ReadTimeout:           readTimeout,
 		WriteTimeout:          time.Duration(hs.config.Timeout+30) * time.Second,
 		IdleTimeout:           120 * time.Second,
 		SecureErrorLogMessage: true,
@@ -713,14 +714,6 @@ func acceptsJSON(accept []byte) bool {
 		}
 	}
 	return false
-}
-
-func serverError(ctx *fasthttp.RequestCtx, err error) {
-	if errors.Is(err, fasthttp.ErrBodyTooLarge) {
-		httpError(ctx, fasthttp.StatusRequestEntityTooLarge, "request too large")
-		return
-	}
-	httpError(ctx, fasthttp.StatusBadRequest, "bad request")
 }
 
 func httpError(ctx *fasthttp.RequestCtx, status int, msg string) {

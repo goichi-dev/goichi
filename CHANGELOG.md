@@ -31,6 +31,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   after a `Timeout`. It said `context canceled`, as if the client had left, and so did `context.Cause`.
 - `App.Test` returns the answer to a request the server refuses before reading all of it, such as 413 for a body over the
   limit, and not an error. After `100 Continue` or `103 Early Hints` it returns the answer itself.
+- GraphQL, MCP over HTTP and WebSocket on a port of their own refuse a request they cannot read as the main port does. A
+  client that is still sending a request that is too large gets the 413 or 431, and not a connection reset. The answers
+  are JSON, and MCP says 431 for a header that is too large and 408 for a request that is too slow, where it said 400.
+- `Stop` of a GraphQL or WebSocket server that was started again right after a `Stop` could return `use of closed network
+  connection`. Two calls of `Start` at once started two servers on one port, and `Stop` ended only one of them.
+- A client that connected to raw MCP just before `Stop` could still get answers after it.
 
 ## [0.26.0] - 2026-12-24
 

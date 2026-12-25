@@ -221,8 +221,9 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 		handler = outer(handler)
 	}
 
-	ws.server = &fasthttp.Server{
+	server := &fasthttp.Server{
 		Handler:               handler,
+		ErrorHandler:          netutil.RequestError,
 		SecureErrorLogMessage: true,
 		ReadTimeout:           time.Duration(ws.config.HandshakeTimeout) * time.Second,
 		WriteTimeout:          time.Duration(ws.config.WriteTimeout) * time.Second,
@@ -230,22 +231,22 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 		NoDefaultServerHeader: true,
 	}
 
-	ws.mu.RLock()
-	given := ws.listener
-	ws.mu.RUnlock()
-	ln, err := netutil.Open(given, addr, ws.config.TLSCertFile, ws.config.TLSKeyFile)
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	if ws.isRunning {
+		return nil
+	}
+	ln, err := netutil.OpenHTTP(ws.listener, addr, ws.config.TLSCertFile, ws.config.TLSKeyFile, server.ReadTimeout)
 	if err != nil {
 		return fmt.Errorf("websocket: %w", err)
 	}
-
-	ws.mu.Lock()
+	ws.server = server
 	ws.listener = ln
 	ws.isRunning = true
 	ws.stopped = false
-	ws.mu.Unlock()
 
 	go func() {
-		if err := ws.server.Serve(ln); err != nil {
+		if err := server.Serve(ln); err != nil {
 			log.Printf("[WebSocket] Server error: %v", err)
 		}
 	}()

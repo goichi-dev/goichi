@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/soheilhy/cmux"
 )
 
@@ -25,24 +26,9 @@ const (
 const (
 	minSweepInterval = 10 * time.Millisecond
 	maxSweepInterval = 500 * time.Millisecond
-
-	// After the answer to a request that is too large, its connection is read for
-	// readOnTime at most, and readOnConns of them at once: fewer when
-	// ServerConfig.Concurrency is low, since each takes the place of a client that
-	// could be served.
-	readOnTime  = 30 * time.Second
-	readOnConns = 256
 )
 
-var (
-	errConnTimeout = &timeoutError{}
-
-	// tooLargeMark tells a timeoutConn that a request was refused for its size,
-	// so that the rest of it may still come. It is given as a read deadline, which
-	// reaches the timeoutConn through every wrapper fasthttp and crypto/tls put
-	// around it.
-	tooLargeMark = time.Unix(0, 413)
-)
+var errConnTimeout = &timeoutError{}
 
 type timeoutListener struct {
 	net.Listener
@@ -72,10 +58,11 @@ func newTimeoutListener(ln net.Listener, read, write, idle time.Duration, concur
 		conns:    make(map[*timeoutConn]struct{}),
 		interval: maxSweepInterval,
 
-		readingOnMax: readOnConns,
+		readingOnMax: netutil.ReadOnConns,
 	}
 	if concurrency > 0 {
-		l.readingOnMax = int32(min(concurrency/4, readOnConns))
+		// Each takes the place of a client that could be served.
+		l.readingOnMax = int32(min(concurrency/4, netutil.ReadOnConns))
 	}
 	for _, d := range [...]time.Duration{read, write, idle} {
 		if d > 0 && d/10 < l.interval {
@@ -242,7 +229,7 @@ func (c *timeoutConn) SetDeadline(t time.Time) error {
 }
 
 func (c *timeoutConn) SetReadDeadline(t time.Time) error {
-	if t.Equal(tooLargeMark) {
+	if t.Equal(netutil.TooLarge) {
 		c.tooLarge.Store(true)
 		return nil
 	}
@@ -265,27 +252,16 @@ func (c *timeoutConn) Close() error {
 	return c.Conn.Close()
 }
 
-// readOn ends the sending side of a connection and throws away what still comes
-// in, until the client closes its side or the time is up. Closed at once, the
-// connection would answer the rest of a request that is too large with a reset,
-// and most clients lose the answer they have not read yet to that.
 func (c *timeoutConn) readOn() {
 	defer c.ln.readingOn.Add(-1)
 	if c.ln.readingOn.Add(1) > c.ln.readingOnMax {
 		return
 	}
-	limit := readOnTime
-	if read := time.Duration(c.ln.read); read > 0 {
-		limit = min(limit, read)
-	}
 	conn := c.Conn
 	if m, ok := conn.(*cmux.MuxConn); ok {
 		conn = m.Conn
 	}
-	w, ok := conn.(interface{ CloseWrite() error })
-	if ok && w.CloseWrite() == nil && conn.SetReadDeadline(time.Now().Add(limit)) == nil {
-		_, _ = io.Copy(io.Discard, conn)
-	}
+	netutil.ReadOn(conn, time.Duration(c.ln.read))
 }
 
 func (c *timeoutConn) NetConn() net.Conn { return c.Conn }
