@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/soheilhy/cmux"
 )
 
 const (
@@ -23,9 +25,24 @@ const (
 const (
 	minSweepInterval = 10 * time.Millisecond
 	maxSweepInterval = 500 * time.Millisecond
+
+	// After the answer to a request that is too large, its connection is read for
+	// readOnTime at most, and readOnConns of them at once: fewer when
+	// ServerConfig.Concurrency is low, since each takes the place of a client that
+	// could be served.
+	readOnTime  = 30 * time.Second
+	readOnConns = 256
 )
 
-var errConnTimeout = &timeoutError{}
+var (
+	errConnTimeout = &timeoutError{}
+
+	// tooLargeMark tells a timeoutConn that a request was refused for its size,
+	// so that the rest of it may still come. It is given as a read deadline, which
+	// reaches the timeoutConn through every wrapper fasthttp and crypto/tls put
+	// around it.
+	tooLargeMark = time.Unix(0, 413)
+)
 
 type timeoutListener struct {
 	net.Listener
@@ -38,12 +55,12 @@ type timeoutListener struct {
 	mu     sync.Mutex
 	conns  map[*timeoutConn]struct{}
 	closed bool
+
+	readingOn    atomic.Int32
+	readingOnMax int32
 }
 
-func newTimeoutListener(ln net.Listener, read, write, idle time.Duration) net.Listener {
-	if read <= 0 && write <= 0 && idle <= 0 {
-		return ln
-	}
+func newTimeoutListener(ln net.Listener, read, write, idle time.Duration, concurrency int) net.Listener {
 	if idle <= 0 {
 		idle = read
 	}
@@ -54,6 +71,11 @@ func newTimeoutListener(ln net.Listener, read, write, idle time.Duration) net.Li
 		idle:     int64(idle),
 		conns:    make(map[*timeoutConn]struct{}),
 		interval: maxSweepInterval,
+
+		readingOnMax: readOnConns,
+	}
+	if concurrency > 0 {
+		l.readingOnMax = int32(min(concurrency/4, readOnConns))
 	}
 	for _, d := range [...]time.Duration{read, write, idle} {
 		if d > 0 && d/10 < l.interval {
@@ -61,7 +83,9 @@ func newTimeoutListener(ln net.Listener, read, write, idle time.Duration) net.Li
 		}
 	}
 	l.now.Store(time.Now().UnixNano())
-	go l.sweep()
+	if read > 0 || write > 0 || idle > 0 {
+		go l.sweep()
+	}
 	return l
 }
 
@@ -137,10 +161,11 @@ type timeoutConn struct {
 	net.Conn
 	ln *timeoutListener
 
-	state   atomic.Int64
-	busy    atomic.Int32
-	dropped atomic.Bool
-	closed  atomic.Bool
+	state    atomic.Int64
+	busy     atomic.Int32
+	dropped  atomic.Bool
+	tooLarge atomic.Bool
+	closed   atomic.Bool
 }
 
 func pack(start, phase int64) int64 { return start&^3 | phase }
@@ -217,6 +242,10 @@ func (c *timeoutConn) SetDeadline(t time.Time) error {
 }
 
 func (c *timeoutConn) SetReadDeadline(t time.Time) error {
+	if t.Equal(tooLargeMark) {
+		c.tooLarge.Store(true)
+		return nil
+	}
 	c.release()
 	return c.Conn.SetReadDeadline(t)
 }
@@ -229,8 +258,34 @@ func (c *timeoutConn) SetWriteDeadline(t time.Time) error {
 func (c *timeoutConn) Close() error {
 	if c.closed.CompareAndSwap(false, true) {
 		c.ln.forget(c)
+		if c.tooLarge.Load() {
+			c.readOn()
+		}
 	}
 	return c.Conn.Close()
+}
+
+// readOn ends the sending side of a connection and throws away what still comes
+// in, until the client closes its side or the time is up. Closed at once, the
+// connection would answer the rest of a request that is too large with a reset,
+// and most clients lose the answer they have not read yet to that.
+func (c *timeoutConn) readOn() {
+	defer c.ln.readingOn.Add(-1)
+	if c.ln.readingOn.Add(1) > c.ln.readingOnMax {
+		return
+	}
+	limit := readOnTime
+	if read := time.Duration(c.ln.read); read > 0 {
+		limit = min(limit, read)
+	}
+	conn := c.Conn
+	if m, ok := conn.(*cmux.MuxConn); ok {
+		conn = m.Conn
+	}
+	w, ok := conn.(interface{ CloseWrite() error })
+	if ok && w.CloseWrite() == nil && conn.SetReadDeadline(time.Now().Add(limit)) == nil {
+		_, _ = io.Copy(io.Discard, conn)
+	}
 }
 
 func (c *timeoutConn) NetConn() net.Conn { return c.Conn }

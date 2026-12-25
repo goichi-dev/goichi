@@ -593,7 +593,10 @@ other header such a proxy sets.
 served at once, `503` over it), `MaxConnsPerIP` (`429` over it; behind a proxy
 every client shares the proxy's address), `MaxRequestsPerConn`,
 `ReadBufferSize` (also the limit on the request line and headers, `431` over
-it) and `MaxRequestBodySize` (30 MB by default). Zero keeps the defaults.
+it) and `MaxRequestBodySize` (30 MB by default, `413` over it). Zero keeps the
+defaults. After a `413` or `431` the connection is closed, but goichi first reads on
+for up to 30 seconds, or `ReadTimeout` when that is shorter: a client that is still
+sending gets the answer and not a connection reset.
 
 Responses carry no `Server` header, which would tell a scanner what to look up;
 `ServerHeader` sets one.

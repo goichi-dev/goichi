@@ -693,6 +693,10 @@ func requestError(ctx *fasthttp.RequestCtx, err error) {
 	}
 	ctx.SetStatusCode(status)
 	_ = core.WriteJSONError(ctx, msg)
+	tooLarge := status == fasthttp.StatusRequestEntityTooLarge || status == fasthttp.StatusRequestHeaderFieldsTooLarge
+	if conn := ctx.Conn(); tooLarge && conn != nil {
+		_ = conn.SetReadDeadline(tooLargeMark)
+	}
 }
 
 // panicGuard is the last line of defence: fasthttp does not recover panics, so
@@ -730,7 +734,7 @@ func displayHost(addr string, tls bool) string {
 // serve runs the fasthttp server over ln, using TLS when a cert/key is configured.
 func (a *App) serve(server *fasthttp.Server, ln net.Listener) error {
 	cfg := &a.Config.Server
-	ln = newTimeoutListener(ln, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout)
+	ln = newTimeoutListener(ln, cfg.ReadTimeout, cfg.WriteTimeout, cfg.IdleTimeout, cfg.Concurrency)
 	if cfg.TLSEnabled() && cfg.EnablePortMultiplexing {
 		return server.Serve(tlsView{ln})
 	}
