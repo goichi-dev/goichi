@@ -27,7 +27,18 @@ type Dial func(addr string, timeout time.Duration) (net.Conn, error)
 // Configure returns the ConfigureClient hook of a fasthttp.Client that connects
 // with dial.
 func Configure(dial Dial) func(*fasthttp.HostClient) error {
+	return configure(dial, false)
+}
+
+func configure(dial Dial, streams bool) func(*fasthttp.HostClient) error {
 	return func(hc *fasthttp.HostClient) error {
+		var h *host
+		if streams {
+			h = &host{client: hc, limit: hc.MaxConns}
+			if h.limit <= 0 {
+				h.limit = fasthttp.DefaultMaxConnsPerHost
+			}
+		}
 		var conf *tls.Config
 		if hc.IsTLS {
 			conf = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -36,7 +47,7 @@ func Configure(dial Dial) func(*fasthttp.HostClient) error {
 			}
 		}
 		hc.DialTimeout = func(addr string, timeout time.Duration) (net.Conn, error) {
-			c := &conn{dial: dial, addr: addr, timeout: timeout, tls: conf}
+			c := &conn{host: h, dial: dial, addr: addr, timeout: timeout, tls: conf}
 			if err := c.open(timeout); err != nil {
 				return nil, err
 			}
@@ -49,6 +60,8 @@ func Configure(dial Dial) func(*fasthttp.HostClient) error {
 type conn struct {
 	net.Conn
 	raw     net.Conn
+	host    *host
+	from    *addr
 	dial    Dial
 	addr    string
 	timeout time.Duration
@@ -58,6 +71,7 @@ type conn struct {
 	used          time.Time
 	readDeadline  time.Time
 	writeDeadline time.Time
+	silence       time.Duration
 }
 
 func (c *conn) open(timeout time.Duration) error {
@@ -70,6 +84,9 @@ func (c *conn) open(timeout time.Duration) error {
 		return err
 	}
 	c.raw, c.Conn = raw, raw
+	if c.host != nil {
+		c.from = &addr{Addr: raw.RemoteAddr(), conn: c, plain: addrs{local: raw.LocalAddr(), remote: raw.RemoteAddr()}}
+	}
 	if c.tls == nil {
 		return nil
 	}
@@ -97,6 +114,9 @@ func (c *conn) open(timeout time.Duration) error {
 func (c *conn) Handshake() error { return nil }
 
 func (c *conn) Read(b []byte) (int, error) {
+	if c.silence > 0 {
+		_ = c.Conn.SetReadDeadline(time.Now().Add(c.silence))
+	}
 	n, err := c.Conn.Read(b)
 	c.answered, c.used = true, time.Now()
 	return n, err
@@ -132,12 +152,12 @@ func (c *conn) closedByServer() bool {
 }
 
 func (c *conn) SetDeadline(t time.Time) error {
-	c.readDeadline, c.writeDeadline = t, t
+	c.readDeadline, c.writeDeadline, c.silence = t, t, 0
 	return c.Conn.SetDeadline(t)
 }
 
 func (c *conn) SetReadDeadline(t time.Time) error {
-	c.readDeadline = t
+	c.readDeadline, c.silence = t, 0
 	return c.Conn.SetReadDeadline(t)
 }
 

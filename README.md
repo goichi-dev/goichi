@@ -784,6 +784,12 @@ middleware in front of the proxy.
 Set `WebSocket: true` to pass WebSocket upgrades on. Once the upstream accepts
 one, the connection belongs to the two of them.
 
+Server-sent events reach the client as the upstream sends them. Any other answer is
+read whole first, so that `Cache`, `ETag`, `Compress` and `ModifyResponse` can work with
+it. `Stream: true` sends all but small ones on while they arrive, for large
+downloads and slow output. An upstream that is silent for `StreamTimeout` (60 seconds)
+in the middle of an answer is given up.
+
 Headers set by middleware in front of the proxy are kept, unless the upstream
 sends the same one. The upstream gets the decoded, cleaned path the middleware
 saw, so `%2F` arrives as `/`, and a multipart form is written anew.

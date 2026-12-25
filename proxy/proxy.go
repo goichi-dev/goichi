@@ -80,8 +80,22 @@ type Config struct {
 	// PreserveHost sends the inbound Host upstream when Host is empty. The client
 	// chooses that value, so the upstream must not trust it.
 	PreserveHost bool
-	// Timeout is the deadline for one upstream request. Default 30s.
+	// Timeout is the deadline for one upstream request. Default 30s. An answer
+	// that is streamed has to begin within it and may then take longer.
 	Timeout time.Duration
+	// Stream sends answers on while they arrive, and does not read them whole
+	// first: a large download then takes no memory, and slow output reaches the
+	// client at once. Event streams (text/event-stream) are always sent that way,
+	// and answers of up to 64 KiB whose length is known never. Cache, ETag and
+	// Compress leave a streamed answer alone, ModifyResponse sees its headers
+	// only, and one that breaks off midway breaks off for the client too, since
+	// it is too late for a 502 then.
+	Stream bool
+	// StreamTimeout is how long the upstream may be silent in the middle of a
+	// streamed answer before it is ended. Default 60s. An event stream that is
+	// quiet for longer should send a comment line now and then, as Context.SSE
+	// does every 15 seconds.
+	StreamTimeout time.Duration
 	// IdleTimeout is how long an unused upstream connection is kept. It should be
 	// shorter than the upstream's own: a POST sent on a connection the upstream
 	// is closing at that moment fails, and is not sent twice. Default 10s.
@@ -91,7 +105,7 @@ type Config struct {
 	// only when its method is idempotent, so a POST is not carried out twice.
 	MaxRetries int
 	// MaxResponseBodySize caps the upstream response body in bytes. Zero uses
-	// the fasthttp default.
+	// the fasthttp default. It does not apply to event streams.
 	MaxResponseBodySize int
 	// HealthCheck configures background probing of the target pool.
 	HealthCheck HealthCheck
@@ -104,7 +118,9 @@ type Config struct {
 	WebSocket bool
 	// ModifyRequest can adjust the outgoing request before it is sent.
 	ModifyRequest func(c *core.Context, req *fasthttp.Request)
-	// ModifyResponse can adjust the upstream response before it is returned.
+	// ModifyResponse can adjust the upstream response before it is returned. The
+	// body of a streamed one is not there yet: res.IsBodyStream is true, and
+	// res.Body would wait for all of it.
 	ModifyResponse func(c *core.Context, res *fasthttp.Response)
 	// ErrorHandler replaces the default answer when no upstream answered: 504
 	// after a timeout, 404 for ErrUnknownUpstream, otherwise 502.
@@ -115,6 +131,9 @@ type Config struct {
 func (c *Config) SetDefaults() {
 	if c.Timeout <= 0 {
 		c.Timeout = 30 * time.Second
+	}
+	if c.StreamTimeout <= 0 {
+		c.StreamTimeout = 60 * time.Second
 	}
 	if c.IdleTimeout <= 0 {
 		c.IdleTimeout = 10 * time.Second
@@ -141,6 +160,7 @@ func normalizeURL(u string) string {
 type Proxy struct {
 	cfg    Config
 	client *fasthttp.Client
+	stream func(h *fasthttp.ResponseHeader) bool
 	single *upstream
 	once   sync.Once
 
@@ -178,10 +198,11 @@ func NewProxy(cfg Config) *Proxy {
 		// normalize the path again and change what the client sent.
 		DisablePathNormalizing:   true,
 		NoDefaultUserAgentHeader: true,
-		ConfigureClient:          reuse.Configure(fasthttp.DialDualStackTimeout),
+		ConfigureClient:          reuse.ConfigureStreams(fasthttp.DialDualStackTimeout),
 	}
 
 	p := &Proxy{cfg: cfg, client: client}
+	p.stream = p.streams
 	if cfg.Select == nil {
 		p.single = p.newUpstream(targets)
 		return p
@@ -266,7 +287,11 @@ func (p *Proxy) Do(c *core.Context) error {
 	req := fasthttp.AcquireRequest()
 	res := fasthttp.AcquireResponse()
 	defer fasthttp.ReleaseRequest(req)
-	defer fasthttp.ReleaseResponse(res)
+	defer func() {
+		if res != nil {
+			fasthttp.ReleaseResponse(res)
+		}
+	}()
 
 	// Copy rather than mutate the inbound request: it is still needed for
 	// logging and error handling after the proxy returns, and hop-by-hop
@@ -311,14 +336,22 @@ func (p *Proxy) Do(c *core.Context) error {
 			p.cfg.ModifyRequest(c, req)
 		}
 
+		res.StreamBody, res.StreamBodyIf = true, p.stream
 		target.active.Add(1)
 		err := p.client.DoTimeout(req, res, p.cfg.Timeout)
-		target.active.Add(-1)
-
 		if err == nil {
-			p.answer(c, res)
+			done := reuse.Received(res, p.cfg.StreamTimeout)
+			if !res.IsBodyStream() {
+				target.active.Add(-1)
+				p.answer(c, res)
+				return nil
+			}
+			answer := res
+			res = nil
+			p.sendOn(c, answer, func() { done(); target.active.Add(-1) })
 			return nil
 		}
+		target.active.Add(-1)
 
 		lastErr = err
 		res.Reset()
@@ -335,11 +368,19 @@ func (p *Proxy) Do(c *core.Context) error {
 
 // answer sends the response of an upstream to the client.
 func (p *Proxy) answer(c *core.Context, res *fasthttp.Response) {
+	out := &c.RequestCtx.Response
+	prepareHeaders(res, out)
+	res.CopyTo(out)
+	p.modify(c, out)
+}
+
+func prepareHeaders(res, out *fasthttp.Response) {
 	stripResponseHopByHop(&res.Header)
 	res.Header.SetNoDefaultContentType(true)
-	out := &c.RequestCtx.Response
 	keepHeaders(&res.Header, &out.Header)
-	res.CopyTo(out)
+}
+
+func (p *Proxy) modify(c *core.Context, out *fasthttp.Response) {
 	if p.cfg.ModifyResponse != nil {
 		p.cfg.ModifyResponse(c, out)
 	}
