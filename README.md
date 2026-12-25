@@ -537,9 +537,9 @@ credentials travel in clear text, so serve them over HTTPS only.
 
 ### Timeouts
 
-`Timeout` answers `503` when a handler runs too long, and cancels the handler's
-`c.Context()` at that moment, so a query given that context stops instead of
-running on for nobody:
+`Timeout` answers `503` when a handler runs too long, whatever it returns after
+that, and cancels the handler's `c.Context()` at that moment, so a query given that
+context stops instead of running on for nobody:
 
 ```go
 api.GET("/report", func(c *goichi.Context) error {

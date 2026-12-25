@@ -114,15 +114,23 @@ func Timeout(d time.Duration) core.Middleware {
 			deadline, _ := ctx.Deadline()
 			timer, shared := startTimer(d, deadline)
 			defer stopTimer(timer, shared)
+			byParent := false
 			select {
 			case <-r.done:
 				return r.finish(c)
 			case <-timer.C:
-				ctx.End(context.DeadlineExceeded)
 			case <-parent.Done():
-				ctx.EndWithParent()
+				byParent = true
 			}
-			if !r.settled.CompareAndSwap(false, true) {
+			// The answer is settled before the handler learns that its time is up: it may
+			// return at once, and its error would go out instead of the 503.
+			inTime := !r.settled.CompareAndSwap(false, true)
+			if byParent {
+				ctx.EndWithParent()
+			} else {
+				ctx.End(context.DeadlineExceeded)
+			}
+			if inTime {
 				<-r.done
 				return r.finish(c)
 			}
