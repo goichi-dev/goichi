@@ -94,6 +94,7 @@ type MQTTBroker struct {
 	server    *mqtt.Server
 	isRunning bool
 	stopped   bool
+	starting  sync.Mutex
 	mu        sync.RWMutex
 	listener  net.Listener
 	serving   *brokerListener
@@ -194,6 +195,8 @@ func (mb *MQTTBroker) GetPaths() []string {
 }
 
 func (mb *MQTTBroker) Start(ctx context.Context) error {
+	mb.starting.Lock()
+	defer mb.starting.Unlock()
 	mb.mu.Lock()
 	if mb.isRunning {
 		mb.mu.Unlock()
