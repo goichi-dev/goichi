@@ -16,6 +16,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `middleware.AllowedHosts` answers only requests sent to the app's own names, against DNS
   rebinding and made-up `Host` headers.
 
+### Fixed
+
+- `App.Test` returns the answer to a request the server refuses before reading all of it, such as 413 for a body over the
+  limit, and not an error. After `100 Continue` or `103 Early Hints` it returns the answer itself.
+
 ## [0.26.0] - 2026-12-24
 
 ### Security
