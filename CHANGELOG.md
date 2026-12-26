@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.27.1] - 2026-12-26
+
 ### Changed
 
 - A handler behind `Timeout` that answers with `c.JSON` takes less CPU: its goroutine gets the stack it needs before the answer
@@ -500,7 +502,8 @@ These affect versions up to 0.25.0.
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.27.1...HEAD
+[0.27.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.1
 [0.27.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.0
 [0.26.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.26.0
 [0.25.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.25.0
