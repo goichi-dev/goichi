@@ -19,6 +19,7 @@ type ConnectServer struct {
 	isRunning bool
 	mu        sync.RWMutex
 	listener  net.Listener
+	bound     net.Listener
 	mux       *http.ServeMux
 	server    *http.Server
 	// endCalls ends the context of every call being served.
@@ -126,7 +127,7 @@ func (cs *ConnectServer) Start(ctx context.Context) error {
 		endCalls()
 		return fmt.Errorf("connect: %w", err)
 	}
-	cs.listener = ln
+	cs.bound = ln
 
 	cs.isRunning = true
 	cs.mu.Unlock()
@@ -147,7 +148,7 @@ func (cs *ConnectServer) Stop(ctx context.Context) error {
 		cs.mu.Unlock()
 		return nil
 	}
-	server, ln, endCalls := cs.server, cs.listener, cs.endCalls
+	server, ln, endCalls := cs.server, cs.bound, cs.endCalls
 	cs.isRunning = false
 	cs.listener = nil
 	cs.mu.Unlock()

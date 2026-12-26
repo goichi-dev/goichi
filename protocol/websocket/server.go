@@ -28,6 +28,7 @@ type WebSocketServer struct {
 	mu          sync.RWMutex
 	connections map[string]*WebSocketConn
 	listener    net.Listener
+	bound       net.Listener
 	server      *fasthttp.Server
 
 	outerMW func(next fasthttp.RequestHandler) fasthttp.RequestHandler
@@ -241,7 +242,7 @@ func (ws *WebSocketServer) Start(ctx context.Context) error {
 		return fmt.Errorf("websocket: %w", err)
 	}
 	ws.server = server
-	ws.listener = ln
+	ws.bound = ln
 	ws.isRunning = true
 	ws.stopped = false
 
@@ -379,7 +380,7 @@ func (ws *WebSocketServer) Stop(ctx context.Context) error {
 
 	ws.isRunning = false
 	ws.stopped = true
-	server, ln := ws.server, ws.listener
+	server, ln := ws.server, ws.bound
 	ws.listener = nil
 	for _, conn := range ws.connections {
 		if !conn.sock.use() {

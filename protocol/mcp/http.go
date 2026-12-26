@@ -121,6 +121,7 @@ type HTTPServer struct {
 	mu         sync.RWMutex
 	server     *fasthttp.Server
 	listener   net.Listener
+	bound      net.Listener
 	isRunning  bool
 	requests   *reqctx.Server
 	serve      fasthttp.RequestHandler
@@ -250,7 +251,7 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("mcp-http: %w", err)
 	}
-	hs.listener = ln
+	hs.bound = ln
 
 	path := hs.config.Path
 	endpoint := hs.serve
@@ -296,7 +297,7 @@ func (hs *HTTPServer) Start(ctx context.Context) error {
 func (hs *HTTPServer) Stop(ctx context.Context) error {
 	hs.mu.Lock()
 	srv := hs.server
-	ln := hs.listener
+	ln := hs.bound
 	running := hs.isRunning
 	requests := hs.requests
 	hs.isRunning = false

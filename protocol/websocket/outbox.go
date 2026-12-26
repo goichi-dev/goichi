@@ -122,7 +122,9 @@ func (o *outbox) put(kind int, data []byte) error {
 }
 
 func (o *outbox) write(m outMessage) error {
-	_ = o.sock.SetWriteDeadline(time.Now().Add(o.timeout))
+	if !o.sock.writeWithin(o.timeout) {
+		return errGone
+	}
 	return o.sock.WriteMessage(m.kind, m.data)
 }
 

@@ -11,6 +11,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Fixed
+
+- `Stop` closes the listener the server runs on, also when `SetListener` was called since `Start`. Raw MCP and `TCPProxy`
+  left their port open and went on taking connections; with `SetListener(nil)` GraphQL, Connect and WebSocket panicked.
+- A WebSocket connection that is being closed gets no further messages. Each one gave a client that does not read another
+  `WriteTimeout`.
+
 ## [0.27.0] - 2026-12-26
 
 ### Security
