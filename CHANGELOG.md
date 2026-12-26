@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.27.0] - 2026-12-26
+
 ### Security
 
 This affects versions up to 0.26.0.
@@ -21,7 +23,11 @@ This affects versions up to 0.26.0.
 ### Added
 
 - `middleware.AllowedHosts` answers only requests sent to the app's own names, against DNS
-  rebinding and made-up `Host` headers.
+  rebinding and made-up `Host` headers. Use it for an app on a private network or a developer's
+  machine, and for one that builds links from the `Host` header.
+- `proxy.Config.Stream` sends large and slow answers on while they arrive, and `StreamTimeout` ends one whose
+  upstream has fallen silent.
+- `App.Stop` stops the app from code with the time a signal gives. `App.Shutdown` remains for a limit of your own.
 
 ### Changed
 
@@ -37,9 +43,16 @@ This affects versions up to 0.26.0.
   `var c core.Context`, since `var c goichi.Context` is nil now. `func(c *core.Context) error` stays as it is.
 - `Idempotency`, `Timeout` and `session` allocate less per request: 26 to 9, 41 to 28 and 13 to 11 times in our
   benchmark. Apart from the fixes below, what they do and what they store is unchanged.
+- `proxy` sends an event stream on as it arrives, so `ModifyResponse` sees only its headers (`res.Body()` would wait for
+  the end of it) and `MaxResponseBodySize` does not apply to it.
 
 ### Fixed
 
+- Server-sent events pass through `proxy`. It waited for the end of the answer, so a stream that stayed open got a `504`.
+- A client that is still sending when its request is refused with `413` or `431` gets that answer, and not a connection
+  reset. Behind goichi's `proxy` it got a `502`.
+- `Listen` and `ListenGraceful` log why they do not serve, such as a port that is taken. A program that did not look at
+  the error ended without a word.
 - An event stream (`SSE`) behind two or more `Timeout`s, say one for the app and one for the route, is told when the
   server shuts down. It was not, so `Shutdown` waited until its time was up and returned an error.
 - `Timeout` answers 503 whenever the handler is not done in time. A query or a request that is given `c.Context()` gives up
@@ -475,7 +488,8 @@ These affect versions up to 0.25.0.
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.0
 [0.26.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.26.0
 [0.25.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.25.0
 [0.24.3]: https://github.com/goichi-dev/goichi/releases/tag/v0.24.3
