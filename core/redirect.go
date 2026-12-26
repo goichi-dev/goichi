@@ -124,12 +124,15 @@ func withoutSecrets(raw string) string {
 	if i := strings.IndexAny(raw, "?#"); i >= 0 {
 		raw = raw[:i]
 	}
-	if i := strings.Index(raw, "//"); i >= 0 {
-		if at := strings.LastIndexByte(raw, '@'); at > i {
-			raw = raw[:i+2] + "***" + raw[at:]
-		}
+	at := strings.LastIndexByte(raw, '@')
+	if at < 0 || raw[0] == '/' && !strings.HasPrefix(raw, "//") && !strings.HasPrefix(raw, "/\\") {
+		return raw
 	}
-	return raw
+	start := 0
+	if i := strings.Index(raw[:at], "//"); i >= 0 {
+		start = i + 2
+	}
+	return raw[:start] + "***" + raw[at:]
 }
 
 func checkExternalURL(rawURL string, allowedHosts []string) error {

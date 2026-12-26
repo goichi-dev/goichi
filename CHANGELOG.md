@@ -8,18 +8,21 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.27.2] - 2026-12-26
+
 ### Security
 
-- An address with a password or a token in it no longer gets into the log or a panic: the `JWKSURL` of `JWT` when the key set
+- Affects every version up to v0.27.1. An address with a password or a token in it no longer gets into the log or a panic: the `JWKSURL` of `JWT` when the key set
   cannot be read (its user name, password and query), a URL that `Redirect` or `RedirectExternal` refuses (the same, and the
-  fragment), and the target of a `TCPProxy` that is a connection string.
+  fragment), and the target of a `TCPProxy` that is a connection string. If one of these held a password or a token, look for it in
+  old logs and change it.
 
 ### Changed
 
 - `TCPProxy.Start` returns an error for a target that is not `host:port`. It started, and every connection failed.
-
-OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
-with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.27.1] - 2026-12-26
 
@@ -512,7 +515,8 @@ These affect versions up to 0.25.0.
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.27.1...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.27.2...HEAD
+[0.27.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.2
 [0.27.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.1
 [0.27.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.0
 [0.26.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.26.0
