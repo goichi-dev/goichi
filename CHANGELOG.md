@@ -11,6 +11,11 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Changed
+
+- A handler behind `Timeout` that answers with JSON takes less CPU: its goroutine starts with the stack it needs, instead of
+  growing it while the answer is written.
+
 ### Fixed
 
 - `Stop` closes the listener the server runs on, also when `SetListener` was called since `Start`. Raw MCP and `TCPProxy`

@@ -144,6 +144,7 @@ func Timeout(d time.Duration) core.Middleware {
 // run calls the handler. Whoever sets settled first decides whether its answer
 // counts: err and panicked are only read after done says so.
 func (r *timedRun) run(next core.Handler) {
+	growStack(-1)
 	defer func() {
 		v := recover()
 		if v == nil {
@@ -164,6 +165,15 @@ func (r *timedRun) run(next core.Handler) {
 		return
 	}
 	_ = r.sub.Response.CloseBodyStream()
+}
+
+//go:noinline
+func growStack(i int) byte {
+	if i < 0 {
+		return 0
+	}
+	var room [8 << 10]byte
+	return room[i]
 }
 
 // inTime reports whether the answer of the handler that has just ended counts. A
