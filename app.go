@@ -448,7 +448,7 @@ func (a *App) EnableHealthCheck(path string) {
 	if path == "" {
 		path = "/health"
 	}
-	a.Router.GET(path, func(c *Context) error {
+	a.Router.GET(path, func(c Context) error {
 		c.RequestCtx.SetStatusCode(core.StatusOK)
 		c.RequestCtx.SetBodyString("OK")
 		return nil
@@ -745,7 +745,7 @@ func (a *App) registerFavicon() {
   <text x="16" y="23" font-family="system-ui,sans-serif" font-size="20" font-weight="700"
         text-anchor="middle" fill="#ffffff">G</text>
 </svg>`
-	a.Router.GET("/favicon.ico", func(c *Context) error {
+	a.Router.GET("/favicon.ico", func(c Context) error {
 		c.RequestCtx.SetContentType("image/svg+xml")
 		c.RequestCtx.Response.Header.Set("Cache-Control", "public, max-age=86400")
 		c.RequestCtx.SetBodyString(faviconSVG)
@@ -796,7 +796,7 @@ func (a *App) registerSingleDoc(config DocsConfig) error {
 
 	// Serve the OpenAPI schema as a JSON endpoint
 	jsonPath := config.Path + "/openapi.json"
-	a.Router.GET(jsonPath, func(c *Context) error {
+	a.Router.GET(jsonPath, func(c Context) error {
 		c.RequestCtx.SetContentType("application/json")
 		c.RequestCtx.Response.SetBodyRaw(schema)
 		return nil
@@ -806,7 +806,7 @@ func (a *App) registerSingleDoc(config DocsConfig) error {
 	html := openapi.ScalarHTML(config.PageTitle, jsonPath, config.DarkMode, config.ScalarJSURL)
 	csp := openapi.ScalarCSP(config.ScalarJSURL)
 
-	a.Router.GET(config.Path, func(c *Context) error {
+	a.Router.GET(config.Path, func(c Context) error {
 		c.RequestCtx.Response.Header.Set("Content-Security-Policy", csp)
 		c.RequestCtx.SetContentType("text/html; charset=utf-8")
 		c.RequestCtx.SetBodyString(html)

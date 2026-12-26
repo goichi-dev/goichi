@@ -65,7 +65,7 @@ type Greeting struct {
 func main() {
 	app := goichi.New()
 
-	goichi.Get(app, "/hello/:name", func(c *goichi.Context, in Hello) (Greeting, error) {
+	goichi.Get(app, "/hello/:name", func(c goichi.Context, in Hello) (Greeting, error) {
 		return Greeting{Message: "Hello, " + in.Name}, nil
 	})
 
@@ -120,7 +120,7 @@ The app can answer unknown paths itself. The status is already set, and the
 global middleware runs around the handler:
 
 ```go
-app.SetNotFound(func(c *goichi.Context) error {
+app.SetNotFound(func(c goichi.Context) error {
 	return c.JSON(goichi.Map{"code": "PAGE_NOT_FOUND", "message": "Page not found"})
 })
 ```
@@ -139,7 +139,7 @@ type CreateOrder struct {
 	Items    []Item `json:"items" validate:"required,min=1"`
 }
 
-goichi.Post(app, "/orders", func(c *goichi.Context, in CreateOrder) (Order, error) {
+goichi.Post(app, "/orders", func(c goichi.Context, in CreateOrder) (Order, error) {
 	return orders.Create(c.Context(), in)
 })
 ```
@@ -161,7 +161,7 @@ An error is answered as if a plain handler had returned it. For a status and
 message of your own, return a `*goichi.HTTPError`:
 
 ```go
-goichi.Get(app, "/orders/:id", func(c *goichi.Context, in struct {
+goichi.Get(app, "/orders/:id", func(c goichi.Context, in struct {
 	ID string `param:"id"`
 }) (Order, error) {
 	o, ok := orders.Find(in.ID)
@@ -211,7 +211,7 @@ type Item struct {
 	Quantity int    `json:"quantity" validate:"gt=0,lte=99"`
 }
 
-goichi.Post(app, "/orders", func(c *goichi.Context, req CreateOrder) (Order, error) {
+goichi.Post(app, "/orders", func(c goichi.Context, req CreateOrder) (Order, error) {
 	// ...
 })
 ```
@@ -219,7 +219,7 @@ goichi.Post(app, "/orders", func(c *goichi.Context, req CreateOrder) (Order, err
 A plain handler calls `Bind` itself:
 
 ```go
-app.POST("/orders", func(c *goichi.Context) error {
+app.POST("/orders", func(c goichi.Context) error {
 	var req CreateOrder
 	if err := c.Bind(&req); err != nil {
 		return err
@@ -305,7 +305,7 @@ import "github.com/goichi-dev/goichi/middleware/redislimit" // a module of its o
 api := app.Group("/api", middleware.JWT(jwtConfig), middleware.RateLimiter(middleware.RateLimitConfig{
 	Limit:  100,
 	Window: time.Minute,
-	Key: func(c *goichi.Context) string {
+	Key: func(c goichi.Context) string {
 		user, _ := c.JWT()["sub"].(string)
 		return user
 	},
@@ -439,7 +439,7 @@ own, and call `c.AnswerError(err)` in your own middleware that reports status:
 
 ```go
 func audit(next goichi.Handler) goichi.Handler {
-	return func(c *goichi.Context) error {
+	return func(c goichi.Context) error {
 		err := next(c)
 		c.AnswerError(err)
 		record(c.Route, c.RequestCtx.Response.StatusCode())
@@ -542,7 +542,7 @@ that, and cancels the handler's `c.Context()` at that moment, so a query given t
 context stops instead of running on for nobody:
 
 ```go
-api.GET("/report", func(c *goichi.Context) error {
+api.GET("/report", func(c goichi.Context) error {
 	rows, err := db.QueryContext(c.Context(), reportSQL)
 	// ...
 }, middleware.Timeout(5*time.Second))
@@ -576,7 +576,7 @@ app := goichi.New(goichi.Config{
 	},
 })
 
-app.GET("/whoami", func(c *goichi.Context) error {
+app.GET("/whoami", func(c goichi.Context) error {
 	return c.Ok(map[string]string{"ip": c.ClientIP().String()})
 })
 ```
@@ -776,7 +776,7 @@ app.ANY("/api/*", nil, proxy.Balance(
 
 ```go
 p := proxy.NewProxy(proxy.Config{
-	Select: func(c *goichi.Context) string { return c.Header("X-Tenant") },
+	Select: func(c goichi.Context) string { return c.Header("X-Tenant") },
 	Upstreams: map[string][]*proxy.Target{
 		"north": {{URL: "http://10.0.1.1:9000"}, {URL: "http://10.0.1.2:9000"}},
 		"south": {{URL: "http://10.0.2.1:9000"}},
@@ -858,7 +858,7 @@ framework needing to parse it.
 session cookie needs only a name and a value:
 
 ```go
-app.POST("/login", func(c *goichi.Context) error {
+app.POST("/login", func(c goichi.Context) error {
 	// ... check the credentials
 	if err := c.SetCookie(goichi.Cookie{Name: "session", Value: token, MaxAge: 3600}); err != nil {
 		return err
@@ -866,7 +866,7 @@ app.POST("/login", func(c *goichi.Context) error {
 	return c.NoContent()
 })
 
-app.GET("/me", func(c *goichi.Context) error {
+app.GET("/me", func(c goichi.Context) error {
 	session := c.Cookie("session")
 	if session == "" {
 		return c.Unauthorized("not signed in")
@@ -875,7 +875,7 @@ app.GET("/me", func(c *goichi.Context) error {
 	return c.NoContent()
 })
 
-app.POST("/logout", func(c *goichi.Context) error {
+app.POST("/logout", func(c goichi.Context) error {
 	c.ClearCookie("session")
 	return c.NoContent()
 })
@@ -901,7 +901,7 @@ ID in the cookie:
 ```go
 app.Use(session.New(session.Config{Store: session.NewMemoryStore()}))
 
-app.POST("/login", func(c *goichi.Context) error {
+app.POST("/login", func(c goichi.Context) error {
 	// ... check the credentials
 	s := session.Get(c)
 	s.Regenerate() // new ID on every login
@@ -911,7 +911,7 @@ app.POST("/login", func(c *goichi.Context) error {
 	return c.NoContent()
 })
 
-app.GET("/me", func(c *goichi.Context) error {
+app.GET("/me", func(c goichi.Context) error {
 	var userID int64
 	if ok, err := session.Get(c).Get("user_id", &userID); err != nil || !ok {
 		return c.Unauthorized("not signed in")
@@ -920,7 +920,7 @@ app.GET("/me", func(c *goichi.Context) error {
 	return c.NoContent()
 })
 
-app.POST("/logout", func(c *goichi.Context) error {
+app.POST("/logout", func(c goichi.Context) error {
 	session.Get(c).Destroy()
 	return c.NoContent()
 })
@@ -961,7 +961,7 @@ cross-site requests too.
 about it:
 
 ```go
-app.POST("/avatar", func(c *goichi.Context) error {
+app.POST("/avatar", func(c goichi.Context) error {
 	file, err := c.FormFile("avatar")
 	if err != nil {
 		return c.BadRequest("no file")
@@ -998,7 +998,7 @@ request, because it is opened through `os.Root` and cannot reach outside the
 directory — not with `..`, an absolute path or a symbolic link:
 
 ```go
-app.GET("/assets/*filepath", func(c *goichi.Context) error {
+app.GET("/assets/*filepath", func(c goichi.Context) error {
 	return c.SendFile("./public", c.Param("filepath"))
 })
 ```
@@ -1011,7 +1011,7 @@ the file instead of opening it. Served inline, an uploaded HTML or SVG file woul
 run as a page of your site:
 
 ```go
-app.GET("/files/:id", func(c *goichi.Context) error {
+app.GET("/files/:id", func(c goichi.Context) error {
 	f := lookUpFile(c.Param("id")) // your storage
 	return c.Download("./uploads", f.StoredName, f.OriginalName)
 })
@@ -1028,7 +1028,7 @@ time, so they get an `ETag` instead and answer `If-None-Match`.
 that would leave it, so a destination taken from the request is safe to pass:
 
 ```go
-app.POST("/login", func(c *goichi.Context) error {
+app.POST("/login", func(c goichi.Context) error {
 	// ... sign the user in
 	if err := c.Redirect(c.Query("next"), goichi.StatusSeeOther); err != nil {
 		return c.Redirect("/", goichi.StatusSeeOther)
@@ -1050,7 +1050,7 @@ return c.RedirectExternal(target, []string{"pay.example.com", "accounts.example.
 handler returns, so read anything it needs from the request first:
 
 ```go
-app.GET("/orders/:id/events", func(c *goichi.Context) error {
+app.GET("/orders/:id/events", func(c goichi.Context) error {
 	id := c.Param("id")
 	updates := orders.Subscribe(id) // your source of updates
 	return c.SSE(func(s *goichi.SSEStream) error {
@@ -1126,7 +1126,7 @@ import (
 hub := pubsub.New(pubsub.Config{Broker: redisbroker.New(rdb)})
 defer hub.Close()
 
-app.GET("/rooms/:room/events", func(c *goichi.Context) error {
+app.GET("/rooms/:room/events", func(c goichi.Context) error {
 	sub, err := hub.Subscribe("room:" + c.Param("room"))
 	if err != nil {
 		return err
@@ -1149,7 +1149,7 @@ app.GET("/rooms/:room/events", func(c *goichi.Context) error {
 	})
 }, middleware.JWT(jwtConfig))
 
-app.POST("/rooms/:room", func(c *goichi.Context) error {
+app.POST("/rooms/:room", func(c goichi.Context) error {
 	return hub.Publish(c.Context(), "room:"+c.Param("room"), c.Body())
 }, middleware.JWT(jwtConfig))
 ```
@@ -1328,7 +1328,7 @@ timeouts — without opening a port, so handlers can be tested with the standard
 ```go
 func TestPing(t *testing.T) {
 	app := goichi.New()
-	app.GET("/ping", func(c *goichi.Context) error {
+	app.GET("/ping", func(c goichi.Context) error {
 		return c.Ok(map[string]string{"message": "pong"})
 	})
 

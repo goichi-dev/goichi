@@ -12,7 +12,7 @@
 //
 //	app := goichi.New()
 //
-//	goichi.Get(app, "/hello/:name", func(c *goichi.Context, in Hello) (map[string]string, error) {
+//	goichi.Get(app, "/hello/:name", func(c goichi.Context, in Hello) (map[string]string, error) {
 //		return map[string]string{"message": "Hello, " + in.Name}, nil
 //	})
 //
