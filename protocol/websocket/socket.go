@@ -42,6 +42,16 @@ func (s *socket) kill() {
 	}
 }
 
+func (s *socket) writeWithin(d time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dead {
+		return false
+	}
+	_ = s.SetWriteDeadline(time.Now().Add(d))
+	return true
+}
+
 func (s *socket) readWithin(d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

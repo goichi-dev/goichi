@@ -137,6 +137,7 @@ func isLoopback(remote string) bool {
 type MCPServer struct {
 	config    MCPConfig
 	listener  net.Listener
+	bound     net.Listener
 	isRunning bool
 	tools     map[string]*Tool
 	resources map[string]*Resource
@@ -255,7 +256,7 @@ func (ms *MCPServer) Start(ctx context.Context) error {
 
 	ms.mu.Lock()
 	done := make(chan struct{})
-	ms.listener, ms.done = listener, done
+	ms.bound, ms.done = listener, done
 	ms.isRunning = true
 	ms.mu.Unlock()
 
@@ -286,10 +287,8 @@ func (ms *MCPServer) Stop(ctx context.Context) error {
 
 	sessions := slices.Collect(maps.Values(ms.sessions))
 
-	if ms.listener != nil {
-		ms.listener.Close()
-		ms.listener = nil
-	}
+	ms.bound.Close()
+	ms.listener = nil
 
 	ms.isRunning = false
 	close(ms.done)

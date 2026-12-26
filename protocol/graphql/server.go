@@ -28,6 +28,7 @@ import (
 
 type GraphQLServer struct {
 	listener  net.Listener
+	bound     net.Listener
 	config    GraphQLConfig
 	isRunning bool
 	mu        sync.RWMutex
@@ -296,7 +297,7 @@ func (gs *GraphQLServer) Start(ctx context.Context) error {
 		return fmt.Errorf("graphql: %w", err)
 	}
 	gs.server = server
-	gs.listener = ln
+	gs.bound = ln
 	gs.requests = requests
 	gs.isRunning = true
 
@@ -317,7 +318,7 @@ func (gs *GraphQLServer) Stop(ctx context.Context) error {
 		gs.mu.Unlock()
 		return nil
 	}
-	server, ln, requests := gs.server, gs.listener, gs.requests
+	server, ln, requests := gs.server, gs.bound, gs.requests
 	gs.listener = nil
 	gs.isRunning = false
 	gs.mu.Unlock()

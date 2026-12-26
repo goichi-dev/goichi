@@ -121,6 +121,7 @@ type TCPProxy struct {
 	checker *checker
 
 	listener net.Listener
+	bound    net.Listener
 
 	active    atomic.Int64
 	total     atomic.Uint64
@@ -213,7 +214,7 @@ func (p *TCPProxy) Start(ctx context.Context) error {
 		p.mu.Unlock()
 		return fmt.Errorf("%s: listen on %s: %w", p.config.Name, addr, err)
 	}
-	p.listener = ln
+	p.bound = ln
 
 	serveCtx, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
@@ -239,7 +240,7 @@ func (p *TCPProxy) Stop(ctx context.Context) error {
 	}
 	p.isRunning = false
 	cancel := p.cancel
-	ln := p.listener
+	ln := p.bound
 	p.listener = nil
 	p.mu.Unlock()
 
