@@ -972,9 +972,13 @@ app.POST("/avatar", func(c goichi.Context) error {
 	})
 	switch {
 	case errors.Is(err, goichi.ErrUploadTooLarge):
-		return c.Status(goichi.StatusRequestEntityTooLarge).JSON(map[string]string{"error": "file too large"})
+		return c.Status(goichi.StatusRequestEntityTooLarge).JSON(map[string]string{
+			"error": "file too large",
+		})
 	case errors.Is(err, goichi.ErrUploadType):
-		return c.Status(goichi.StatusUnsupportedMediaType).JSON(map[string]string{"error": "file type not allowed"})
+		return c.Status(goichi.StatusUnsupportedMediaType).JSON(map[string]string{
+			"error": "file type not allowed",
+		})
 	case err != nil:
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/logtext"
 )
 
 const (
@@ -45,7 +46,9 @@ type jwksCall struct {
 }
 
 type jwksSource struct {
-	url     string
+	url string
+	// shown is url without a password and the query, for the log.
+	shown   string
 	client  *http.Client
 	refresh time.Duration
 
@@ -70,7 +73,7 @@ type jwk struct {
 func newJWKSSource(cfg JWTConfig) (*jwksSource, error) {
 	u, err := url.Parse(cfg.JWKSURL)
 	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("jwt: invalid JWKSURL %q", cfg.JWKSURL)
+		return nil, errors.New("jwt: JWKSURL is not an absolute URL")
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopbackHost(u.Hostname())) {
 		return nil, errors.New("jwt: JWKSURL must use https (http is allowed only for loopback hosts)")
@@ -91,7 +94,7 @@ func newJWKSSource(cfg JWTConfig) (*jwksSource, error) {
 	if refresh <= 0 {
 		refresh = defaultJWKSRefresh
 	}
-	return &jwksSource{url: cfg.JWKSURL, client: client, refresh: refresh}, nil
+	return &jwksSource{url: cfg.JWKSURL, shown: u.Scheme + "://" + u.Host + u.EscapedPath(), client: client, refresh: refresh}, nil
 }
 
 func isLoopbackHost(h string) bool {
@@ -160,7 +163,10 @@ func (s *jwksSource) start() *jwksCall {
 func (s *jwksSource) run(call *jwksCall) {
 	keys, err := s.fetch()
 	if err != nil {
-		log.Printf("[goichi] JWKS %s: %v", s.url, err)
+		if e, ok := errors.AsType[*url.Error](err); ok {
+			err = e.Err
+		}
+		log.Printf("[goichi] JWKS %s: %v", s.shown, logtext.Value(err))
 	} else {
 		s.set.Store(&jwksSet{keys: keys, fetched: time.Now()})
 	}

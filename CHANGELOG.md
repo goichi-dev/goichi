@@ -8,6 +8,16 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Security
+
+- An address with a password or a token in it no longer gets into the log or a panic: the `JWKSURL` of `JWT` when the key set
+  cannot be read (its user name, password and query), a URL that `Redirect` or `RedirectExternal` refuses (the same, and the
+  fragment), and the target of a `TCPProxy` that is a connection string.
+
+### Changed
+
+- `TCPProxy.Start` returns an error for a target that is not `host:port`. It started, and every connection failed.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
