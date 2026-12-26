@@ -13,8 +13,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Changed
 
-- A handler behind `Timeout` that answers with JSON takes less CPU: its goroutine starts with the stack it needs, instead of
-  growing it while the answer is written.
+- A handler behind `Timeout` that answers with `c.JSON` takes less CPU: its goroutine gets the stack it needs before the answer
+  is written, instead of growing it in the middle.
 
 ### Fixed
 

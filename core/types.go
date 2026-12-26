@@ -258,7 +258,17 @@ func (c *Context) JSON(v any) error {
 		_, err = c.RequestCtx.Write(b)
 		return err
 	}
+	growStack(-1)
 	return json.NewEncoder(c.RequestCtx).Encode(v)
+}
+
+//go:noinline
+func growStack(i int) byte {
+	if i < 0 {
+		return 0
+	}
+	var room [8 << 10]byte
+	return room[i]
 }
 
 // WriteJSONError writes a properly-escaped {"error": msg} body to the response.
