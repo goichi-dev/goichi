@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -100,10 +101,10 @@ func checkLocalPath(location string) error {
 	s := location
 	for range maxDecodePasses {
 		if len(s) == 0 || s[0] != '/' {
-			return fmt.Errorf("goichi: redirect location %q is not a local path", location)
+			return fmt.Errorf("goichi: redirect location %q is not a local path", withoutSecrets(location))
 		}
 		if len(s) > 1 && (s[1] == '/' || s[1] == '\\') {
-			return fmt.Errorf("goichi: redirect location %q would leave the site", location)
+			return fmt.Errorf("goichi: redirect location %q would leave the site", withoutSecrets(location))
 		}
 		d := unescapeLoose(s)
 		if d == s {
@@ -114,7 +115,24 @@ func checkLocalPath(location string) error {
 		}
 		s = d
 	}
-	return fmt.Errorf("goichi: redirect location %q is encoded too many times", location)
+	return fmt.Errorf("goichi: redirect location %q is encoded too many times", withoutSecrets(location))
+}
+
+// withoutSecrets is a refused URL for an error, which ends in the log: without the query
+// and fragment, where a reset link has its token, and without a user name and password.
+func withoutSecrets(raw string) string {
+	if i := strings.IndexAny(raw, "?#"); i >= 0 {
+		raw = raw[:i]
+	}
+	at := strings.LastIndexByte(raw, '@')
+	if at < 0 || raw[0] == '/' && !strings.HasPrefix(raw, "//") && !strings.HasPrefix(raw, "/\\") {
+		return raw
+	}
+	start := 0
+	if i := strings.Index(raw[:at], "//"); i >= 0 {
+		start = i + 2
+	}
+	return raw[:start] + "***" + raw[at:]
 }
 
 func checkExternalURL(rawURL string, allowedHosts []string) error {
@@ -134,31 +152,34 @@ func checkExternalURL(rawURL string, allowedHosts []string) error {
 	case strings.HasPrefix(lower, "http://"):
 		rest = rawURL[len("http://"):]
 	default:
-		return fmt.Errorf("goichi: redirect URL %q is not an absolute http or https URL", rawURL)
+		return fmt.Errorf("goichi: redirect URL %q is not an absolute http or https URL", withoutSecrets(rawURL))
 	}
 	authority := rest
 	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
 		authority = rest[:i]
 	}
 	if authority == "" {
-		return fmt.Errorf("goichi: redirect URL %q has no host", rawURL)
+		return fmt.Errorf("goichi: redirect URL %q has no host", withoutSecrets(rawURL))
 	}
 	for i := 0; i < len(authority); i++ {
 		switch b := authority[i]; {
 		case b == '\\', b == '@', b == '%', b >= 0x80:
-			return fmt.Errorf("goichi: redirect URL %q has an ambiguous host", rawURL)
+			return fmt.Errorf("goichi: redirect URL %q has an ambiguous host", withoutSecrets(rawURL))
 		}
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("goichi: redirect URL %q is not valid: %w", rawURL, err)
+		if e, ok := errors.AsType[*url.Error](err); ok {
+			err = e.Err
+		}
+		return fmt.Errorf("goichi: redirect URL %q is not valid: %w", withoutSecrets(rawURL), err)
 	}
 	if u.User != nil || u.Opaque != "" || u.Host != authority {
-		return fmt.Errorf("goichi: redirect URL %q has an ambiguous host", rawURL)
+		return fmt.Errorf("goichi: redirect URL %q has an ambiguous host", withoutSecrets(rawURL))
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return fmt.Errorf("goichi: redirect URL %q has no host", rawURL)
+		return fmt.Errorf("goichi: redirect URL %q has no host", withoutSecrets(rawURL))
 	}
 	port := u.Port()
 	if port == "" {

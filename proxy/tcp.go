@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -206,6 +207,12 @@ func (p *TCPProxy) Start(ctx context.Context) error {
 	if len(p.bal.Targets()) == 0 {
 		p.mu.Unlock()
 		return fmt.Errorf("%s: no target configured", p.config.Name)
+	}
+	for i, t := range p.bal.Targets() {
+		if host, _, err := net.SplitHostPort(t.URL); err != nil || strings.ContainsAny(host, "@/?#") {
+			p.mu.Unlock()
+			return fmt.Errorf("%s: target %d is not host:port", p.config.Name, i+1)
+		}
 	}
 
 	addr := net.JoinHostPort(p.config.Address, strconv.Itoa(p.config.Port))
