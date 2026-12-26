@@ -68,8 +68,8 @@ type replier interface {
 }
 
 func (Reply[T]) handler(call any, status int, kind outKind) Handler {
-	f := call.(func(*Context) (Reply[T], error))
-	return func(c *Context) error {
+	f := call.(func(Context) (Reply[T], error))
+	return func(c Context) error {
 		r, err := f(c)
 		if err != nil {
 			return err
@@ -106,38 +106,38 @@ func (t typedRoute) record(r *Route) *Route {
 // the error is nil, Out is the answer, unless h already wrote an answer with a
 // status of 400 or more through the Context, such as with NotFound: that answer
 // stands and Out is dropped.
-func Get[In, Out any](r Registrar, path string, h func(*Context, In) (Out, error), m ...Middleware) *Route {
+func Get[In, Out any](r Registrar, path string, h func(Context, In) (Out, error), m ...Middleware) *Route {
 	t := newTypedRoute("GET", path, h)
 	return t.record(r.GET(path, t.handler, m...))
 }
 
 // Post registers h for POST requests to path on r, as Get does, except that a
 // JSON, text or byte answer gets status 201.
-func Post[In, Out any](r Registrar, path string, h func(*Context, In) (Out, error), m ...Middleware) *Route {
+func Post[In, Out any](r Registrar, path string, h func(Context, In) (Out, error), m ...Middleware) *Route {
 	t := newTypedRoute("POST", path, h)
 	return t.record(r.POST(path, t.handler, m...))
 }
 
 // Put registers h for PUT requests to path on r, as Get does.
-func Put[In, Out any](r Registrar, path string, h func(*Context, In) (Out, error), m ...Middleware) *Route {
+func Put[In, Out any](r Registrar, path string, h func(Context, In) (Out, error), m ...Middleware) *Route {
 	t := newTypedRoute("PUT", path, h)
 	return t.record(r.PUT(path, t.handler, m...))
 }
 
 // Patch registers h for PATCH requests to path on r, as Get does.
-func Patch[In, Out any](r Registrar, path string, h func(*Context, In) (Out, error), m ...Middleware) *Route {
+func Patch[In, Out any](r Registrar, path string, h func(Context, In) (Out, error), m ...Middleware) *Route {
 	t := newTypedRoute("PATCH", path, h)
 	return t.record(r.PATCH(path, t.handler, m...))
 }
 
 // Delete registers h for DELETE requests to path on r, as Get does. Return
 // struct{} to answer 204 with no body.
-func Delete[In, Out any](r Registrar, path string, h func(*Context, In) (Out, error), m ...Middleware) *Route {
+func Delete[In, Out any](r Registrar, path string, h func(Context, In) (Out, error), m ...Middleware) *Route {
 	t := newTypedRoute("DELETE", path, h)
 	return t.record(r.DELETE(path, t.handler, m...))
 }
 
-func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, error)) typedRoute {
+func newTypedRoute[In, Out any](method, path string, h func(Context, In) (Out, error)) typedRoute {
 	if h == nil {
 		panic(fmt.Sprintf("goichi: %s %s has a nil handler", method, path))
 	}
@@ -167,7 +167,7 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 	t := typedRoute{in: inT, out: outT}
 	if isReply {
 		var zero Out
-		t.handler = any(zero).(replier).handler(func(c *Context) (Out, error) {
+		t.handler = any(zero).(replier).handler(func(c Context) (Out, error) {
 			in, err := read(c)
 			if err != nil {
 				return zero, err
@@ -176,7 +176,7 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 		}, status, kind)
 		return t
 	}
-	t.handler = func(c *Context) error {
+	t.handler = func(c Context) error {
 		in, err := read(c)
 		if err != nil {
 			return err
@@ -190,14 +190,14 @@ func newTypedRoute[In, Out any](method, path string, h func(*Context, In) (Out, 
 	return t
 }
 
-func readIn[In any](bind bool) func(*Context) (In, error) {
+func readIn[In any](bind bool) func(Context) (In, error) {
 	if !bind {
-		return func(*Context) (In, error) {
+		return func(Context) (In, error) {
 			var in In
 			return in, nil
 		}
 	}
-	bindNew := func(c *Context) (In, error) {
+	bindNew := func(c Context) (In, error) {
 		var in In
 		err := c.Bind(&in)
 		return in, err
@@ -206,7 +206,7 @@ func readIn[In any](bind bool) func(*Context) (In, error) {
 		return bindNew
 	}
 	pool := &sync.Pool{New: func() any { return new(In) }}
-	return func(c *Context) (In, error) {
+	return func(c Context) (In, error) {
 		if c.Validator != nil || c.Codec != nil && c.Codec.Unmarshal != nil {
 			return bindNew(c)
 		}
@@ -319,7 +319,7 @@ func outKindOf(t reflect.Type) outKind {
 	return outJSON
 }
 
-func writeOut[T any](c *Context, status int, kind outKind, v T) error {
+func writeOut[T any](c Context, status int, kind outKind, v T) error {
 	if res := &c.RequestCtx.Response; res.StatusCode() >= 400 && (res.IsBodyStream() || len(res.Body()) > 0) {
 		return nil
 	}

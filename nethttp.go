@@ -62,7 +62,7 @@ import (
 // fails with http.ErrBodyReadAfterClose. Converting each request costs a few
 // microseconds and some allocations, so write hot routes as goichi handlers.
 func WrapHTTP(h http.Handler) Handler {
-	return func(c *Context) error {
+	return func(c Context) error {
 		ctx := c.RequestCtx
 		if !convertible(ctx) {
 			return c.BadRequest("malformed request")
@@ -117,7 +117,7 @@ var asidePool = sync.Pool{New: func() any { return new(fasthttp.ResponseHeader) 
 
 type netHTTPRequest struct {
 	h        http.Handler
-	c        *Context
+	c        Context
 	buffered bool
 	hijacked *hijackedConn
 }
@@ -333,7 +333,7 @@ func (s *steadyContext) Err() error {
 // differently, cannot mean one thing to the middleware and another to the
 // handler. A multipart body is written again from the form goichi read, with a
 // boundary of its own; one goichi cannot read gives the handler an empty form.
-func sameArgs(c *Context, r *http.Request) {
+func sameArgs(c Context, r *http.Request) {
 	rc := c.RequestCtx
 	if r.URL.RawQuery != "" {
 		r.URL.RawQuery = string(rc.QueryArgs().AppendBytes(nil))
@@ -393,7 +393,7 @@ func emptyForm(r *http.Request) {
 // sameCookies gives the handler each cookie with the value goichi reads for it,
 // the first of its name. A cookie net/http would read another value from, or
 // skip so that a later one of the same name wins, is left out.
-func sameCookies(c *Context, r *http.Request) {
+func sameCookies(c Context, r *http.Request) {
 	if len(r.Header["Cookie"]) == 0 {
 		return
 	}

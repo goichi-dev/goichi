@@ -25,6 +25,16 @@ This affects versions up to 0.26.0.
 
 ### Changed
 
+- **Breaking: a handler is written `func(c goichi.Context) error`, without the star.** `goichi.Context` is the pointer
+  itself now, so nothing else changes: the same methods and fields, the same speed. The compiler names every place that
+  still has the star, and this command rewrites them all:
+
+  ```
+  gofmt -r '*goichi.Context -> goichi.Context' -w .
+  ```
+
+  Code that builds a context by hand uses the struct, `core.Context`: `&core.Context{RequestCtx: ctx}`, and
+  `var c core.Context`, since `var c goichi.Context` is nil now. `func(c *core.Context) error` stays as it is.
 - `Idempotency`, `Timeout` and `session` allocate less per request: 26 to 9, 41 to 28 and 13 to 11 times in our
   benchmark. Apart from the fixes below, what they do and what they store is unchanged.
 

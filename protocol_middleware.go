@@ -78,7 +78,7 @@ func (a *App) mountProtocol(h fasthttp.RequestHandler, paths []string) {
 		paths = []string{"/*path"}
 	}
 	for _, p := range paths {
-		a.Router.ANY(p, func(c *Context) error {
+		a.Router.ANY(p, func(c Context) error {
 			reqctx.Hand(c.RequestCtx, c.Context())
 			withOuter(c, wrapped())
 			return refuseHijack(c)
@@ -90,14 +90,14 @@ type outerKey struct{}
 
 // withOuter runs next with c where the middleware inside it finds it. Each has a
 // Context of its own, but they serve one request: what one sets the others see.
-func withOuter(c *Context, next fasthttp.RequestHandler) {
+func withOuter(c Context, next fasthttp.RequestHandler) {
 	c.RequestCtx.SetUserValue(outerKey{}, c)
 	next(c.RequestCtx)
 	c.RequestCtx.RemoveUserValue(outerKey{})
 }
 
 // passState gives to what the middleware that ran on from has set.
-func passState(from, to *Context) {
+func passState(from, to Context) {
 	to.Locals, to.JWTClaims = from.Locals, from.JWTClaims
 	if from.Private() {
 		to.SetPrivate()
@@ -114,7 +114,7 @@ func MiddlewareAsProtocol(m Middleware) ProtocolFastHTTPMiddleware {
 func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 	return func(next fasthttp.RequestHandler) fasthttp.RequestHandler {
 		return func(ctx *fasthttp.RequestCtx) {
-			h := func(c *Context) error {
+			h := func(c Context) error {
 				if c.RequestCtx != ctx {
 					reqctx.Hand(c.RequestCtx, c.Context())
 					handLookup(c.RequestCtx, c.TokenLookup)
@@ -123,7 +123,7 @@ func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 				return refuseHijack(c)
 			}
 			h = m(h)
-			c := &Context{RequestCtx: ctx}
+			c := &core.Context{RequestCtx: ctx}
 			if r != nil {
 				c.Codec, c.Proxies, c.TokenLookup = r.JSONCodec, r.Proxies, r.tokenLookup
 			} else {
@@ -133,7 +133,7 @@ func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 				c.SetContext(given)
 			}
 			defer reqctx.End(c)
-			outer, _ := ctx.UserValue(outerKey{}).(*Context)
+			outer, _ := ctx.UserValue(outerKey{}).(Context)
 			if outer != nil {
 				passState(outer, c)
 			}
@@ -152,7 +152,7 @@ func asProtocol(m Middleware, r *Router) ProtocolFastHTTPMiddleware {
 
 // refuseHijack answers a WebSocket upgrade accepted behind Timeout with an
 // error: the handler had a copy of the request, without the connection.
-func refuseHijack(c *Context) error {
+func refuseHijack(c Context) error {
 	if !c.RequestCtx.Hijacked() || !detached.Is(c.Context()) {
 		return nil
 	}

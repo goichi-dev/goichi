@@ -90,7 +90,7 @@ type Router struct {
 }
 
 type pooledContext struct {
-	ctx    Context
+	ctx    core.Context
 	params [8]capture
 }
 
@@ -287,27 +287,27 @@ func (r *Router) buildFallbacks() *fallbackHandlers {
 
 	notFound, notAllowed := r.NotFound, r.MethodNotAllowed
 	if notFound == nil {
-		notFound = func(c *Context) error {
+		notFound = func(c Context) error {
 			return core.WriteJSONError(c.RequestCtx, "not found")
 		}
 	}
 	if notAllowed == nil {
-		notAllowed = func(c *Context) error {
+		notAllowed = func(c Context) error {
 			return core.WriteJSONError(c.RequestCtx, "method not allowed")
 		}
 	}
 
 	return &fallbackHandlers{
-		notFound: wrap(func(c *Context) error {
+		notFound: wrap(func(c Context) error {
 			c.RequestCtx.SetStatusCode(core.StatusNotFound)
 			return notFound(c)
 		}),
-		notAllowed: wrap(func(c *Context) error {
+		notAllowed: wrap(func(c Context) error {
 			setAllowHeader(c)
 			c.RequestCtx.SetStatusCode(core.StatusMethodNotAllowed)
 			return notAllowed(c)
 		}),
-		options: wrap(func(c *Context) error {
+		options: wrap(func(c Context) error {
 			setAllowHeader(c)
 			c.RequestCtx.SetStatusCode(core.StatusNoContent)
 			return nil
@@ -315,7 +315,7 @@ func (r *Router) buildFallbacks() *fallbackHandlers {
 	}
 }
 
-func setAllowHeader(c *Context) {
+func setAllowHeader(c Context) {
 	if allow, ok := c.Get(allowLocalsKey).(string); ok && allow != "" {
 		c.RequestCtx.Response.Header.Set("Allow", allow)
 	}
@@ -426,7 +426,7 @@ func ownValues(path string, params []capture) []capture {
 }
 
 func withRoute(route string, next Handler) Handler {
-	return func(c *Context) error {
+	return func(c Context) error {
 		c.Route = route
 		return next(c)
 	}
@@ -451,12 +451,12 @@ func (r *Router) run(pc *pooledContext, ctx *fasthttp.RequestCtx, handler Handle
 	}
 }
 
-func (r *Router) answerError(c *Context, err error) error {
+func (r *Router) answerError(c Context, err error) error {
 	r.handleError(c, err)
 	return nil
 }
 
-func (r *Router) handleError(c *Context, err error) {
+func (r *Router) handleError(c Context, err error) {
 	if r.ErrorHandler != nil {
 		_ = r.ErrorHandler(c, err)
 		return
@@ -515,7 +515,7 @@ func appendIfMissing(list []string, s string) []string {
 
 // EnableDocs serves a static HTML page at path.
 func (r *Router) EnableDocs(path string, htmlContent string) {
-	r.GET(path, func(c *Context) error {
+	r.GET(path, func(c Context) error {
 		c.RequestCtx.SetContentType("text/html")
 		c.RequestCtx.SetBodyString(htmlContent)
 		return nil
@@ -542,7 +542,7 @@ func (r *Router) Static(prefix, root string) {
 		routePath += "/*filepath"
 	}
 
-	handler := func(c *Context) error {
+	handler := func(c Context) error {
 		path := string(c.RequestCtx.Path())
 		name := strings.Trim(c.Param("filepath"), "/")
 		switch {

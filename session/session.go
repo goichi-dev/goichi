@@ -3,7 +3,7 @@
 //
 //	app.Use(session.New(session.Config{Store: session.NewMemoryStore()}))
 //
-//	app.POST("/login", func(c *goichi.Context) error {
+//	app.POST("/login", func(c goichi.Context) error {
 //		// ... check the password
 //		s := session.Get(c)
 //		s.Regenerate()
