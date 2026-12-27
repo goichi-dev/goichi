@@ -4,13 +4,14 @@ import module from "./app.wasm";
 
 const noBody = new Set([101, 204, 205, 304]);
 
-// How many programs wait for the next request, and how large one may have grown.
-// A Worker has 128 MB for everything.
-const maxIdle = 2;
+// How much memory the programs that wait for a request may hold together, and how
+// large one of them may have grown. A Worker has 128 MB for everything.
+const maxIdleMemory = 64 << 20;
 const maxMemory = 32 << 20;
 
 // The programs that answered a request and have nothing left to do.
 const idle = [];
+let idleMemory = 0;
 
 // A Go program answers one request at a time. Timers and streams belong to the
 // request that made them: with one program for all, a client that leaves takes
@@ -55,14 +56,23 @@ function start(env, warming = false) {
 // release keeps a program for the next request, if it is done with this one: no
 // goroutine still runs and no timer is set.
 function release(app) {
-  if (app.over || app.streams || idle.length >= maxIdle || !app.clean()) return;
+  if (app.over || app.streams || !app.clean()) return;
   // A timer that was stopped stays set on this side until the runtime looks again,
   // which it does when it is woken without an event.
   app.go._resume();
   if (app.over || app.go._scheduledTimeouts.size > 0) return;
-  if (app.go._inst.exports.mem.buffer.byteLength > maxMemory) return;
+  const memory = app.go._inst.exports.mem.buffer.byteLength;
+  if (memory > maxMemory || idleMemory + memory > maxIdleMemory) return;
   app.end = () => {};
+  app.memory = memory;
+  idleMemory += memory;
   idle.push(app);
+}
+
+function waiting() {
+  const app = idle.pop();
+  if (app) idleMemory -= app.memory;
+  return app;
 }
 
 // Outside a request a Worker has no clock, no timers and no random numbers. The
@@ -149,7 +159,7 @@ warm();
 
 export default {
   async fetch(request, env) {
-    const app = idle.pop() ?? start(env);
+    const app = waiting() ?? start(env);
     const body = await read(request, app.maxBody);
     if (body === undefined) {
       release(app);

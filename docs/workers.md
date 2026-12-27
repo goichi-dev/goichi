@@ -48,7 +48,7 @@ compatibility_date = "2026-09-01"
   work: a rate limit never counts all requests. Use the rate limiting rules of Cloudflare, or a store outside the
   Worker. Keep nothing of one client in a package variable.
 - A program that still has a goroutine or a timer of its last request, or that streamed its answer or grew over
-  32 MB, gets no other request. What it still wanted to do is lost: finish the work before the handler returns.
+  32 MB, gets no other request, and the programs that wait for one hold 64 MB together at most. What it still wanted to do is lost: finish the work before the handler returns.
 - `main` also runs once while the Worker starts, for no request, so that the first one finds the code compiled.
   Nothing outside the Worker can be reached at that moment: `main` should read settings and add routes.
 - `workers.NewRouter` installs `Recover` and `SecurityHeaders`, like `goichi.New`. `goichi.New` starts a
@@ -75,3 +75,43 @@ Read `cpuTime` in `wrangler tail --format json` for yours; `wrangler dev` does n
 
 A REST app is about 2.6 MB gzipped, and the free plan takes 3 MB. Measure with
 `gzip -9c build/app.wasm | wc -c`.
+
+A smaller program also starts faster. Go 1.27 can leave out the second version of its JSON package, which takes about
+240 KB off the gzipped size: `GOEXPERIMENT=nojsonv2 GOOS=js GOARCH=wasm go build ...`. It is a switch for the time of
+the change, and a later Go may drop it.
+
+## A database: Cloudflare D1
+
+[goichi-orm](https://github.com/goichi-dev/goichi-orm) reads and writes D1 through the driver of
+[workers-go](https://github.com/syumai/workers-go), which looks for the bindings in the global `context`. Two small files
+next to `wrangler.toml` give it that, with `main = "entry.mjs"`:
+
+```js
+// d1.mjs
+import { env } from "cloudflare:workers";
+globalThis.context = { env };
+```
+
+```js
+// entry.mjs: the order matters
+import "./d1.mjs";
+export { default } from "./build/worker.mjs";
+```
+
+`main` opens the database once for each program, which does not wait for it:
+
+```go
+import (
+	orm "github.com/goichi-dev/goichi-orm"
+	"github.com/goichi-dev/goichi-orm/d1js"
+	_ "github.com/syumai/workers-go/cloudflare/d1"
+)
+
+db, err := orm.Open(context.Background(), "d1", "DB", orm.D1,
+	orm.D1Batch(d1js.Batch(workers.Env("DB"))),
+)
+```
+
+The program is then close to the 3 MB of the free plan, 2.8 MB gzipped with a small API. Reading 50 rows took 3 to 10 ms of CPU in a
+finished program and 16 to 79 ms with the start of one, measured in December 2026. The `worker-d1` example of
+[goichi-examples](https://github.com/goichi-dev/goichi-examples) is such an app, with its tests.
