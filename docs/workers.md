@@ -42,10 +42,15 @@ compatibility_date = "2026-09-01"
 
 ## What is different in a Worker
 
-- **Every request runs in a program of its own.** `main` runs again for each one, which takes a few
-  milliseconds of CPU, and nothing in memory is there for the next request. `RateLimit`, `Session`,
-  `Cache` and `Idempotency` with their default store in memory therefore do nothing: a rate limit
-  never reaches its limit. Use the rate limiting rules of Cloudflare, or a store outside the Worker.
+- **A program answers one request at a time, and may answer another one after it.** Requests that overlap get a
+  program each, and `main` runs again for each program. What is kept in memory may or may not be there for the
+  next request, so `RateLimit`, `Session`, `Cache` and `Idempotency` with their default store in memory do not
+  work: a rate limit never counts all requests. Use the rate limiting rules of Cloudflare, or a store outside the
+  Worker. Keep nothing of one client in a package variable.
+- A program that still has a goroutine or a timer of its last request, or that streamed its answer or grew over
+  32 MB, gets no other request. What it still wanted to do is lost: finish the work before the handler returns.
+- `main` also runs once while the Worker starts, for no request, so that the first one finds the code compiled.
+  Nothing outside the Worker can be reached at that moment: `main` should read settings and add routes.
 - `workers.NewRouter` installs `Recover` and `SecurityHeaders`, like `goichi.New`. `goichi.New` starts a
   server and has no use here.
 - `Context.ClientIP` is the address in `CF-Connecting-IP`, which Cloudflare sets itself, and
@@ -59,6 +64,13 @@ compatibility_date = "2026-09-01"
 - WebSocket, gRPC, MQTT and everything else that listens on a port or takes over a connection does
   not work. Streams and server-sent events do.
 - Variables, secrets and bindings come from `workers.Env`.
+
+## CPU time and size
+
+Starting a program takes far more CPU than an answer. Measured on Cloudflare in December 2026 with a small JSON
+API, when each request still started one: 14 to 42 ms, half of them over 22. The first request and those that overlap
+still pay that. The free plan allows 10 ms per request, so an app that may not fail needs the paid plan or a server.
+Read `cpuTime` in `wrangler tail --format json` for yours; `wrangler dev` does not show it.
 
 A REST app is about 2.6 MB gzipped, and the free plan takes 3 MB. Measure with
 `gzip -9c build/app.wasm | wc -c`.

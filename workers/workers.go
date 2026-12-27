@@ -12,10 +12,11 @@
 // the wasm_exec.js of the Go distribution. A Worker cannot listen on a port, so
 // goichi.New and what it starts have no use here.
 //
-// Every request runs in a program of its own: main runs again for each one, and
-// nothing kept in memory is there for the next. Sessions, rate limits, caches
-// and idempotency keys in memory therefore do nothing in a Worker. Keep them in
-// a store outside it.
+// A program answers one request at a time. When it is done it may get another
+// one, and requests that overlap get programs of their own, so main runs many
+// times and what is kept in memory may or may not be there for the next request.
+// Sessions, rate limits, caches and idempotency keys in memory therefore do not
+// work in a Worker. Keep them in a store outside it.
 package workers
 
 import (
@@ -24,6 +25,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall/js"
@@ -80,7 +82,12 @@ func Serve(r *goichi.Router, configs ...Config) {
 	if host.Get("warming").Truthy() {
 		r = warmRouter()
 	}
+	watchShutdown()
+	atRest := 0
 	handle := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if atRest == 0 {
+			atRest = runtime.NumGoroutine()
+		}
 		method, target, name, scheme, ip, head := args[0].String(), args[1].String(), args[2].String(), args[3].String(), args[4].String(), args[5].String()
 		var body []byte
 		if b := args[6]; b.Truthy() {
@@ -91,8 +98,19 @@ func Serve(r *goichi.Router, configs ...Config) {
 		go serve(r, method, target, name, scheme, ip, head, body, answer)
 		return nil
 	})
-	host.Call("ready", handle, config.MaxRequestBodySize)
+	clean := js.FuncOf(func(js.Value, []js.Value) any { return runtime.NumGoroutine() <= atRest })
+	host.Call("ready", handle, clean, config.MaxRequestBodySize)
 	select {}
+}
+
+// watchShutdown starts the goroutine that waits for the server to stop, which the
+// first handler that uses its Context would start. It must not look like something
+// that request left running.
+func watchShutdown() {
+	ctx := new(fasthttp.RequestCtx)
+	ctx.Init(&fasthttp.Request{}, nil, nil)
+	c := core.Context{RequestCtx: ctx}
+	_ = c.Context().Done()
 }
 
 // warmRouter answers the request worker.mjs makes before the first real one. The
