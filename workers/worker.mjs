@@ -1,34 +1,93 @@
 import "./wasm_exec.js";
+import * as runtime from "cloudflare:workers";
 import module from "./app.wasm";
 
 const noBody = new Set([101, 204, 205, 304]);
 
-// Every request gets a Go program of its own. Timers and streams belong to the
+// How many programs wait for the next request, and how large one may have grown.
+// A Worker has 128 MB for everything.
+const maxIdle = 2;
+const maxMemory = 32 << 20;
+
+// The programs that answered a request and have nothing left to do.
+const idle = [];
+
+// A Go program answers one request at a time. Timers and streams belong to the
 // request that made them: with one program for all, a client that leaves takes
 // the timers other requests wait on with it.
-function start(env) {
-  const app = {};
-  globalThis.goichi = { env, ready: (handle, maxBody) => Object.assign(app, { handle, maxBody }) };
+function start(env, warming = false) {
+  const app = { over: false, end: () => {} };
+  globalThis.goichi = { env, warming, ready: (handle, clean, maxBody) => Object.assign(app, { handle, clean, maxBody }) };
   const go = new Go();
+  if (warming) outsideRequest(go);
+  const over = () => {
+    app.over = true;
+    app.end();
+  };
+  const failed = (error) => {
+    console.error("goichi: the program ended:", error);
+    over();
+  };
+  const exit = go.exit;
+  go.exit = (code) => {
+    exit.call(go, code);
+    over();
+  };
   // What the engine throws, such as a stack overflow, comes out of here and not
   // out of run. The program cannot go on after it.
   const resume = go._resume;
-  app.ended = new Promise((ended) => {
-    go._resume = function () {
-      try {
-        resume.call(go);
-      } catch (error) {
-        console.error("goichi: the program ended:", error);
-        ended();
-      }
-    };
-    go.run(new WebAssembly.Instance(module, go.importObject)).then(ended, (error) => {
-      console.error("goichi: the program ended:", error);
-      ended();
-    });
-  });
+  go._resume = function () {
+    try {
+      resume.call(go);
+    } catch (error) {
+      failed(error);
+    }
+  };
+  app.go = go;
+  go.run(new WebAssembly.Instance(module, go.importObject)).catch(failed);
+  // This promise belongs to the request that started the program, and the
+  // program may end in another one.
+  go._resolveExitPromise = () => {};
   if (!app.handle) throw new Error("goichi: main has to reach workers.Serve without waiting");
   return app;
+}
+
+// release keeps a program for the next request, if it is done with this one: no
+// goroutine still runs and no timer is set.
+function release(app) {
+  if (app.over || app.streams || idle.length >= maxIdle || !app.clean()) return;
+  // A timer that was stopped stays set on this side until the runtime looks again,
+  // which it does when it is woken without an event.
+  app.go._resume();
+  if (app.over || app.go._scheduledTimeouts.size > 0) return;
+  if (app.go._inst.exports.mem.buffer.byteLength > maxMemory) return;
+  app.end = () => {};
+  idle.push(app);
+}
+
+// Outside a request a Worker has no clock, no timers and no random numbers. The
+// program that runs there answers nobody and is thrown away.
+function outsideRequest(go) {
+  const runtime = go.importObject.gojs;
+  let now = 1n;
+  runtime["runtime.nanotime1"] = (sp) => go.mem.setBigInt64((sp >>> 0) + 8, (now += 1000n), true);
+  runtime["runtime.getRandomData"] = () => {};
+  runtime["runtime.scheduleTimeoutEvent"] = () => {};
+  runtime["runtime.clearTimeoutEvent"] = () => {};
+}
+
+// The engine compiles a function when it is first called, which costs the first
+// request of a Worker ten times the CPU of the next. This does it while the
+// Worker starts.
+function warm() {
+  try {
+    const app = start(runtime.env ?? {}, true);
+    const body = new TextEncoder().encode('{"name":"goichi","count":1}');
+    const head = "accept:*/*\ncontent-type:application/json\n";
+    app.handle("POST", "/", "localhost", "https", "", head, body, () => {});
+  } catch (error) {
+    console.warn("goichi: the first request will be slow:", error);
+  }
 }
 
 function tooLarge() {
@@ -68,36 +127,43 @@ function respond(app, method, status, head, body, next, stop) {
     if (at > 0) headers.append(line.slice(0, at), line.slice(at + 1));
   }
   if (next) {
+    app.streams = true;
     body = new ReadableStream({
       pull: (c) =>
-        Promise.race([
-          new Promise((done) =>
-            next((chunk) => {
-              if (chunk) c.enqueue(chunk);
-              else c.close();
-              done();
-            }),
-          ),
-          app.ended.then(() => c.error(new Error("the answer broke off"))),
-        ]),
+        new Promise((done, fail) => {
+          app.end = () => fail(new Error("the answer broke off"));
+          if (app.over) return app.end();
+          next((chunk) => {
+            if (chunk) c.enqueue(chunk);
+            else c.close();
+            done();
+          });
+        }),
       cancel: () => stop(),
     });
   }
   return new Response(noBody.has(status) || method === "HEAD" ? null : body, { status, headers });
 }
 
+warm();
+
 export default {
   async fetch(request, env) {
-    const app = start(env);
+    const app = idle.pop() ?? start(env);
     const body = await read(request, app.maxBody);
-    if (body === undefined) return tooLarge();
+    if (body === undefined) {
+      release(app);
+      return tooLarge();
+    }
     const url = new URL(request.url);
     let head = "";
     for (const [key, value] of request.headers) head += key + ":" + value + "\n";
-    const answer = new Promise((resolve) =>
+    const response = await new Promise((resolve) => {
+      app.end = () => resolve(crashed());
       app.handle(request.method, url.pathname + url.search, url.host, url.protocol.slice(0, -1),
-        request.headers.get("cf-connecting-ip") ?? "", head, body, (...a) => resolve(respond(app, request.method, ...a))),
-    );
-    return Promise.race([answer, app.ended.then(crashed)]);
+        request.headers.get("cf-connecting-ip") ?? "", head, body, (...a) => resolve(respond(app, request.method, ...a)));
+    });
+    release(app);
+    return response;
   },
 };
