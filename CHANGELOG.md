@@ -15,6 +15,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - Package `workers` serves a `Router` as a Cloudflare Worker, compiled to WebAssembly: see
   [docs/workers.md](docs/workers.md).
+- `ServerConfig.DisableSecurityHeaders` leaves out the `SecurityHeaders` middleware `New` installs, for an app
+  whose proxy adds these headers or whose answers no browser reads. They stay on by default.
 
 ### Changed
 

@@ -79,6 +79,13 @@ type ServerConfig struct {
 	// which tells a scanner nothing about the software to look up.
 	ServerHeader string
 
+	// DisableSecurityHeaders leaves out middleware.SecurityHeaders, which New
+	// installs for every route otherwise. Set it when a proxy in front adds
+	// these headers, or when no browser reads the answers. Pages and files
+	// opened in a browser need them on a private network too:
+	// add middleware.SecurityHeaders to the groups that serve those.
+	DisableSecurityHeaders bool
+
 	// TLSCertFile and TLSKeyFile serve the main port over TLS (https), and with
 	// EnablePortMultiplexing every protocol on it. Set both, or neither when TLS
 	// is terminated upstream: Listen refuses one without the other.
@@ -296,7 +303,9 @@ func New(configs ...Config) *App {
 	// unrecovered panic in fasthttp tears down the whole process, not just the
 	// request. Security headers are on by default.
 	app.UseAll(middleware.Recover())
-	app.UseAll(middleware.SecurityHeaders())
+	if !config.Server.DisableSecurityHeaders {
+		app.UseAll(middleware.SecurityHeaders())
+	}
 	app.builtinProtocolMiddlewares = len(app.protocolMiddlewares)
 	if config.JWT.Enabled() {
 		app.SetJWTAuth(config.JWT)
