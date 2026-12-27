@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,9 +30,6 @@ const (
 )
 
 var (
-	emailRegex = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
-	})
 	plans     sync.Map
 	sizeRules = map[string]ruleKind{"min": ruleMin, "max": ruleMax, "len": ruleLen,
 		"gt": ruleGT, "gte": ruleGTE, "lt": ruleLT, "lte": ruleLTE}
@@ -438,8 +434,25 @@ func isEmail(s string) bool {
 	if len(s) > 254 {
 		return false
 	}
-	return emailRegex().MatchString(s)
+	local, domain, ok := strings.Cut(s, "@")
+	if !ok || local == "" || !allBytes(local, isEmailLocal) {
+		return false
+	}
+	labels := 0
+	for label := range strings.SplitSeq(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' || !allBytes(label, isDomainByte) {
+			return false
+		}
+		labels++
+	}
+	return labels > 1
 }
+
+func isEmailLocal(c byte) bool {
+	return isLetter(c) || isDigit(c) || strings.IndexByte(".!#$%&'*+/=?^_`{|}~-", c) >= 0
+}
+
+func isDomainByte(c byte) bool { return isLetter(c) || isDigit(c) || c == '-' }
 
 func isHTTPURL(s string) bool {
 	if s == "" {

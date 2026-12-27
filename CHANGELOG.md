@@ -11,6 +11,13 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Changed
+
+- A Worker keeps the finished programs of requests that overlapped for the next ones as long as they hold 64 MB
+  together, about eight programs, where it kept two. Cloudflare spreads a burst over several instances of a Worker, so much of it
+  still pays for the start of a program.
+- The `email` rule no longer uses `regexp`, which makes a Worker 120 KB smaller gzipped. It accepts the same addresses.
+
 ## [0.28.0] - 2026-12-27
 
 ### Added
