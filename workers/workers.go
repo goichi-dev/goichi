@@ -145,6 +145,9 @@ func route(r *goichi.Router, ctx *fasthttp.RequestCtx) {
 
 func send(ctx *fasthttp.RequestCtx, answer js.Value) {
 	res := &ctx.Response
+	if res.BodyStream() == nil && len(res.Body()) == 0 {
+		res.Header.SetNoDefaultContentType(true)
+	}
 	var head strings.Builder
 	for key, value := range res.Header.All() {
 		switch string(key) {

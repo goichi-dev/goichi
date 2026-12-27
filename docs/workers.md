@@ -53,6 +53,9 @@ compatibility_date = "2026-09-01"
   client are not believed.
 - A body may have 4 MB. Set `workers.Config.MaxRequestBodySize` for another limit; a Worker has 128 MB of
   memory for all requests it runs at the same time.
+- JSON may nest 1,000 deep, and `Bind` answers 400 to more: the stack of a Worker is small. A program that runs out of
+  it, or that a panic in a goroutine ends, answers 500 and takes no other request with it. The reason is in the log.
+- A header sent twice arrives as one, its values joined by a comma, where a server reads the first.
 - WebSocket, gRPC, MQTT and everything else that listens on a port or takes over a connection does
   not work. Streams and server-sent events do.
 - Variables, secrets and bindings come from `workers.Env`.
