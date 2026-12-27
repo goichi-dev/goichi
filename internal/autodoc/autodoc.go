@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/json"
 )
 
 const (

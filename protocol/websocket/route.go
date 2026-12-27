@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/fasthttp/websocket"
-	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/detached"
+	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 )
