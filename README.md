@@ -38,6 +38,7 @@ whichever protocol the caller speaks.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
 - **Reverse proxy, HTTP and TCP** — forward routes to upstream services, and proxy raw byte streams (Postgres, MySQL, Redis) with load balancing, health checks and stream inspection hooks.
 - **Built-in API docs** — generate OpenAPI documentation from your routes.
+- **Cloudflare Workers** — the routes of a REST app also run as a Worker, compiled to WebAssembly; starting one takes more CPU than the free plan allows, see [docs/workers.md](docs/workers.md).
 
 ## Install
 
