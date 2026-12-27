@@ -14,7 +14,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 ### Changed
 
 - A Worker keeps the finished programs of requests that overlapped for the next ones as long as they hold 64 MB
-  together, about eight programs, where it kept two. Fewer requests of a burst pay for the start of a program.
+  together, about eight programs, where it kept two. Cloudflare spreads a burst over several instances of a Worker, so much of it
+  still pays for the start of a program.
 - The `email` rule no longer uses `regexp`, which makes a Worker 120 KB smaller gzipped. It accepts the same addresses.
 
 ## [0.28.0] - 2026-12-27

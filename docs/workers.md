@@ -80,6 +80,21 @@ A smaller program also starts faster. Go 1.27 can leave out the second version o
 240 KB off the gzipped size: `GOEXPERIMENT=nojsonv2 GOOS=js GOARCH=wasm go build ...`. It is a switch for the time of
 the change, and a later Go may drop it.
 
+### What fits in 3 MB
+
+Libraries take the room, not routes or data. Measured in December 2026 on a small API with goichi-orm and D1, built
+with `nojsonv2`, which starts at 2.64 MB:
+
+| Added | Gzipped |
+|---|---|
+| a table with five routes: search, read, add, change, delete | 16 KB |
+| calls to another API with `cloudflare/fetch` of workers-go | 15 KB |
+| `html/template` | 0.23 MB |
+| calls to another API with `net/http` | 1.04 MB, over the limit |
+
+That is room for about 20 such tables. It suits a small tool or an API few people use at once; for many users at the
+same moment, or an app that needs larger libraries, take the paid plan (10 MB) or a server.
+
 ## A database: Cloudflare D1
 
 [goichi-orm](https://github.com/goichi-dev/goichi-orm) reads and writes D1 through the driver of
