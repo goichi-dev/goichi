@@ -68,8 +68,9 @@ compatibility_date = "2026-09-01"
 ## CPU time and size
 
 Starting a program takes far more CPU than an answer. Measured on Cloudflare in December 2026 with a small JSON
-API, when each request still started one: 14 to 42 ms, 23 in the middle. The first request and those that overlap
-still pay that. The free plan allows 10 ms per request, so an app that may not fail needs the paid plan or a server.
+API: 12 to 42 ms for a request that starts a program, 1 to 3 ms for one that a finished program answers. The first
+request in a data center and those that overlap start one, and Cloudflare decides how long a program is kept. The free
+plan allows 10 ms per request, so an app that may not fail needs the paid plan or a server.
 Read `cpuTime` in `wrangler tail --format json` for yours; `wrangler dev` does not show it.
 
 A REST app is about 2.6 MB gzipped, and the free plan takes 3 MB. Measure with
