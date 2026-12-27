@@ -45,7 +45,8 @@
 //
 // [middleware.Recover] and [middleware.SecurityHeaders] are installed by default:
 // fasthttp does not recover panics on its own, and an escaping panic would take
-// down the process rather than the request.
+// down the process rather than the request. ServerConfig.DisableSecurityHeaders
+// leaves the second one out.
 //
 // # Authentication
 //

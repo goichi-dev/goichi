@@ -287,7 +287,18 @@ also covers the WebSocket, GraphQL and MCP HTTP servers, on ports of their own t
 gRPC takes interceptors instead, and the app warns at start of each protocol that runs
 none of this middleware.
 
-`Recover` and `SecurityHeaders` are installed for you. The package
+`Recover` and `SecurityHeaders` are installed for you. When a proxy adds the security
+headers, or only other programs call the API, leave them out and keep them where a
+browser opens a page:
+
+```go
+app := goichi.New(goichi.Config{
+	Server: goichi.ServerConfig{DisableSecurityHeaders: true},
+})
+pages := app.Group("/admin", middleware.SecurityHeaders())
+```
+
+The package
 [`middleware`](https://pkg.go.dev/github.com/goichi-dev/goichi/middleware) also
 has `Logger`, `RateLimit`, `Cache`, `Compress`, `CORS`, `CSRF`, `ETag`,
 `Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth`, `JWT`, `RateLimiter`,
