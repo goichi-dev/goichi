@@ -77,6 +77,9 @@ func Serve(r *goichi.Router, configs ...Config) {
 		config.MaxRequestBodySize = defaultMaxBody
 	}
 	r.Build()
+	if host.Get("warming").Truthy() {
+		r = warmRouter()
+	}
 	handle := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		method, target, name, scheme, ip, head := args[0].String(), args[1].String(), args[2].String(), args[3].String(), args[4].String(), args[5].String()
 		var body []byte
@@ -90,6 +93,24 @@ func Serve(r *goichi.Router, configs ...Config) {
 	})
 	host.Call("ready", handle, config.MaxRequestBodySize)
 	select {}
+}
+
+// warmRouter answers the request worker.mjs makes before the first real one. The
+// routes of the app are not called.
+func warmRouter() *goichi.Router {
+	r := NewRouter()
+	r.POST("/", func(c goichi.Context) error {
+		var in struct {
+			Name  string `json:"name" validate:"required,max=20"`
+			Count int    `json:"count" validate:"min=1"`
+		}
+		if err := c.Bind(&in); err != nil {
+			return err
+		}
+		return c.JSON(goichi.Map{"name": in.Name, "count": in.Count})
+	})
+	r.Build()
+	return r
 }
 
 func serve(r *goichi.Router, method, target, name, scheme, ip, head string, body []byte, answer js.Value) {

@@ -1,4 +1,5 @@
 import "./wasm_exec.js";
+import * as runtime from "cloudflare:workers";
 import module from "./app.wasm";
 
 const noBody = new Set([101, 204, 205, 304]);
@@ -6,10 +7,11 @@ const noBody = new Set([101, 204, 205, 304]);
 // Every request gets a Go program of its own. Timers and streams belong to the
 // request that made them: with one program for all, a client that leaves takes
 // the timers other requests wait on with it.
-function start(env) {
+function start(env, warming = false) {
   const app = {};
-  globalThis.goichi = { env, ready: (handle, maxBody) => Object.assign(app, { handle, maxBody }) };
+  globalThis.goichi = { env, warming, ready: (handle, maxBody) => Object.assign(app, { handle, maxBody }) };
   const go = new Go();
+  if (warming) outsideRequest(go);
   // What the engine throws, such as a stack overflow, comes out of here and not
   // out of run. The program cannot go on after it.
   const resume = go._resume;
@@ -29,6 +31,31 @@ function start(env) {
   });
   if (!app.handle) throw new Error("goichi: main has to reach workers.Serve without waiting");
   return app;
+}
+
+// Outside a request a Worker has no clock, no timers and no random numbers. The
+// program that runs there answers nobody and is thrown away.
+function outsideRequest(go) {
+  const runtime = go.importObject.gojs;
+  let now = 1n;
+  runtime["runtime.nanotime1"] = (sp) => go.mem.setBigInt64((sp >>> 0) + 8, (now += 1000n), true);
+  runtime["runtime.getRandomData"] = () => {};
+  runtime["runtime.scheduleTimeoutEvent"] = () => {};
+  runtime["runtime.clearTimeoutEvent"] = () => {};
+}
+
+// The engine compiles a function when it is first called, which costs the first
+// request of a Worker ten times the CPU of the next. This does it while the
+// Worker starts.
+function warm() {
+  try {
+    const app = start(runtime.env ?? {}, true);
+    const body = new TextEncoder().encode('{"name":"goichi","count":1}');
+    const head = "accept:*/*\ncontent-type:application/json\n";
+    app.handle("POST", "/", "localhost", "https", "", head, body, () => {});
+  } catch (error) {
+    console.warn("goichi: the first request will be slow:", error);
+  }
 }
 
 function tooLarge() {
@@ -85,6 +112,8 @@ function respond(app, method, status, head, body, next, stop) {
   }
   return new Response(noBody.has(status) || method === "HEAD" ? null : body, { status, headers });
 }
+
+warm();
 
 export default {
   async fetch(request, env) {
