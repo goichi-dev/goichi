@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/valyala/fasthttp"
 	"mime/multipart"
 	"reflect"

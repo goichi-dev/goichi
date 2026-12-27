@@ -18,9 +18,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/goichi-dev/goichi/core"
 	"github.com/goichi-dev/goichi/internal/autodoc"
+	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/goichi-dev/goichi/middleware"

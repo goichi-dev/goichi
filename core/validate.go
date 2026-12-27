@@ -31,9 +31,11 @@ const (
 )
 
 var (
-	emailRegex = regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
-	plans      sync.Map
-	sizeRules  = map[string]ruleKind{"min": ruleMin, "max": ruleMax, "len": ruleLen,
+	emailRegex = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-zA-Z0-9.!#$%&'*+/=?^_` + "`" + `{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$`)
+	})
+	plans     sync.Map
+	sizeRules = map[string]ruleKind{"min": ruleMin, "max": ruleMax, "len": ruleLen,
 		"gt": ruleGT, "gte": ruleGTE, "lt": ruleLT, "lte": ruleLTE}
 	compareOps = map[ruleKind]string{ruleGT: ">", ruleGTE: ">=", ruleLT: "<", ruleLTE: "<="}
 )
@@ -436,7 +438,7 @@ func isEmail(s string) bool {
 	if len(s) > 254 {
 		return false
 	}
-	return emailRegex.MatchString(s)
+	return emailRegex().MatchString(s)
 }
 
 func isHTTPURL(s string) bool {

@@ -53,6 +53,9 @@ jobs:
       - name: vet
         run: go vet ./...
 
+      - name: Cloudflare Workers build
+        run: GOOS=js GOARCH=wasm go vet . ./core ./middleware ./workers
+
       - name: otel module
         working-directory: otel
         run: |

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/goichi-dev/goichi/internal/private"
 	"github.com/goichi-dev/goichi/internal/reqctx"
 	"github.com/goichi-dev/goichi/utils"

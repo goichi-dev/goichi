@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/json"
 
 	"github.com/goichi-dev/goichi/core"
 )
