@@ -27,8 +27,8 @@ Go version that compiles it:
 ```sh
 mkdir -p build
 GOOS=js GOARCH=wasm go build -trimpath -ldflags "-s -w" -o build/app.wasm .
-cp "$(go list -m -f '{{.Dir}}' github.com/goichi-dev/goichi)/workers/worker.mjs" build/
-cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" build/
+cp -f "$(go list -m -f '{{.Dir}}' github.com/goichi-dev/goichi)/workers/worker.mjs" build/
+cp -f "$(go env GOROOT)/lib/wasm/wasm_exec.js" build/
 npx wrangler dev
 ```
 
