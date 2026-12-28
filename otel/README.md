@@ -42,6 +42,8 @@ The request span is in `Context.Context()`, so handlers add child spans with
   one, and recorded with the status the client gets; 5xx marks the span as failed.
 - `PublicEndpoint: true` starts a new trace per request and only links the
   caller's, for servers that face untrusted clients.
+- With `PublicEndpoint`, give `ProxyRequest` the same `Config`: it then keeps the client's
+  `traceparent`, `tracestate` and `baggage` from the upstream.
 - `Filter` skips requests, such as health checks.
 - With nothing sampled the middleware costs well under a microsecond a request;
   attributes are built only for spans that are recorded.

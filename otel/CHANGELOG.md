@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **`ProxyRequest` let trace headers of the client through to the upstream.** It
+  replaced `traceparent` but left the client's `tracestate` when the trace had
+  none of its own, and `baggage`, also with `PublicEndpoint`, whose clients must
+  not reach the traces behind it. Headers of the propagator are now replaced as a
+  whole, and with `PublicEndpoint` the client's never go upstream. Give
+  `ProxyRequest` the same `Config` as `Middleware`.
+
 ## [0.3.0] - 2026-12-21
 
 Requires goichi v0.23.0 or later.
