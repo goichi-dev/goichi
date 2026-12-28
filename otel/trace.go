@@ -140,12 +140,29 @@ func Middleware(cfg ...Config) core.Middleware {
 
 // ProxyRequest passes the trace context of a request on to the upstream it is
 // proxied to. Use it as proxy.Config.ModifyRequest, or call it from yours.
+//
+// Trace headers of the client are replaced. With PublicEndpoint its
+// traceparent, tracestate and baggage never reach the upstream, not even for a
+// request that Filter leaves out.
 func ProxyRequest(cfg ...Config) func(c *core.Context, req *fasthttp.Request) {
 	t := newTracer(cfg)
 	return func(c *core.Context, req *fasthttp.Request) {
-		t.Propagators.Inject(c.Context(), headerCarrier{&req.Header})
+		ctx := c.Context()
+		if t.cfg.PublicEndpoint {
+			for _, name := range traceHeaders {
+				req.Header.Del(name)
+			}
+		}
+		if trace.SpanContextFromContext(ctx).IsValid() {
+			for _, name := range t.Propagators.Fields() {
+				req.Header.Del(name)
+			}
+		}
+		t.Propagators.Inject(ctx, headerCarrier{&req.Header})
 	}
 }
+
+var traceHeaders = [...]string{"traceparent", "tracestate", "baggage"}
 
 var knownMethods = map[string]string{
 	"GET": "GET", "HEAD": "HEAD", "POST": "POST", "PUT": "PUT", "PATCH": "PATCH",
