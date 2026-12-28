@@ -20,10 +20,12 @@ type ProxyTrust struct {
 	header    []byte
 	headerStr string
 	xff       bool
+	unix      bool
 }
 
 // NewProxyTrust trusts the proxies listed in proxies, each an IP address or a
-// CIDR range such as "10.0.0.0/8". header is the request header in which those
+// CIDR range such as "10.0.0.0/8", or "unix" for whoever connects to a Unix socket,
+// which has no address. header is the request header in which those
 // proxies pass on the client address; empty means X-Forwarded-For. With
 // X-Forwarded-For the list is read from the right, skipping trusted proxies,
 // and the first address that is not one of them is the client. Any other
@@ -45,6 +47,10 @@ func NewProxyTrust(proxies []string, header string) (*ProxyTrust, error) {
 	}
 	for _, p := range proxies {
 		p = strings.TrimSpace(p)
+		if p == "unix" {
+			t.unix = true
+			continue
+		}
 		if strings.Contains(p, "/") {
 			prefix, err := netip.ParsePrefix(p)
 			if err != nil {
@@ -82,7 +88,7 @@ func (t *ProxyTrust) trusted(addr netip.Addr) bool {
 // the connection's address, which a client cannot forge.
 func ClientIP(ctx *fasthttp.RequestCtx, t *ProxyTrust) netip.Addr {
 	peer := peerAddr(ctx.RemoteAddr())
-	if !t.trusted(peer) {
+	if !t.trustsPeer(ctx.RemoteAddr()) {
 		return peer
 	}
 	if !t.xff {
@@ -128,7 +134,14 @@ func (c *Context) ClientIP() netip.Addr {
 // as X-Forwarded-Proto be believed, and only as far as that proxy replaces what
 // the client sent.
 func (c *Context) FromTrustedProxy() bool {
-	return c.Proxies.trusted(peerAddr(c.RequestCtx.RemoteAddr()))
+	return c.Proxies.trustsPeer(c.RequestCtx.RemoteAddr())
+}
+
+func (t *ProxyTrust) trustsPeer(addr net.Addr) bool {
+	if _, ok := addr.(*net.UnixAddr); ok {
+		return t != nil && t.unix
+	}
+	return t.trusted(peerAddr(addr))
 }
 
 func peerAddr(addr net.Addr) netip.Addr {

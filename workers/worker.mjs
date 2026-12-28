@@ -17,7 +17,7 @@ let idleMemory = 0;
 // request that made them: with one program for all, a client that leaves takes
 // the timers other requests wait on with it.
 function start(env, warming = false) {
-  const app = { over: false, end: () => {}, worked: () => {} };
+  const app = { over: false, holds: 0, end: () => {}, worked: () => {} };
   globalThis.goichi = { env, warming, ready: (functions) => Object.assign(app, functions), ...services(app, env) };
   const go = new Go();
   if (warming) outsideRequest(go);
@@ -61,7 +61,8 @@ function services(app, env) {
     later() {
       if (!app.ctx) throw new Error("no request is being answered");
       const worked = new Promise((resolve) => (app.worked = resolve));
-      app.ctx.waitUntil(worked.then(() => release(app)));
+      app.holds++;
+      app.ctx.waitUntil(worked.then(() => drop(app)));
     },
     worked: () => app.worked(),
     async limit(name, key) {
@@ -113,11 +114,24 @@ function headersOf(head) {
   return headers;
 }
 
+// An event holds its program, and so does the work it left for later. The program is free
+// for another event when the last hold is gone, which happens once: released twice it
+// would answer two requests at a time and mix them up.
+function drop(app) {
+  if (--app.holds === 0) release(app);
+}
+
 // finish lets a program do what it was asked to do later, once the answer has gone to
-// the runtime, and gives it no other request before.
+// the runtime.
 function finish(app) {
-  if (!app.over && app.waits()) setTimeout(() => app.work(), 0);
-  else release(app);
+  if (!app.over && app.waits()) {
+    app.holds++;
+    setTimeout(() => {
+      app.work();
+      drop(app);
+    }, 0);
+  }
+  drop(app);
 }
 
 // release keeps a program for the next request, if it is done with this one: no
@@ -137,10 +151,13 @@ function release(app) {
   idle.push(app);
 }
 
-function waiting() {
+// take returns a program for one event, which holds it.
+function take(env) {
   const app = idle.pop();
   if (app) idleMemory -= app.memory;
-  return app;
+  const taken = app ?? start(env);
+  taken.holds++;
+  return taken;
 }
 
 // Outside a request a Worker has no clock, no timers and no random numbers. The
@@ -229,10 +246,10 @@ warm();
 
 export default {
   async fetch(request, env, ctx) {
-    const app = waiting() ?? start(env);
+    const app = take(env);
     const body = await read(request, app.maxBody);
     if (body === undefined) {
-      release(app);
+      drop(app);
       return tooLarge();
     }
     const url = new URL(request.url);
@@ -250,7 +267,7 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    const app = waiting() ?? start(env);
+    const app = take(env);
     app.ctx = ctx;
     try {
       await new Promise((resolve, reject) => {
@@ -258,7 +275,7 @@ export default {
         app.scheduled(event.cron, event.scheduledTime, (failed) => (failed ? reject(new Error(failed)) : resolve()));
       });
     } finally {
-      release(app);
+      finish(app);
     }
   },
 };

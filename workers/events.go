@@ -30,7 +30,8 @@ type task struct {
 
 // WaitUntil runs work once the answer of c has gone out, so that the client does not
 // wait for it. Work runs in the order it was given, and a panic in it is logged. When
-// the answer is a stream, work starts while it is still being sent.
+// the answer is a stream, work starts while it is still being sent. In Config.Scheduled
+// c is nil, and work runs after the function has returned.
 //
 // Copy what work needs out of c first: c is empty by the time work runs, and its
 // Context has ended, so calls in it take context.Background(). Cloudflare gives it 30
@@ -38,7 +39,7 @@ type task struct {
 // belongs in a queue or a database.
 func WaitUntil(c goichi.Context, work func()) {
 	name := "the answer"
-	if c.RequestCtx != nil {
+	if c != nil && c.RequestCtx != nil {
 		name = c.Method() + " " + c.Path()
 	}
 	tasks.queue = append(tasks.queue, task{name: name, work: work})
@@ -53,6 +54,9 @@ func WaitUntil(c goichi.Context, work func()) {
 }
 
 func (t *afterwards) run() {
+	if t.running {
+		return
+	}
 	t.running = true
 	for len(t.queue) > 0 {
 		next := t.queue[0]
@@ -77,6 +81,8 @@ func guarded(work func()) (err error) {
 
 func schedule(run func(string, time.Time) error, args []js.Value) {
 	cron, at, done := args[0].String(), time.UnixMilli(int64(args[1].Float())), args[2]
+	tasks = afterwards{}
+	defer func() { tasks.over = len(tasks.queue) == 0 }()
 	var err error
 	if run == nil {
 		err = errors.New("Config.Scheduled is not set")
@@ -106,8 +112,10 @@ func await(promise js.Value) (js.Value, error) {
 	defer then.Release()
 	catch := js.FuncOf(func(_ js.Value, args []js.Value) any {
 		failed = errors.New("unknown error")
-		if m := args[0].Get("message"); m.Type() == js.TypeString {
-			failed = errors.New(m.String())
+		if t := args[0].Type(); t == js.TypeObject || t == js.TypeFunction {
+			if m := args[0].Get("message"); m.Type() == js.TypeString {
+				failed = errors.New(m.String())
+			}
 		}
 		close(done)
 		return nil

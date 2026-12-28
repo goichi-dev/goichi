@@ -406,7 +406,11 @@ func number(v reflect.Value) (float64, bool) {
 		return float64(v.Int()), true
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		return float64(v.Uint()), true
-	case reflect.Float32, reflect.Float64:
+	case reflect.Float32:
+		// The digits as they are written: float64(float32(0.1)) is above 0.1.
+		n, err := strconv.ParseFloat(strconv.FormatFloat(v.Float(), 'g', -1, 32), 64)
+		return n, err == nil
+	case reflect.Float64:
 		return v.Float(), true
 	}
 	return 0, false

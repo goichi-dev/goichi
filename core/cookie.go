@@ -60,9 +60,10 @@ type Cookie struct {
 // X-Forwarded-Proto: https.
 //
 // The header is sent by the client unless a proxy in front of the app replaces
-// it, so a client can claim HTTPS over plain HTTP. goichi uses IsHTTPS only to
-// add protection (Secure cookies, Strict-Transport-Security), which a false
-// claim cannot weaken. Do not use it to allow anything, such as accepting a
+// it, so a client can claim HTTPS over plain HTTP. goichi uses IsHTTPS to add
+// protection (Secure cookies, Strict-Transport-Security), which a false claim
+// cannot weaken, and in middleware.HTTPSRedirect, which a false claim gets past.
+// Do not use it to allow anything, such as accepting a
 // login only over HTTPS, unless every request reaches the app through a proxy
 // that sets X-Forwarded-Proto itself.
 func IsHTTPS(ctx *fasthttp.RequestCtx) bool {

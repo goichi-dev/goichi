@@ -106,7 +106,7 @@ func Serve(r *goichi.Router, configs ...Config) {
 		"handle":    handle,
 		"clean":     clean,
 		"maxBody":   config.MaxRequestBodySize,
-		"waits":     js.FuncOf(func(js.Value, []js.Value) any { return len(tasks.queue) > 0 }),
+		"waits":     js.FuncOf(func(js.Value, []js.Value) any { return len(tasks.queue) > 0 && !tasks.running }),
 		"work":      js.FuncOf(func(js.Value, []js.Value) any { go tasks.run(); return nil }),
 		"scheduled": js.FuncOf(func(_ js.Value, args []js.Value) any { settled(); go schedule(config.Scheduled, args); return nil }),
 	})

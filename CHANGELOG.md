@@ -15,7 +15,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - `Route.ResponseAt` documents the answer of one more status, and `Route.Description` a longer text, both in the API
   reference that is generated.
-- `App.Serve` serves on a listener that is open already, such as a Unix socket.
+- `App.Serve` serves on a listener that is open already, such as a Unix socket. `"unix"` in `TrustedProxies` believes the
+  proxy that connects to that socket.
 - `middleware.HTTPSRedirect` sends requests over plain HTTP to the same address over HTTPS.
 - `RateLimitConfig.Burst` refills the budget of a client evenly instead of all at once, and `MaxKeys` sets how many clients
   are remembered.
@@ -30,12 +31,18 @@ Package `workers`, all in [docs/workers.md](docs/workers.md):
 - `Client` calls other servers with the rules of `httpclient`, which does not work in a Worker.
 - `PBKDF2` and `VerifyPBKDF2` hash passwords in the runtime.
 
+### Changed
+
+- `Bind` refuses `NaN` and infinity in a form field, query parameter or header with `400`, as JSON has neither.
+
 ### Fixed
 
+- The rules `min` and `max` compare a `float32` by its digits: `max=0.1` refused `0.1`.
 - `RateLimit` with a `Window` of about 292 years, such as `math.MaxInt64` for "never", limited nothing.
 - A route of the app's own for `GET /favicon.ico` is used; goichi's icon took its place. Behind
   `Config.JWT` it needs `NoAuth`, as browsers ask for it without a token.
-- A tag with a `"` or a summary with a control character made the generated API reference invalid JSON.
+- A control character or an emoji of some kinds in a tag, title, description, name or example made the generated API reference invalid
+  JSON, and so did an infinite number in an example. A `ResponseModel` that holds itself ended the program.
 
 ## [0.28.1] - 2026-12-28
 

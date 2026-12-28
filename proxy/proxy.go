@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"log"
+	"net"
 	"net/url"
 	"strings"
 	"sync"
@@ -530,25 +531,37 @@ func cutPrefix(path, prefix string, fold bool) (string, bool) {
 // from one of ServerConfig.TrustedProxies, which also has X-Forwarded-For
 // appended to rather than replaced. X-Forwarded-Proto reflects the scheme the
 // client actually used, X-Forwarded-Host is the Host this proxy received and
-// X-Real-IP is Context.ClientIP.
+// X-Real-IP is Context.ClientIP. A Unix socket has no address to add.
 func (p *Proxy) setForwardHeaders(c *core.Context, req *fasthttp.Request) {
 	ctx := c.RequestCtx
-	ip := ctx.RemoteIP().String()
+	ip := ""
+	if _, unix := ctx.RemoteAddr().(*net.UnixAddr); !unix {
+		ip = ctx.RemoteIP().String()
+	}
 	trusted := c.FromTrustedProxy()
 
 	chain := ip
 	if prior := ctx.Request.Header.PeekAll("X-Forwarded-For"); trusted && len(prior) > 0 {
-		chain = string(bytes.Join(prior, []byte(", "))) + ", " + ip
+		chain = string(bytes.Join(prior, []byte(", ")))
+		if ip != "" {
+			chain += ", " + ip
+		}
 	}
 	dropClientHeaders(&req.Header, trusted)
-	req.Header.Set("X-Forwarded-For", chain)
+	req.Header.Del("X-Forwarded-For")
+	if chain != "" {
+		req.Header.Set("X-Forwarded-For", chain)
+	}
 	req.Header.Set("X-Forwarded-Host", string(ctx.Host()))
 
 	realIP := ip
 	if addr := c.ClientIP(); addr.IsValid() {
 		realIP = addr.String()
 	}
-	req.Header.Set("X-Real-IP", realIP)
+	req.Header.Del("X-Real-IP")
+	if realIP != "" {
+		req.Header.Set("X-Real-IP", realIP)
+	}
 
 	if len(req.Header.Peek("X-Forwarded-Proto")) == 0 {
 		scheme := "http"
