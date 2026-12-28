@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-28
+
+Requires goichi v0.23.0 or later.
+
 ### Security
 
 - **`ProxyRequest` let trace headers of the client through to the upstream.** It
@@ -14,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   not reach the traces behind it. Headers of the propagator are now replaced as a
   whole, and with `PublicEndpoint` the client's never go upstream. Give
   `ProxyRequest` the same `Config` as `Middleware`.
+  Affected: v0.1.0 to v0.3.0. Without the update, delete the three headers in your own `ModifyRequest` before
+  it calls `ProxyRequest`.
 
 ## [0.3.0] - 2026-12-21
 
