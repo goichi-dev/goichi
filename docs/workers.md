@@ -2,6 +2,11 @@
 
 The package `workers` serves a `Router` as a Worker, compiled to WebAssembly by the Go toolchain.
 
+**Starting a new Worker? Look at [goichi-rs](https://github.com/goichi-dev/goichi-rs/blob/master/docs/workers.md) first.** Starting a Go program takes more
+CPU than the 10 ms the free plan allows for a request. In Rust a small JSON API with two queries to D1 took 2 ms for the median
+request and 7 ms at most, in 24 requests on Cloudflare. It is experimental (`0.0.x`) and has the same routes, middleware and
+Worker functions. Use this package when the code is in Go already, on the paid plan or where a request lost now and then does no harm.
+
 ```go
 //go:build js && wasm
 
