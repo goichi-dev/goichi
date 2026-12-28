@@ -12,7 +12,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 - `Route.ResponseAt` documents the answer of one more status, and `Route.Description` a longer text, both in the API
   reference that is generated.
-- `Compress` takes a `CompressConfig` with `MinSize` and `Level`.
+- `Compress` takes a `CompressConfig` with `MinSize` and `Level`. Code that hands `middleware.Compress` itself to a
+  `func() goichi.Middleware` needs `func() goichi.Middleware { return middleware.Compress() }` now.
 
 ### Fixed
 
