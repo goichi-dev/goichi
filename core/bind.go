@@ -138,12 +138,7 @@ func (c *Context) Bind(v any) error {
 		if vp == nil {
 			return nil
 		}
-		var errs []string
-		vp.check(rv, "", &errs)
-		if len(errs) > 0 {
-			return &ValidationError{Fields: errs}
-		}
-		return nil
+		return vp.validate(rv)
 	}
 	err := c.Validator(v)
 	if err == nil {

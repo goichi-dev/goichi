@@ -29,6 +29,11 @@ const (
 	ruleOneOf
 )
 
+const (
+	maxFailures  = 100
+	moreFailures = "and more"
+)
+
 var (
 	plans     sync.Map
 	sizeRules = map[string]ruleKind{"min": ruleMin, "max": ruleMax, "len": ruleLen,
@@ -87,6 +92,9 @@ func (e *ValidationError) Error() string {
 // empty string, so pair them with required. A pointer field that is nil passes
 // every rule but required.
 //
+// After 100 failures the check stops and the list ends with "and more", so the
+// answer to a long list of bad items stays small.
+//
 // The tags of a type are parsed once. An unknown rule or a malformed argument
 // panics on the first use of the type, so a typo cannot silently disable a
 // check.
@@ -105,12 +113,19 @@ func Validate(v any) error {
 	if p == nil {
 		return nil
 	}
+	return p.validate(rv)
+}
+
+func (p *typePlan) validate(rv reflect.Value) error {
 	var errs []string
 	p.check(rv, "", &errs)
-	if len(errs) > 0 {
-		return &ValidationError{Fields: errs}
+	if len(errs) == 0 {
+		return nil
 	}
-	return nil
+	if len(errs) > maxFailures {
+		errs = append(errs[:maxFailures], moreFailures)
+	}
+	return &ValidationError{Fields: errs}
 }
 
 func planFor(t reflect.Type) *typePlan {
@@ -227,6 +242,9 @@ func parseRules(t reflect.Type, f reflect.StructField, tag string) []rule {
 
 func (p *typePlan) check(rv reflect.Value, prefix string, errs *[]string) {
 	for i := range p.fields {
+		if len(*errs) > maxFailures {
+			return
+		}
 		fp := &p.fields[i]
 		fv := rv.Field(fp.index)
 		if fp.embedded {
@@ -253,7 +271,7 @@ func (p *typePlan) check(rv reflect.Value, prefix string, errs *[]string) {
 			fp.nested.check(fv, joinPath(prefix, fp.name), errs)
 		case fp.elem != nil:
 			base := joinPath(prefix, fp.name)
-			for j := 0; j < fv.Len(); j++ {
+			for j := 0; j < fv.Len() && len(*errs) <= maxFailures; j++ {
 				ev := fv.Index(j)
 				if ev.Kind() == reflect.Pointer {
 					if ev.IsNil() {
@@ -355,9 +373,9 @@ func checkSize(r rule, v reflect.Value, fail func(string, ...any)) {
 			return
 		}
 		switch {
-		case r.kind == ruleMin && n < r.n:
+		case r.kind == ruleMin && !(n >= r.n):
 			fail("must be >= %s", r.text)
-		case r.kind == ruleMax && n > r.n:
+		case r.kind == ruleMax && !(n <= r.n):
 			fail("must be <= %s", r.text)
 		case r.kind == ruleLen && n != r.n:
 			fail("must be %s", r.text)
