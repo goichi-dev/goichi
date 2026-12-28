@@ -65,7 +65,8 @@ type ServerConfig struct {
 	// (4096). Requests with larger headers get 431.
 	ReadBufferSize int
 
-	// TrustedProxies lists the reverse proxies, as IP addresses or CIDR ranges,
+	// TrustedProxies lists the reverse proxies, as IP addresses or CIDR ranges, or
+	// "unix" for the proxy that connects to a Unix socket given to App.Serve,
 	// whose ProxyHeader Context.ClientIP believes. Empty trusts nobody, and
 	// ClientIP is the connection's address. New panics on an entry that does
 	// not parse.
@@ -506,7 +507,9 @@ func (a *App) Listen(addr string) error {
 
 // Serve is Listen on a listener that is open already, such as a Unix socket, one
 // that systemd passes on, or a port the system chose for a test. It closes ln when it
-// returns. TLS is added as in Listen, so ln itself must not speak it.
+// returns, and closing ln stops the app as Stop does. Clients of a Unix socket have no
+// address: set ServerConfig.TrustedProxies to "unix" for Context.ClientIP to believe the
+// proxy in front, or they share one rate limit. TLS is added as in Listen, so ln itself must not speak it.
 func (a *App) Serve(ln net.Listener) error {
 	if err := a.prepare(); err != nil {
 		_ = ln.Close()

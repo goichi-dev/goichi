@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -73,8 +74,8 @@ func GenerateSchema(title string, description string, routes []*RouteInfo, secur
 			}
 
 			requestBlock = fmt.Sprintf(
-				`,"requestBody":{"required":true,"content":{%q:{"schema":%s,"example":%s}}}`,
-				contentType, schema, example)
+				`,"requestBody":{"required":true,"content":{%s:{"schema":%s,"example":%s}}}`,
+				jsonString(contentType), schema, example)
 
 			skipHeaders := map[string]bool{}
 			if security == SecurityBearer || security == SecurityBasic {
@@ -90,8 +91,8 @@ func GenerateSchema(title string, description string, routes []*RouteInfo, secur
 		pathParams := extractPathParams(r.Path)
 		for _, param := range pathParams {
 			pathParam := fmt.Sprintf(
-				`{"name":%q,"in":"path","required":true,"description":%q,"schema":{"type":"string"}}`,
-				param, param+" path parameter",
+				`{"name":%s,"in":"path","required":true,"description":%s,"schema":{"type":"string"}}`,
+				jsonString(param), jsonString(param+" path parameter"),
 			)
 			if parametersBlock == "" {
 				parametersBlock = pathParam
@@ -136,7 +137,7 @@ func GenerateSchema(title string, description string, routes []*RouteInfo, secur
 	for _, path := range order {
 		ops := grouped[path]
 		pathItems = append(pathItems,
-			fmt.Sprintf(`%q:{%s}`, path, strings.Join(ops, ",")))
+			fmt.Sprintf(`%s:{%s}`, jsonString(path), strings.Join(ops, ",")))
 	}
 
 	securitySchemes := buildSecuritySchemes(security)
@@ -148,14 +149,14 @@ func GenerateSchema(title string, description string, routes []*RouteInfo, secur
 
 	desc := ""
 	if description != "" {
-		desc = fmt.Sprintf(`,"description":%q`, description)
+		desc = `,"description":` + jsonString(description)
 	}
 
 	return fmt.Sprintf(`{
   "openapi":"3.0.0",
-  "info":{"title":%q%s,"version":"1.0.0"},
+  "info":{"title":%s%s,"version":"1.0.0"},
   "paths":{%s}%s
-}`, title, desc, strings.Join(pathItems, ","), components)
+}`, jsonString(title), desc, strings.Join(pathItems, ","), components)
 }
 
 func responses(r *RouteInfo) string {
@@ -282,8 +283,8 @@ func reflectHeaderParamsRecursive(t reflect.Type, skip map[string]bool, params *
 			}
 
 			*params = append(*params, fmt.Sprintf(
-				`{"name":%q,"in":"header","required":%v,"description":%q,"schema":{"type":"string"}}`,
-				headerName, required, desc,
+				`{"name":%s,"in":"header","required":%v,"description":%s,"schema":{"type":"string"}}`,
+				jsonString(headerName), required, jsonString(desc),
 			))
 		}
 
@@ -295,8 +296,8 @@ func reflectHeaderParamsRecursive(t reflect.Type, skip map[string]bool, params *
 			}
 
 			*params = append(*params, fmt.Sprintf(
-				`{"name":%q,"in":"query","required":%v,"description":%q,"schema":{"type":"string"}}`,
-				queryName, required, desc,
+				`{"name":%s,"in":"query","required":%v,"description":%s,"schema":{"type":"string"}}`,
+				jsonString(queryName), required, jsonString(desc),
 			))
 		}
 	}
@@ -333,15 +334,15 @@ func reflectModel(model any) (schema string, example string) {
 	}
 	t := reflect.TypeOf(model)
 	v := reflect.ValueOf(model)
-	return reflectField(t, v, "")
+	return reflectField(t, v, "", nil)
 }
 
-func reflectStruct(t reflect.Type, v reflect.Value) (schema string, example string) {
+func reflectStruct(t reflect.Type, v reflect.Value, inside []reflect.Type) (schema string, example string) {
 	var schemaProps []string
 	var exampleProps []string
 	var required []string
 
-	reflectStructRecursive(t, v, &schemaProps, &exampleProps, &required)
+	reflectStructRecursive(t, v, &schemaProps, &exampleProps, &required, append(inside, t))
 
 	req := ""
 	if len(required) > 0 {
@@ -354,13 +355,13 @@ func reflectStruct(t reflect.Type, v reflect.Value) (schema string, example stri
 	return
 }
 
-func reflectStructRecursive(t reflect.Type, v reflect.Value, schemaProps, exampleProps, required *[]string) {
+func reflectStructRecursive(t reflect.Type, v reflect.Value, schemaProps, exampleProps, required *[]string, inside []reflect.Type) {
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
 		fv := v.Field(i)
 
 		if field.Anonymous && field.Type.Kind() == reflect.Struct {
-			reflectStructRecursive(field.Type, fv, schemaProps, exampleProps, required)
+			reflectStructRecursive(field.Type, fv, schemaProps, exampleProps, required, inside)
 			continue
 		}
 
@@ -379,17 +380,19 @@ func reflectStructRecursive(t reflect.Type, v reflect.Value, schemaProps, exampl
 		}
 
 		if strings.Contains(field.Tag.Get("validate"), "required") {
-			*required = append(*required, fmt.Sprintf("%q", jsonName))
+			*required = append(*required, jsonString(jsonName))
 		}
 
 		desc := field.Tag.Get("desc")
-		fieldSchema, fieldExample := reflectField(field.Type, fv, desc)
-		*schemaProps = append(*schemaProps, fmt.Sprintf("%q:%s", jsonName, fieldSchema))
-		*exampleProps = append(*exampleProps, fmt.Sprintf("%q:%s", jsonName, fieldExample))
+		fieldSchema, fieldExample := reflectField(field.Type, fv, desc, inside)
+		*schemaProps = append(*schemaProps, jsonString(jsonName)+":"+fieldSchema)
+		*exampleProps = append(*exampleProps, jsonString(jsonName)+":"+fieldExample)
 	}
 }
 
-func reflectField(t reflect.Type, v reflect.Value, desc string) (schema, example string) {
+// reflectField describes a value of type t. A struct inside itself is an object without
+// its fields, or there would be no end.
+func reflectField(t reflect.Type, v reflect.Value, desc string, inside []reflect.Type) (schema, example string) {
 	if t.Kind() == reflect.Ptr {
 		t = t.Elem()
 		if v.IsValid() && !v.IsNil() {
@@ -401,7 +404,7 @@ func reflectField(t reflect.Type, v reflect.Value, desc string) (schema, example
 
 	descPart := ""
 	if desc != "" {
-		descPart = fmt.Sprintf(`,"description":%q`, desc)
+		descPart = `,"description":` + jsonString(desc)
 	}
 
 	switch t.Kind() {
@@ -413,7 +416,7 @@ func reflectField(t reflect.Type, v reflect.Value, desc string) (schema, example
 			val = exampleStringFor(strings.ToLower(t.Name()))
 		}
 		schema = fmt.Sprintf(`{"type":"string"%s}`, descPart)
-		example = fmt.Sprintf("%q", val)
+		example = jsonString(val)
 
 	case reflect.Bool:
 		val := false
@@ -433,7 +436,7 @@ func reflectField(t reflect.Type, v reflect.Value, desc string) (schema, example
 
 	case reflect.Float32, reflect.Float64:
 		val := float64(0)
-		if v.IsValid() {
+		if v.IsValid() && !math.IsNaN(v.Float()) && !math.IsInf(v.Float(), 0) {
 			val = v.Float()
 		}
 		schema = fmt.Sprintf(`{"type":"number"%s}`, descPart)
@@ -441,18 +444,21 @@ func reflectField(t reflect.Type, v reflect.Value, desc string) (schema, example
 
 	case reflect.Slice:
 		itemT := t.Elem()
-		itemSchema, itemExample := reflectField(itemT, reflect.New(itemT).Elem(), "")
+		itemSchema, itemExample := reflectField(itemT, reflect.New(itemT).Elem(), "", inside)
 		schema = fmt.Sprintf(`{"type":"array","items":%s%s}`, itemSchema, descPart)
 		example = fmt.Sprintf(`[%s]`, itemExample)
 
 	case reflect.Struct:
-		s, e := reflectStruct(t, v)
+		if slices.Contains(inside, t) {
+			return `{"type":"object"}`, `{}`
+		}
+		s, e := reflectStruct(t, v, inside)
 		schema = s
 		example = e
 
 	case reflect.Map:
 		itemT := t.Elem()
-		itemSchema, itemExample := reflectField(itemT, reflect.New(itemT).Elem(), "")
+		itemSchema, itemExample := reflectField(itemT, reflect.New(itemT).Elem(), "", inside)
 		schema = fmt.Sprintf(`{"type":"object","additionalProperties":%s%s}`, itemSchema, descPart)
 		if v.IsValid() && v.Kind() == reflect.Map && v.Len() > 0 {
 			var parts []string
@@ -461,8 +467,8 @@ func reflectField(t reflect.Type, v reflect.Value, desc string) (schema, example
 				k := iter.Key()
 				mv := iter.Value()
 				if k.Kind() == reflect.String {
-					_, valExample := reflectField(mv.Type(), mv, "")
-					parts = append(parts, fmt.Sprintf("%q:%s", k.String(), valExample))
+					_, valExample := reflectField(mv.Type(), mv, "", inside)
+					parts = append(parts, jsonString(k.String())+":"+valExample)
 				}
 			}
 			example = fmt.Sprintf("{%s}", strings.Join(parts, ","))

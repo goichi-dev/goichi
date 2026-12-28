@@ -2,6 +2,7 @@ package goichi
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net"
 	"os"
@@ -158,7 +159,13 @@ func (a *App) awaitStop(failed <-chan error, timeout time.Duration) (context.Con
 	select {
 	case err := <-failed:
 		signal.Stop(sigChan)
-		return nil, nil, err
+		if err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, cmux.ErrListenerClosed) {
+			return nil, nil, err
+		}
+		log.Print("🛑 The listener was closed")
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		a.life.request(ctx)
+		return ctx, cancel, nil
 	case <-a.life.stop:
 		signal.Stop(sigChan)
 		return a.life.ctx, func() {}, nil
@@ -236,6 +243,9 @@ func (a *App) drain(ctx context.Context, server *fasthttp.Server, root net.Liste
 
 	a.life.requests.Close()
 	err := server.ShutdownWithContext(ctx)
+	if errors.Is(err, net.ErrClosed) {
+		err = nil
+	}
 	a.life.requests.Expire()
 	_ = root.Close()
 

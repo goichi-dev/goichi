@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/valyala/fasthttp"
+	"math"
 	"mime/multipart"
 	"reflect"
 	"strconv"
@@ -471,7 +472,7 @@ func setField(fv reflect.Value, raw string) error {
 
 	case reflect.Float32, reflect.Float64:
 		n, err := strconv.ParseFloat(raw, fv.Type().Bits())
-		if err != nil {
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 			return fmt.Errorf("expected number, got %q", raw)
 		}
 		fv.SetFloat(n)

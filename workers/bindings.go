@@ -116,6 +116,7 @@ func Assets(c goichi.Context, binding string) error {
 		return missing("assets", binding)
 	}
 	c.Status(res.Get("status").Int())
+	c.RequestCtx.Response.Header.SetNoDefaultContentType(true)
 	for line := range strings.Lines(res.Get("head").String()) {
 		key, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), ":")
 		c.RequestCtx.Response.Header.Set(key, value)

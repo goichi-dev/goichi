@@ -15,7 +15,10 @@ import (
 //
 //	plain := goichi.New()
 //	plain.Use(middleware.HTTPSRedirect(443))
-//	go plain.Listen(":80")
+//	go func() { log.Fatal(plain.Listen(":80")) }()
+//
+// It sends people who typed an address to HTTPS and does not enforce it: on the plain
+// port a client gets past it by claiming X-Forwarded-Proto: https, so serve nothing else there.
 //
 // A missing or malformed Host header gets 400. The target is the host the client
 // asked for, so put AllowedHosts first when a cache or a proxy could store the answer.
@@ -39,10 +42,14 @@ func HTTPSRedirect(port int) core.Middleware {
 			if port != 443 {
 				host += ":" + strconv.Itoa(port)
 			}
+			target := c.RequestCtx.Request.Header.RequestURI()
+			if len(target) == 0 || target[0] != '/' {
+				target = c.RequestCtx.URI().RequestURI()
+			}
 			resp := &c.RequestCtx.Response
 			resp.ResetBody()
 			resp.SetStatusCode(core.StatusPermanentRedirect)
-			resp.Header.Set("Location", "https://"+host+string(c.RequestCtx.URI().RequestURI()))
+			resp.Header.Set("Location", "https://"+host+string(target))
 			return nil
 		}
 	}
