@@ -1,5 +1,11 @@
 package goichi
 
+import (
+	"fmt"
+
+	"github.com/valyala/fasthttp"
+)
+
 type Route struct {
 	info *RouteInfo
 }
@@ -17,6 +23,14 @@ func (rs Routes) Summary(s string) Routes {
 	return rs
 }
 
+// Description is Route.Description for every route.
+func (rs Routes) Description(s string) Routes {
+	for _, r := range rs {
+		r.Description(s)
+	}
+	return rs
+}
+
 func (rs Routes) Tags(tags ...string) Routes {
 	for _, r := range rs {
 		r.Tags(tags...)
@@ -27,6 +41,14 @@ func (rs Routes) Tags(tags ...string) Routes {
 func (rs Routes) ResponseModel(model any) Routes {
 	for _, r := range rs {
 		r.ResponseModel(model)
+	}
+	return rs
+}
+
+// ResponseAt is Route.ResponseAt for every route.
+func (rs Routes) ResponseAt(status int, model any) Routes {
+	for _, r := range rs {
+		r.ResponseAt(status, model)
 	}
 	return rs
 }
@@ -69,6 +91,13 @@ func (r *Route) Summary(s string) *Route {
 	return r
 }
 
+// Description is a longer text about the route for the API reference, which shows
+// it as Markdown.
+func (r *Route) Description(s string) *Route {
+	r.info.Description = s
+	return r
+}
+
 func (r *Route) Tags(tags ...string) *Route {
 	r.info.Tags = tags
 	return r
@@ -76,6 +105,21 @@ func (r *Route) Tags(tags ...string) *Route {
 
 func (r *Route) ResponseModel(model any) *Route {
 	r.info.ResponseModel = model
+	return r
+}
+
+// ResponseAt documents another answer of the route: a status and the type of its
+// JSON body, or nil for an answer without one. For status 200 it takes the place of
+// ResponseModel, and on a typed handler that of what its Out says about that status.
+// It panics when status is not between 100 and 599.
+func (r *Route) ResponseAt(status int, model any) *Route {
+	if status < fasthttp.StatusContinue || status > 599 {
+		panic(fmt.Sprintf("goichi: ResponseAt(%d) of %s %s: no such status", status, r.info.Method, r.info.Path))
+	}
+	if r.info.Responses == nil {
+		r.info.Responses = map[int]any{}
+	}
+	r.info.Responses[status] = model
 	return r
 }
 

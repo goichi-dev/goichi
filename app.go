@@ -749,6 +749,11 @@ func (a *App) serve(server *fasthttp.Server, ln net.Listener) error {
 }
 
 func (a *App) registerFavicon() {
+	for _, r := range a.Router.Routes {
+		if r.Method == "GET" && strings.EqualFold(strings.TrimSuffix(r.Path, "/"), "/favicon.ico") {
+			return
+		}
+	}
 	const faviconSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <rect width="32" height="32" rx="8" fill="#E24B4A"/>
   <text x="16" y="23" font-family="system-ui,sans-serif" font-size="20" font-weight="700"
@@ -839,6 +844,7 @@ func (a *App) autoSchema(config DocsConfig) ([]byte, error) {
 			Method:  r.Method,
 			Path:    r.Path,
 			Summary: r.Summary,
+			Desc:    r.Description,
 			Tags:    r.Tags,
 			NoAuth:  r.NoAuth,
 			In:      r.in,
@@ -846,6 +852,7 @@ func (a *App) autoSchema(config DocsConfig) ([]byte, error) {
 			Out:     body,
 			Kind:    [...]autodoc.Kind{outJSON: autodoc.JSON, outText: autodoc.Text, outBytes: autodoc.Bytes, outEmpty: autodoc.Empty}[kind],
 			Status:  defaultStatus(r.Method, kind),
+			More:    r.Responses,
 		})
 	}
 	errorBody := a.Router.ErrorHandler == nil
@@ -878,8 +885,10 @@ func (a *App) generateSchema(config DocsConfig) string {
 			Method:        r.Method,
 			Path:          r.Path,
 			Summary:       r.Summary,
+			Description:   r.Description,
 			Tags:          r.Tags,
 			ResponseModel: r.ResponseModel,
+			Responses:     r.Responses,
 			RequestModel:  r.RequestModel,
 			NoAuth:        r.NoAuth,
 			HideDoc:       r.HideDoc,

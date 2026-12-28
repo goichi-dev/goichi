@@ -7,6 +7,7 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"mime/multipart"
 	"net/http"
@@ -64,6 +65,7 @@ type Route struct {
 	Method  string
 	Path    string
 	Summary string
+	Desc    string
 	Tags    []string
 	NoAuth  bool
 	In      reflect.Type
@@ -71,6 +73,7 @@ type Route struct {
 	Out     reflect.Type
 	Kind    Kind
 	Status  int
+	More    map[int]any
 }
 
 // Options are the parts of a document that do not come from the routes.
@@ -460,6 +463,9 @@ func (g *gen) operation(r Route, keys []string, security, errorBody bool) obj {
 	if r.Summary != "" {
 		op = append(op, kv{"summary", r.Summary})
 	}
+	if r.Desc != "" {
+		op = append(op, kv{"description", r.Desc})
+	}
 	if len(r.Tags) > 0 {
 		op = append(op, kv{"tags", r.Tags})
 	}
@@ -671,9 +677,26 @@ func (g *gen) responses(r Route, errorBody bool) obj {
 		ok = append(ok, kv{"content", obj{{"application/json", obj{{"schema", g.valueOf(r.Out)}}}}})
 	}
 	res := obj{{status, ok}}
-	if !r.Bind {
-		return res
+	if r.Bind {
+		res = append(res, bindErrors(errorBody)...)
 	}
+	for _, code := range slices.Sorted(maps.Keys(r.More)) {
+		e := obj{{"description", http.StatusText(code)}}
+		if model := r.More[code]; model != nil {
+			e = append(e, kv{"content", obj{{"application/json", obj{{"schema", g.valueOf(reflect.TypeOf(model))}}}}})
+		}
+		key := strconv.Itoa(code)
+		if i := slices.IndexFunc(res, func(have kv) bool { return have.k == key }); i >= 0 {
+			res[i].v = e
+			continue
+		}
+		res = append(res, kv{key, e})
+	}
+	return res
+}
+
+func bindErrors(errorBody bool) obj {
+	var res obj
 	for _, code := range [...]int{http.StatusBadRequest, http.StatusUnprocessableEntity} {
 		e := obj{{"description", http.StatusText(code)}}
 		if errorBody {

@@ -117,8 +117,10 @@ type RouteInfo struct {
 	Method        string
 	Path          string
 	Summary       string
+	Description   string
 	Tags          []string
 	ResponseModel any
+	Responses     map[int]any
 	RequestModel  any
 	NoAuth        bool
 	HideDoc       bool

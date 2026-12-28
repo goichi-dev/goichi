@@ -8,6 +8,18 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- `Route.ResponseAt` documents the answer of one more status, and `Route.Description` a longer text, both in the API
+  reference that is generated.
+- `Compress` takes a `CompressConfig` with `MinSize` and `Level`.
+
+### Fixed
+
+- A route of the app's own for `GET /favicon.ico` is used; goichi's icon took its place. Behind
+  `Config.JWT` it needs `NoAuth`, as browsers ask for it without a token.
+- A tag with a `"` or a summary with a control character made the generated API reference invalid JSON.
+
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 

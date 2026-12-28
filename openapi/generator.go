@@ -3,9 +3,14 @@ package openapi
 import (
 	"fmt"
 	"html"
+	"maps"
+	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
+
+	"github.com/goichi-dev/goichi/internal/json"
 )
 
 // The bundle runs on the app's own origin, so its version and hash are fixed: a
@@ -19,8 +24,10 @@ type RouteInfo struct {
 	Method        string
 	Path          string
 	Summary       string
+	Description   string
 	Tags          []string
 	ResponseModel any
+	Responses     map[int]any
 	RequestModel  any
 	NoAuth        bool
 	HideDoc       bool
@@ -48,15 +55,7 @@ func GenerateSchema(title string, description string, routes []*RouteInfo, secur
 	for _, r := range routes {
 		openapiPath := toOpenAPIPath(r.Path)
 
-		var responsesBlock string
-		if r.ResponseModel != nil {
-			schema, example := reflectModel(r.ResponseModel)
-			responsesBlock = fmt.Sprintf(
-				`"responses":{"200":{"description":"OK","content":{"application/json":{"schema":%s,"example":%s}}}}`,
-				schema, example)
-		} else {
-			responsesBlock = `"responses":{"200":{"description":"OK"}}`
-		}
+		responsesBlock := responses(r)
 
 		securityReq := globalSecurityReq
 		if r.NoAuth {
@@ -114,13 +113,18 @@ func GenerateSchema(title string, description string, routes []*RouteInfo, secur
 		if len(r.Tags) > 0 {
 			quoted := make([]string, len(r.Tags))
 			for i, t := range r.Tags {
-				quoted[i] = `"` + t + `"`
+				quoted[i] = jsonString(t)
 			}
 			tags = "[" + strings.Join(quoted, ",") + "]"
 		}
 
-		op := fmt.Sprintf(`%q:{"summary":%q,"tags":%s%s,%s%s%s}`,
-			strings.ToLower(r.Method), summary, tags, parametersBlock, responsesBlock, requestBlock, securityReq)
+		description := ""
+		if r.Description != "" {
+			description = `,"description":` + jsonString(r.Description)
+		}
+
+		op := fmt.Sprintf(`%q:{"summary":%s%s,"tags":%s%s,%s%s%s}`,
+			strings.ToLower(r.Method), jsonString(summary), description, tags, parametersBlock, responsesBlock, requestBlock, securityReq)
 
 		if _, exists := grouped[openapiPath]; !exists {
 			order = append(order, openapiPath)
@@ -152,6 +156,29 @@ func GenerateSchema(title string, description string, routes []*RouteInfo, secur
   "info":{"title":%q%s,"version":"1.0.0"},
   "paths":{%s}%s
 }`, title, desc, strings.Join(pathItems, ","), components)
+}
+
+func responses(r *RouteInfo) string {
+	models := map[int]any{}
+	if len(r.Responses) == 0 || r.ResponseModel != nil {
+		models[http.StatusOK] = r.ResponseModel
+	}
+	maps.Copy(models, r.Responses)
+	parts := make([]string, 0, len(models))
+	for _, status := range slices.Sorted(maps.Keys(models)) {
+		content := ""
+		if model := models[status]; model != nil {
+			schema, example := reflectModel(model)
+			content = fmt.Sprintf(`,"content":{"application/json":{"schema":%s,"example":%s}}`, schema, example)
+		}
+		parts = append(parts, fmt.Sprintf(`"%d":{"description":%s%s}`, status, jsonString(http.StatusText(status)), content))
+	}
+	return `"responses":{` + strings.Join(parts, ",") + `}`
+}
+
+func jsonString(s string) string {
+	quoted, _ := json.Marshal(s)
+	return string(quoted)
 }
 
 func buildSecuritySchemes(s SecurityScheme) string {
