@@ -45,10 +45,11 @@ compatibility_date = "2026-09-01"
 - **A program answers one request at a time, and may answer another one after it.** Requests that overlap get a
   program each, and `main` runs again for each program. What is kept in memory may or may not be there for the
   next request, so `RateLimit`, `Session`, `Cache` and `Idempotency` with their default store in memory do not
-  work: a rate limit never counts all requests. Use the rate limiting rules of Cloudflare, or a store outside the
+  work: a rate limit never counts all requests. Use `workers.RateLimiter`, the rate limiting rules of Cloudflare, or a store outside the
   Worker. Keep nothing of one client in a package variable.
 - A program that still has a goroutine or a timer of its last request, or that streamed its answer or grew over
-  32 MB, gets no other request, and the programs that wait for one hold 64 MB together at most. What it still wanted to do is lost: finish the work before the handler returns.
+  32 MB, gets no other request, and the programs that wait for one hold 64 MB together at most. What it still wanted to do is lost: finish the work before the handler returns, or give it to
+  `workers.WaitUntil`.
 - `main` also runs once while the Worker starts, for no request, so that the first one finds the code compiled.
   Nothing outside the Worker can be reached at that moment: `main` should read settings and add routes.
 - `workers.NewRouter` installs `Recover` and `SecurityHeaders`, like `goichi.New`. `goichi.New` starts a
@@ -64,6 +65,131 @@ compatibility_date = "2026-09-01"
 - WebSocket, gRPC, MQTT and everything else that listens on a port or takes over a connection does
   not work. Streams and server-sent events do.
 - Variables, secrets and bindings come from `workers.Env`.
+
+## What a Worker has and a server does not
+
+### Work after the answer
+
+```go
+r.POST("/orders/:id/cancel", func(c goichi.Context) error {
+	id := c.Param("id")
+	if err := cancel(c.Context(), id); err != nil {
+		return err
+	}
+	workers.WaitUntil(c, func() {
+		if err := notify(context.Background(), id); err != nil {
+			log.Print("notify: ", err)
+		}
+	})
+	return c.JSON(goichi.Map{"ok": true})
+})
+```
+
+The client does not wait for it. Copy what the work needs out of `c` first: `c` is empty by then, and its `Context`
+has ended. Cloudflare allows it 30 seconds after the answer, and may end it without a word.
+
+### Cron triggers
+
+```go
+workers.Serve(r, workers.Config{
+	Scheduled: func(cron string, at time.Time) error {
+		return sendReminders(context.Background(), at)
+	},
+})
+```
+
+```toml
+[triggers]
+crons = ["*/15 * * * *"]
+```
+
+`cron` is the pattern that was due, for a Worker with several. An error or a panic is logged and marks the run as failed.
+No request reaches it on Cloudflare. `wrangler dev` runs it for
+`curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=*/15+*+*+*+*"`, which has to come with a local `Host`.
+
+### Rate limits
+
+```go
+r.Use(workers.RateLimiter(workers.RateLimiterConfig{Binding: "RL_API"}))
+```
+
+```toml
+[[ratelimits]]
+name = "RL_API"
+namespace_id = "1001"
+simple = { limit = 240, period = 60 }
+```
+
+Clients are told apart by address, IPv6 ones by their `/64`; `Key` names them otherwise. Cloudflare counts in each location
+for itself, so this stops floods and is no exact budget: count logins in a database. A binding that is missing answers
+500, one that fails lets the request through.
+
+### Static files and single page apps
+
+```go
+r.NotFound = func(c goichi.Context) error {
+	if strings.HasPrefix(c.Path(), "/api/") {
+		return &goichi.HTTPError{Status: 404, Message: "not found"}
+	}
+	return workers.Assets(c, "ASSETS")
+}
+```
+
+```toml
+[assets]
+directory = "dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+```
+
+The answer keeps the status, headers and body of the binding and gets the headers of your middleware. A method other than
+`GET` and `HEAD` is answered 404. A file does not
+pass through the memory of the program. With `run_worker_first = ["/api/*"]` Cloudflare sends the other files itself, which costs
+no request, but then without your middleware.
+
+### Calls to other servers
+
+Package `httpclient` opens connections itself and does not work in a Worker. `workers.Client` has its rules on the
+`fetch` of the runtime:
+
+```go
+var line = workers.NewClient(workers.ClientConfig{
+	AllowHosts: []string{"api.line.me"},
+	Timeout:    5 * time.Second,
+})
+
+res, err := line.Do(ctx, &workers.Request{
+	Method: "POST",
+	URL:    "https://api.line.me/v2/bot/message/push",
+	Header: map[string]string{"Authorization": "Bearer " + token},
+	JSON:   message,
+})
+if err != nil {
+	return err
+}
+if !res.OK() {
+	return fmt.Errorf("line: %d", res.Status)
+}
+```
+
+A request ends after 30 seconds, an answer may have 10 MiB unpacked, and a redirect is returned unless `MaxRedirects` is
+set. An address in a URL that is not public is refused, in any way of writing it. A Worker cannot see the address a name leads to. Set
+`AllowHosts` when a client has a say in the URL, or at least the compatibility flag `global_fetch_strictly_public`, and keep in mind that in
+`wrangler dev` a name may lead to your machine. The client needs a `compatibility_date` of 2024-11-11 or later.
+
+### Passwords
+
+```go
+salt := make([]byte, 16)
+rand.Read(salt)
+hash, err := workers.PBKDF2([]byte(password), salt, 100_000)
+
+ok, err := workers.VerifyPBKDF2([]byte(password), salt, 100_000, hash)
+```
+
+The runtime computes PBKDF2-HMAC-SHA-256 itself. Cloudflare refuses more than 100,000 iterations and `wrangler dev` does not, so
+goichi refuses them in both.
 
 ## CPU time and size
 
@@ -88,7 +214,7 @@ with `nojsonv2`, which starts at 2.64 MB:
 | Added | Gzipped |
 |---|---|
 | a table with five routes: search, read, add, change, delete | 16 KB |
-| calls to another API with `cloudflare/fetch` of workers-go | 15 KB |
+| everything of "What a Worker has and a server does not" | 50 KB |
 | `html/template` | 0.23 MB |
 | calls to another API with `net/http` | 1.04 MB, over the limit |
 
