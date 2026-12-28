@@ -331,6 +331,10 @@ Redis is down or slow, each instance counts for itself until it is back. Keys ar
 hashed before they reach Redis. `LimitReached` replaces the answer, and `Headers`
 adds the `RateLimit-*` headers.
 
+A window is counted from a client's first request and starts again with a full budget, so a client can send twice the
+limit around its end. `Burst` refills the budget evenly instead: with `Limit: 100, Burst: 10`, ten requests at once and
+then one every 0.6 seconds. It counts in memory only, without a `Store`. `MaxKeys` is how many clients are remembered.
+
 Keep a plain `RateLimit` in front of authentication as well: a limit per user
 does not slow down someone guessing tokens or passwords.
 
