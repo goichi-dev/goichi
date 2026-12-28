@@ -21,22 +21,22 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/goichi-dev/goichi/internal/outgoing"
 	"github.com/goichi-dev/goichi/internal/reuse"
 	"github.com/valyala/fasthttp"
 )
 
 var (
 	// ErrTooLarge is the error for an answer over MaxResponseSize.
-	ErrTooLarge = errors.New("the response is too large")
+	ErrTooLarge = outgoing.ErrTooLarge
 	// ErrRedirect is the error for a redirect that is not followed: one too
 	// many, from https to http, or with a body to another origin.
-	ErrRedirect = errors.New("redirect refused")
+	ErrRedirect = outgoing.ErrRedirect
 )
 
 // Config tunes New. The zero value is ready to use.
@@ -160,7 +160,7 @@ func New(cfg Config) *Client {
 	if cfg.UserAgent == "" {
 		cfg.UserAgent = "goichi"
 	}
-	if !validValue(cfg.UserAgent) {
+	if !outgoing.ValidValue(cfg.UserAgent) {
 		panic("httpclient: UserAgent holds a control character")
 	}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
@@ -235,12 +235,19 @@ func (c *Client) CloseIdle() {
 // HEAD, OPTIONS or TRACE without a body, or a request without one that carries an
 // Idempotency-Key header.
 func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
-	h, err := prepare(req)
+	body := req.Body
+	if req.JSON != nil {
+		var err error
+		if body, err = json.Marshal(req.JSON); err != nil {
+			return nil, fmt.Errorf("httpclient: %w", err)
+		}
+	}
+	h, err := outgoing.Prepare("httpclient", req.Method, req.URL, req.Header, body, req.JSON != nil)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, h.fail(err)
+		return nil, h.Fail(err)
 	}
 	deadline := time.Now().Add(c.cfg.Timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -250,46 +257,46 @@ func (c *Client) Do(ctx context.Context, req *Request) (*Response, error) {
 	for redirects := 0; ; redirects++ {
 		res, err := c.send(ctx, h, deadline)
 		if err != nil {
-			return nil, h.fail(err)
+			return nil, h.Fail(err)
 		}
 		location := res.Header("Location")
-		if c.cfg.MaxRedirects <= 0 || location == "" || !isRedirect(res.Status) {
+		if c.cfg.MaxRedirects <= 0 || location == "" || !outgoing.IsRedirect(res.Status) {
 			return res, nil
 		}
 		if redirects >= c.cfg.MaxRedirects {
-			return nil, h.fail(fmt.Errorf("%w: more than %d", ErrRedirect, c.cfg.MaxRedirects))
+			return nil, h.Fail(fmt.Errorf("%w: more than %d", ErrRedirect, c.cfg.MaxRedirects))
 		}
-		if h, err = h.follow(res.Status, location); err != nil {
+		if h, err = h.Follow(res.Status, location); err != nil {
 			return nil, err
 		}
 	}
 }
 
-func (c *Client) send(ctx context.Context, h *hop, deadline time.Time) (*Response, error) {
+func (c *Client) send(ctx context.Context, h *outgoing.Hop, deadline time.Time) (*Response, error) {
 	if c.std != nil {
 		return c.sendStd(ctx, h, deadline)
 	}
 
 	req := fasthttp.AcquireRequest()
-	req.SetRequestURI(h.url.String())
-	req.Header.SetMethod(h.method)
-	for k, v := range h.header {
+	req.SetRequestURI(h.URL.String())
+	req.Header.SetMethod(h.Method)
+	for k, v := range h.Header {
 		req.Header.Set(k, v)
 	}
-	if h.header["User-Agent"] == "" {
+	if h.Header["User-Agent"] == "" {
 		req.Header.Set("User-Agent", c.cfg.UserAgent)
 	}
 
 	res := new(Response)
 	var err error
 	if ctx.Done() == nil {
-		req.SetBodyRaw(h.body)
+		req.SetBodyRaw(h.Body)
 		err = c.fast.DoDeadline(req, &res.fast, deadline)
 		fasthttp.ReleaseRequest(req)
 	} else {
 		// fasthttp cannot be interrupted: on cancellation the request runs on
 		// until the deadline, with a body of its own.
-		req.SetBody(h.body)
+		req.SetBody(h.Body)
 		done := make(chan error, 1)
 		go func() {
 			defer func() {
@@ -319,20 +326,20 @@ func (c *Client) send(ctx context.Context, h *hop, deadline time.Time) (*Respons
 	return res, nil
 }
 
-func (c *Client) sendStd(ctx context.Context, h *hop, deadline time.Time) (*Response, error) {
+func (c *Client) sendStd(ctx context.Context, h *outgoing.Hop, deadline time.Time) (*Response, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, h.method, h.url.String(), bytes.NewReader(h.body))
+	req, err := http.NewRequestWithContext(ctx, h.Method, h.URL.String(), bytes.NewReader(h.Body))
 	if err != nil {
 		return nil, errors.New("malformed request")
 	}
-	for k, v := range h.header {
+	for k, v := range h.Header {
 		req.Header.Set(k, v)
 	}
-	if h.header["User-Agent"] == "" {
+	if h.Header["User-Agent"] == "" {
 		req.Header.Set("User-Agent", c.cfg.UserAgent)
 	}
-	if len(h.body) == 0 {
+	if len(h.Body) == 0 {
 		req.Body, req.GetBody = nil, nil
 	}
 	res, err := c.std.RoundTrip(req)
@@ -341,7 +348,7 @@ func (c *Client) sendStd(ctx context.Context, h *hop, deadline time.Time) (*Resp
 	}
 	defer res.Body.Close()
 	limit := int64(c.cfg.MaxResponseSize)
-	if res.ContentLength > limit && h.method != http.MethodHead {
+	if res.ContentLength > limit && h.Method != http.MethodHead {
 		return nil, fmt.Errorf("%w: over %d bytes", ErrTooLarge, limit)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
@@ -363,188 +370,4 @@ func timedOut(err error) error {
 		return context.DeadlineExceeded
 	}
 	return err
-}
-
-// hop is one request on the wire; a redirect leads to the next.
-type hop struct {
-	method string
-	url    *url.URL
-	header map[string]string
-	body   []byte
-}
-
-func prepare(req *Request) (*hop, error) {
-	h := &hop{method: req.Method, body: req.Body}
-	if h.method == "" {
-		h.method = http.MethodGet
-	}
-	if !validToken(h.method) || h.method == http.MethodConnect {
-		return nil, errors.New("httpclient: invalid method")
-	}
-
-	var err error
-	if h.url, err = parseURL(nil, req.URL); err != nil {
-		return nil, fmt.Errorf("httpclient: %w", err)
-	}
-
-	if len(req.Header) > 0 || req.JSON != nil {
-		h.header = make(map[string]string, len(req.Header)+1)
-	}
-	for k, v := range req.Header {
-		name := http.CanonicalHeaderKey(k)
-		switch name {
-		case "Host", "Content-Length", "Transfer-Encoding", "Connection", "Upgrade", "Te", "Trailer", "Keep-Alive", "Proxy-Connection", "Expect":
-			return nil, fmt.Errorf("httpclient: the %s header cannot be set", name)
-		}
-		if !validToken(k) || !validValue(v) {
-			return nil, fmt.Errorf("httpclient: the header %q is malformed", k)
-		}
-		h.header[name] = v
-	}
-	if req.JSON != nil {
-		if h.body, err = json.Marshal(req.JSON); err != nil {
-			return nil, fmt.Errorf("httpclient: %w", err)
-		}
-		if h.header["Content-Type"] == "" {
-			h.header["Content-Type"] = "application/json"
-		}
-	}
-	if len(h.body) > 0 && (h.method == http.MethodGet || h.method == http.MethodHead) {
-		return nil, fmt.Errorf("httpclient: a %s request has no body", h.method)
-	}
-	return h, nil
-}
-
-func (h *hop) fail(err error) error {
-	return fmt.Errorf("httpclient: %s %s: %w", h.method, h.url.Host, err)
-}
-
-func isRedirect(status int) bool {
-	switch status {
-	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
-		return true
-	}
-	return false
-}
-
-func (h *hop) follow(status int, location string) (*hop, error) {
-	u, err := parseURL(h.url, location)
-	if err != nil {
-		return nil, h.fail(fmt.Errorf("%w: %w", ErrRedirect, err))
-	}
-	if h.url.Scheme == "https" && u.Scheme != "https" {
-		return nil, h.fail(fmt.Errorf("%w: from https to http", ErrRedirect))
-	}
-
-	next := &hop{method: h.method, url: u, header: h.header, body: h.body}
-	keepsMethod := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect
-	if !keepsMethod && h.method != http.MethodGet && h.method != http.MethodHead {
-		next.method, next.body = http.MethodGet, nil
-		next.header = make(map[string]string, len(h.header))
-		for k, v := range h.header {
-			if !strings.HasPrefix(k, "Content-") {
-				next.header[k] = v
-			}
-		}
-	}
-	if u.Scheme != h.url.Scheme || origin(u) != origin(h.url) {
-		if len(next.body) > 0 {
-			return nil, h.fail(fmt.Errorf("%w: it would send the body to %s", ErrRedirect, u.Host))
-		}
-		kept := make(map[string]string, 3)
-		for _, k := range []string{"Accept", "Accept-Language", "User-Agent"} {
-			if v, ok := next.header[k]; ok {
-				kept[k] = v
-			}
-		}
-		next.header = kept
-	}
-	return next, nil
-}
-
-func origin(u *url.URL) string {
-	port := u.Port()
-	if port == "" {
-		port = "80"
-		if u.Scheme == "https" {
-			port = "443"
-		}
-	}
-	return canonicalHost(u.Hostname()) + ":" + port
-}
-
-func parseURL(base *url.URL, raw string) (*url.URL, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, errors.New("malformed URL")
-	}
-	if base != nil {
-		u = base.ResolveReference(u)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, errors.New("the URL is not an absolute http or https URL")
-	}
-	if u.User != nil {
-		return nil, errors.New("the URL holds a user name or password")
-	}
-	host := u.Hostname()
-	if host == "" || u.Opaque != "" {
-		return nil, errors.New("the URL has no host")
-	}
-	for i := range len(host) {
-		if b := host[i]; !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.IndexByte("-._:", b) >= 0) {
-			return nil, errors.New("the host of the URL holds a character that is not allowed; write an international name in its xn-- form")
-		}
-	}
-	u.Fragment, u.RawFragment = "", ""
-	u.RawQuery = escapeQuery(u.RawQuery)
-	return u, nil
-}
-
-// escapeQuery encodes what may not stand in a request line and leaves the rest
-// of the query as it was written.
-func escapeQuery(q string) string {
-	bad := func(c byte) bool { return c <= ' ' || c >= 0x7f }
-	clean := true
-	for i := range len(q) {
-		if bad(q[i]) {
-			clean = false
-			break
-		}
-	}
-	if clean {
-		return q
-	}
-	var b strings.Builder
-	start := 0
-	for i := range len(q) {
-		if bad(q[i]) {
-			b.WriteString(q[start:i])
-			fmt.Fprintf(&b, "%%%02X", q[i])
-			start = i + 1
-		}
-	}
-	b.WriteString(q[start:])
-	return b.String()
-}
-
-func validToken(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		if b := s[i]; !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0) {
-			return false
-		}
-	}
-	return true
-}
-
-func validValue(s string) bool {
-	for i := range len(s) {
-		if b := s[i]; b < ' ' && b != '\t' || b == 0x7f {
-			return false
-		}
-	}
-	return true
 }

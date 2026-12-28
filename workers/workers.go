@@ -16,7 +16,7 @@
 // one, and requests that overlap get programs of their own, so main runs many
 // times and what is kept in memory may or may not be there for the next request.
 // Sessions, rate limits, caches and idempotency keys in memory therefore do not
-// work in a Worker. Keep them in a store outside it.
+// work in a Worker. Keep them in a store outside it, or count with RateLimiter.
 package workers
 
 import (
@@ -29,6 +29,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall/js"
+	"time"
 
 	"github.com/goichi-dev/goichi"
 	"github.com/goichi-dev/goichi/core"
@@ -53,6 +54,10 @@ type Config struct {
 	// is answered 413 without reaching a handler. Zero means 4 MB. A Worker has
 	// 128 MB of memory for all requests it runs at the same time.
 	MaxRequestBodySize int
+	// Scheduled runs for each cron trigger of the Worker, with its pattern and the
+	// time it was due. Only Cloudflare can start it, no request can. An error or a
+	// panic is logged and marks the run as failed; Cloudflare does not repeat it.
+	Scheduled func(cron string, at time.Time) error
 }
 
 // NewRouter returns a Router with panic recovery and security headers
@@ -84,22 +89,27 @@ func Serve(r *goichi.Router, configs ...Config) {
 	}
 	watchShutdown()
 	atRest := 0
-	handle := js.FuncOf(func(_ js.Value, args []js.Value) any {
+	settled := func() {
 		if atRest == 0 {
 			atRest = runtime.NumGoroutine()
 		}
+	}
+	handle := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		settled()
 		method, target, name, scheme, ip, head := args[0].String(), args[1].String(), args[2].String(), args[3].String(), args[4].String(), args[5].String()
-		var body []byte
-		if b := args[6]; b.Truthy() {
-			body = make([]byte, b.Get("length").Int())
-			js.CopyBytesToGo(body, b)
-		}
-		answer := args[7]
+		body, answer := fromJS(args[6]), args[7]
 		go serve(r, method, target, name, scheme, ip, head, body, answer)
 		return nil
 	})
 	clean := js.FuncOf(func(js.Value, []js.Value) any { return runtime.NumGoroutine() <= atRest })
-	host.Call("ready", handle, clean, config.MaxRequestBodySize)
+	host.Call("ready", map[string]any{
+		"handle":    handle,
+		"clean":     clean,
+		"maxBody":   config.MaxRequestBodySize,
+		"waits":     js.FuncOf(func(js.Value, []js.Value) any { return len(tasks.queue) > 0 }),
+		"work":      js.FuncOf(func(js.Value, []js.Value) any { go tasks.run(); return nil }),
+		"scheduled": js.FuncOf(func(_ js.Value, args []js.Value) any { settled(); go schedule(config.Scheduled, args); return nil }),
+	})
 	select {}
 }
 
@@ -148,8 +158,10 @@ func serve(r *goichi.Router, method, target, name, scheme, ip, head string, body
 	if body != nil {
 		ctx.Request.SetBodyRaw(body)
 	}
+	tasks = afterwards{}
 	route(r, ctx)
 	send(ctx, answer)
+	tasks.over = len(tasks.queue) == 0
 }
 
 // skipped are the headers that describe a connection the Worker does not have,
@@ -198,12 +210,25 @@ func send(ctx *fasthttp.RequestCtx, answer js.Value) {
 		head.Write(value)
 		head.WriteByte('\n')
 	}
+	if a, ok := res.BodyStream().(*asset); ok && a.reader.IsUndefined() {
+		answer.Invoke(res.StatusCode(), head.String(), a.body)
+		return
+	}
 	if stream := res.BodyStream(); stream != nil {
 		read, stop := reader(res, stream)
 		answer.Invoke(res.StatusCode(), head.String(), js.Null(), read, stop)
 		return
 	}
 	answer.Invoke(res.StatusCode(), head.String(), bytesOf(res.Body()))
+}
+
+func fromJS(a js.Value) []byte {
+	if !a.Truthy() {
+		return nil
+	}
+	b := make([]byte, a.Get("length").Int())
+	js.CopyBytesToGo(b, a)
+	return b
 }
 
 func bytesOf(b []byte) js.Value {

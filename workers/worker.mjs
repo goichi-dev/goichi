@@ -17,13 +17,14 @@ let idleMemory = 0;
 // request that made them: with one program for all, a client that leaves takes
 // the timers other requests wait on with it.
 function start(env, warming = false) {
-  const app = { over: false, end: () => {} };
-  globalThis.goichi = { env, warming, ready: (handle, clean, maxBody) => Object.assign(app, { handle, clean, maxBody }) };
+  const app = { over: false, end: () => {}, worked: () => {} };
+  globalThis.goichi = { env, warming, ready: (functions) => Object.assign(app, functions), ...services(app, env) };
   const go = new Go();
   if (warming) outsideRequest(go);
   const over = () => {
     app.over = true;
     app.end();
+    app.worked();
   };
   const failed = (error) => {
     console.error("goichi: the program ended:", error);
@@ -53,6 +54,72 @@ function start(env, warming = false) {
   return app;
 }
 
+// What a program asks of the runtime. What throws in here reaches it as an error.
+function services(app, env) {
+  return {
+    // later keeps the event alive for work that starts when its answer is out.
+    later() {
+      if (!app.ctx) throw new Error("no request is being answered");
+      const worked = new Promise((resolve) => (app.worked = resolve));
+      app.ctx.waitUntil(worked.then(() => release(app)));
+    },
+    worked: () => app.worked(),
+    async limit(name, key) {
+      if (typeof env[name]?.limit !== "function") return undefined;
+      return (await env[name].limit({ key })).success;
+    },
+    async asset(name, method) {
+      if (typeof env[name]?.fetch !== "function") return undefined;
+      const { url, headers } = app.request;
+      return answered(await env[name].fetch(new Request(url, { method, headers, redirect: "manual" })));
+    },
+    fetch(url, method, head, body, limit) {
+      const control = new AbortController();
+      const answer = call(url, { method, head, body, signal: control.signal }, limit);
+      return { answer, stop: () => control.abort() };
+    },
+    async pbkdf2(password, salt, iterations) {
+      const key = await crypto.subtle.importKey("raw", password, "PBKDF2", false, ["deriveBits"]);
+      return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256));
+    },
+  };
+}
+
+// answered takes an answer apart. The runtime hands out its body unpacked.
+function answered(response) {
+  let head = "";
+  for (const [key, value] of response.headers) {
+    if (key === "content-length" || key === "content-encoding") continue;
+    head += key + ":" + value + "\n";
+  }
+  return { status: response.status, head, body: response.body };
+}
+
+async function call(url, { method, head, body, signal }, limit) {
+  const stopped = new Promise((_, fail) => signal.addEventListener("abort", () => fail(new Error("stopped"))));
+  const answer = (async () => {
+    const got = answered(await fetch(url, { method, headers: headersOf(head), body, signal, redirect: "manual", cache: "no-store" }));
+    return { ...got, body: await collect(got.body, limit) };
+  })();
+  return Promise.race([answer, stopped]);
+}
+
+function headersOf(head) {
+  const headers = new Headers();
+  for (const line of head.split("\n")) {
+    const at = line.indexOf(":");
+    if (at > 0) headers.append(line.slice(0, at), line.slice(at + 1));
+  }
+  return headers;
+}
+
+// finish lets a program do what it was asked to do later, once the answer has gone to
+// the runtime, and gives it no other request before.
+function finish(app) {
+  if (!app.over && app.waits()) setTimeout(() => app.work(), 0);
+  else release(app);
+}
+
 // release keeps a program for the next request, if it is done with this one: no
 // goroutine still runs and no timer is set.
 function release(app) {
@@ -63,7 +130,8 @@ function release(app) {
   if (app.over || app.go._scheduledTimeouts.size > 0) return;
   const memory = app.go._inst.exports.mem.buffer.byteLength;
   if (memory > maxMemory || idleMemory + memory > maxIdleMemory) return;
-  app.end = () => {};
+  app.end = app.worked = () => {};
+  app.ctx = app.request = undefined;
   app.memory = memory;
   idleMemory += memory;
   idle.push(app);
@@ -111,13 +179,19 @@ function crashed() {
 }
 
 async function read(request, maxBody) {
-  if (!request.body) return null;
-  if (Number(request.headers.get("content-length")) > maxBody) return undefined;
+  if (request.body && Number(request.headers.get("content-length")) > maxBody) return undefined;
+  return collect(request.body, maxBody);
+}
+
+// collect reads a stream to its end: null when there is none, undefined when it holds
+// more than max bytes.
+async function collect(stream, max) {
+  if (!stream) return null;
   const chunks = [];
   let size = 0;
-  for await (const chunk of request.body) {
+  for await (const chunk of stream) {
     size += chunk.length;
-    if (size > maxBody) return undefined;
+    if (size > max) return undefined;
     chunks.push(chunk);
   }
   if (chunks.length === 1) return chunks[0];
@@ -131,11 +205,7 @@ async function read(request, maxBody) {
 }
 
 function respond(app, method, status, head, body, next, stop) {
-  const headers = new Headers();
-  for (const line of head.split("\n")) {
-    const at = line.indexOf(":");
-    if (at > 0) headers.append(line.slice(0, at), line.slice(at + 1));
-  }
+  const headers = headersOf(head);
   if (next) {
     app.streams = true;
     body = new ReadableStream({
@@ -158,7 +228,7 @@ function respond(app, method, status, head, body, next, stop) {
 warm();
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const app = waiting() ?? start(env);
     const body = await read(request, app.maxBody);
     if (body === undefined) {
@@ -168,12 +238,27 @@ export default {
     const url = new URL(request.url);
     let head = "";
     for (const [key, value] of request.headers) head += key + ":" + value + "\n";
+    app.ctx = ctx;
+    app.request = request;
     const response = await new Promise((resolve) => {
       app.end = () => resolve(crashed());
       app.handle(request.method, url.pathname + url.search, url.host, url.protocol.slice(0, -1),
         request.headers.get("cf-connecting-ip") ?? "", head, body, (...a) => resolve(respond(app, request.method, ...a)));
     });
-    release(app);
+    finish(app);
     return response;
+  },
+
+  async scheduled(event, env, ctx) {
+    const app = waiting() ?? start(env);
+    app.ctx = ctx;
+    try {
+      await new Promise((resolve, reject) => {
+        app.end = () => reject(new Error("goichi: the program ended"));
+        app.scheduled(event.cron, event.scheduledTime, (failed) => (failed ? reject(new Error(failed)) : resolve()));
+      });
+    } finally {
+      release(app);
+    }
   },
 };
