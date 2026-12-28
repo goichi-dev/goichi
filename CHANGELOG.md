@@ -11,6 +11,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.28.1] - 2026-12-28
+
 ### Changed
 
 - A Worker keeps the finished programs of requests that overlapped for the next ones as long as they hold 64 MB
@@ -21,8 +23,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Security
 
-- `NaN` in a form field, query parameter or header passed the rules `min`, `max` and `len` of a `float64` field, so
-  `?price=NaN` got by `min=1,max=100`. It fails them now, as it did `gt`, `gte`, `lt` and `lte`.
+Both affect versions 0.11.0 to 0.28.0. Update; there is nothing to change in an app.
+
+- `NaN` in a form field, query parameter or header passed the rules `min` and `max` of a float field, so
+  `?price=NaN` got by `min=1,max=100`. It fails them now, as it did the other rules. JSON cannot hold a `NaN`.
 - A long list of bad items was answered with one message for each: a body of 4 MB made an answer of 38 MB.
 
 ## [0.28.0] - 2026-12-27
@@ -543,7 +547,8 @@ These affect versions up to 0.25.0.
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.28.1...HEAD
+[0.28.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.28.1
 [0.28.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.28.0
 [0.27.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.2
 [0.27.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.27.1
