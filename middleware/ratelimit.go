@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"log"
+	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -19,8 +20,9 @@ import (
 
 const (
 	limitShards     = 64
-	limitShardKeys  = 4096
 	limitEvictProbe = 16
+	limitMaxKeys    = 262_144
+	limitMaxTime    = math.MaxInt64 / 4
 	storeRetry      = time.Second
 )
 
@@ -41,6 +43,15 @@ type RateLimitConfig struct {
 	Limit int
 	// Window defaults to one minute.
 	Window time.Duration
+	// Burst refills the budget evenly instead of all at once when a window
+	// ends: Limit requests per Window on average, one more every Window/Limit,
+	// and at most Burst of them at once. It cannot be used with a Store, which
+	// counts windows. Zero or less counts windows here too.
+	Burst int
+	// MaxKeys is about how many clients are remembered at a time, 262,144 by
+	// default. Past it, a client with few requests is forgotten for a new one
+	// and starts again with a full budget.
+	MaxKeys int
 	// Key says who sent the request, such as the user a token names. Requests
 	// with the same key share a budget. An empty key falls back to the client's
 	// address, so a request nobody can be named for is limited all the same.
@@ -88,7 +99,8 @@ func RateLimit(limit int, window time.Duration) core.Middleware {
 // requests are counted and what the answer looks like.
 //
 // Windows are fixed: a client that uses up the end of one and the start of the
-// next can send twice Limit in a short time. A Store without a Name panics.
+// next can send twice Limit in a short time. Burst does without windows. A Store
+// without a Name panics, and so does a Store with a Burst.
 func RateLimiter(cfg RateLimitConfig) core.Middleware {
 	if cfg.Window <= 0 {
 		cfg.Window = time.Minute
@@ -99,12 +111,15 @@ func RateLimiter(cfg RateLimitConfig) core.Middleware {
 	if cfg.Store != nil && cfg.Name == "" {
 		panic("middleware: RateLimiter needs a Name with a Store")
 	}
+	if cfg.Store != nil && cfg.Burst > 0 {
+		panic("middleware: RateLimiter counts windows in a Store, so it takes no Burst with one")
+	}
 	if cfg.LimitReached == nil {
 		cfg.LimitReached = func(c *core.Context) error {
 			return c.JSON(map[string]string{"error": "too many requests, slow down"})
 		}
 	}
-	local := newLocalCounter(cfg.Window)
+	local := newLocalCounter(cfg)
 	var shared *sharedCounter
 	if cfg.Store != nil {
 		shared = &sharedCounter{cfg: cfg, local: local}
@@ -114,21 +129,26 @@ func RateLimiter(cfg RateLimitConfig) core.Middleware {
 	return func(next core.Handler) core.Handler {
 		return func(c *core.Context) error {
 			key := keyOf(c, cfg.Key)
-			var count int64
+			var over bool
+			var remaining int64
 			var left time.Duration
-			if shared != nil {
-				count, left = shared.add(c.Context(), key)
+			if cfg.Burst > 0 {
+				over, remaining, left = local.take(key)
 			} else {
-				count, left = local.add(key)
+				var count int64
+				if shared != nil {
+					count, left = shared.add(c.Context(), key)
+				} else {
+					count, left = local.add(key)
+				}
+				over, remaining = count > int64(cfg.Limit), int64(cfg.Limit)-count
 			}
-
-			over := count > int64(cfg.Limit)
 			if over || cfg.Headers {
 				secs := strconv.FormatInt(max(int64((left+time.Second-1)/time.Second), 1), 10)
 				h := &c.RequestCtx.Response.Header
 				if cfg.Headers {
 					h.Set("RateLimit-Limit", limit)
-					h.Set("RateLimit-Remaining", strconv.FormatInt(max(int64(cfg.Limit)-count, 0), 10))
+					h.Set("RateLimit-Remaining", strconv.FormatInt(max(remaining, 0), 10))
 					h.Set("RateLimit-Reset", secs)
 				}
 				if over {
@@ -165,6 +185,8 @@ func keyOf(c *core.Context, named func(*core.Context) string) (k limitKey) {
 	return k
 }
 
+// limitCount is how much a key has used and when it can be forgotten. With a
+// Burst both are the time at which its budget is full again.
 type limitCount struct {
 	n   int64
 	end int64
@@ -174,6 +196,11 @@ type limitCount struct {
 // key with few requests makes room for a new one.
 type localCounter struct {
 	window int64
+	// every is the time one request takes to come back, and burst the time that
+	// all of them take. Zero without a Burst or a Limit.
+	every  int64
+	burst  int64
+	keys   int
 	start  time.Time
 	seed   maphash.Seed
 	shards [limitShards]limitShard
@@ -186,19 +213,36 @@ type limitShard struct {
 	_     [40]byte
 }
 
-func newLocalCounter(window time.Duration) *localCounter {
-	return &localCounter{window: int64(window), start: time.Now(), seed: maphash.MakeSeed()}
+func newLocalCounter(cfg RateLimitConfig) *localCounter {
+	if cfg.MaxKeys <= 0 {
+		cfg.MaxKeys = limitMaxKeys
+	}
+	l := &localCounter{
+		window: min(int64(cfg.Window), limitMaxTime),
+		keys:   (cfg.MaxKeys-1)/limitShards + 1,
+		start:  time.Now(),
+		seed:   maphash.MakeSeed(),
+	}
+	if cfg.Burst > 0 && cfg.Limit > 0 {
+		l.every = (l.window-1)/int64(cfg.Limit) + 1
+		l.burst = l.every * min(int64(cfg.Burst), limitMaxTime/l.every)
+	}
+	return l
+}
+
+func (l *localCounter) shard(key limitKey) *limitShard {
+	return &l.shards[maphash.Comparable(l.seed, key)%limitShards]
 }
 
 func (l *localCounter) add(key limitKey) (int64, time.Duration) {
 	now := int64(time.Since(l.start))
-	s := &l.shards[maphash.Comparable(l.seed, key)%limitShards]
+	s := l.shard(key)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, known := s.keys[key]
 	if !known {
-		s.makeRoom(now, l.window)
+		s.makeRoom(now, l.window, l.keys)
 	}
 	if now >= v.end {
 		v = limitCount{end: now + l.window}
@@ -208,7 +252,31 @@ func (l *localCounter) add(key limitKey) (int64, time.Duration) {
 	return v.n, time.Duration(v.end - now)
 }
 
-func (s *limitShard) makeRoom(now, window int64) {
+// take asks for one request of a budget that refills evenly. left is how long
+// until the next request is allowed when this one is not, and else until the
+// budget is full again.
+func (l *localCounter) take(key limitKey) (over bool, remaining int64, left time.Duration) {
+	if l.every == 0 {
+		return true, 0, time.Duration(l.window)
+	}
+	now := int64(time.Since(l.start))
+	s := l.shard(key)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, known := s.keys[key]
+	full := max(v.end, now) + l.every
+	if wait := full - l.burst - now; wait > 0 {
+		return true, 0, time.Duration(wait)
+	}
+	if !known {
+		s.makeRoom(now, l.window, l.keys)
+	}
+	s.keys[key] = limitCount{n: full, end: full}
+	return false, (l.burst - (full - now)) / l.every, time.Duration(full - now)
+}
+
+func (s *limitShard) makeRoom(now, window int64, most int) {
 	if s.keys == nil {
 		s.keys = make(map[limitKey]limitCount)
 		s.sweep = now + window
@@ -222,7 +290,7 @@ func (s *limitShard) makeRoom(now, window int64) {
 			}
 		}
 	}
-	if len(s.keys) < limitShardKeys {
+	if len(s.keys) < most {
 		return
 	}
 	var least limitKey

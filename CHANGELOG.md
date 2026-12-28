@@ -17,6 +17,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   reference that is generated.
 - `App.Serve` serves on a listener that is open already, such as a Unix socket.
 - `middleware.HTTPSRedirect` sends requests over plain HTTP to the same address over HTTPS.
+- `RateLimitConfig.Burst` refills the budget of a client evenly instead of all at once, and `MaxKeys` sets how many clients
+  are remembered.
 - `Compress` takes a `CompressConfig` with `MinSize` and `Level`. Code that hands `middleware.Compress` itself to a
   `func() goichi.Middleware` needs `func() goichi.Middleware { return middleware.Compress() }` now.
 
@@ -30,6 +32,7 @@ Package `workers`, all in [docs/workers.md](docs/workers.md):
 
 ### Fixed
 
+- `RateLimit` with a `Window` of about 292 years, such as `math.MaxInt64` for "never", limited nothing.
 - A route of the app's own for `GET /favicon.ico` is used; goichi's icon took its place. Behind
   `Config.JWT` it needs `NoAuth`, as browsers ask for it without a token.
 - A tag with a `"` or a summary with a control character made the generated API reference invalid JSON.
