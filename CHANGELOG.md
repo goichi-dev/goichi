@@ -24,6 +24,16 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+Package `workers`, all in [docs/workers.md](docs/workers.md):
+
+- `WaitUntil` runs work after the answer, and `Config.Scheduled` runs for cron triggers. Copy the new `worker.mjs`
+  into your build.
+- `RateLimiter` counts with a `ratelimits` binding, and `Assets` answers with a file of the static assets binding.
+- `Client` calls other servers with the rules of `httpclient`, which does not work in a Worker.
+- `PBKDF2` and `VerifyPBKDF2` hash passwords in the runtime.
+
 ## [0.28.1] - 2026-12-28
 
 ### Changed
