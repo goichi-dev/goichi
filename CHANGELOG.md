@@ -15,6 +15,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - `Route.ResponseAt` documents the answer of one more status, and `Route.Description` a longer text, both in the API
   reference that is generated.
+- `App.Serve` serves on a listener that is open already, such as a Unix socket.
+- `middleware.HTTPSRedirect` sends requests over plain HTTP to the same address over HTTPS.
 - `Compress` takes a `CompressConfig` with `MinSize` and `Level`. Code that hands `middleware.Compress` itself to a
   `func() goichi.Middleware` needs `func() goichi.Middleware { return middleware.Compress() }` now.
 

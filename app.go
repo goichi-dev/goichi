@@ -504,6 +504,25 @@ func (a *App) Listen(addr string) error {
 	return a.notServing(a.serveOn(func() (net.Listener, error) { return net.Listen("tcp", addr) }, addr, listenShutdownTimeout))
 }
 
+// Serve is Listen on a listener that is open already, such as a Unix socket, one
+// that systemd passes on, or a port the system chose for a test. It closes ln when it
+// returns. TLS is added as in Listen, so ln itself must not speak it.
+func (a *App) Serve(ln net.Listener) error {
+	if err := a.prepare(); err != nil {
+		_ = ln.Close()
+		return a.notServing(err)
+	}
+	opened := false
+	err := a.serveOn(func() (net.Listener, error) {
+		opened = true
+		return ln, nil
+	}, ln.Addr().String(), listenShutdownTimeout)
+	if !opened {
+		_ = ln.Close()
+	}
+	return a.notServing(err)
+}
+
 // checkMultiprocess rejects the configurations in which the multiprocess model
 // cannot work, rather than starting and misbehaving.
 func (a *App) checkMultiprocess() error {

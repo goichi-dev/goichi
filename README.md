@@ -303,7 +303,7 @@ The package
 [`middleware`](https://pkg.go.dev/github.com/goichi-dev/goichi/middleware) also
 has `Logger`, `RateLimit`, `Cache`, `Compress`, `CORS`, `CSRF`, `ETag`,
 `Timeout`, `BodyLimit`, `RequestID`, `BasicAuth`, `KeyAuth`, `JWT`, `RateLimiter`,
-`Idempotency`, `Webhook`, `AllowedHosts`, `NewPrometheus` and `JSONCharset`, which adds
+`Idempotency`, `Webhook`, `AllowedHosts`, `HTTPSRedirect`, `NewPrometheus` and `JSONCharset`, which adds
 `; charset=utf-8` for clients that compare the whole `Content-Type`.
 
 ### Rate limits
@@ -617,6 +617,14 @@ Responses carry no `Server` header, which would tell a scanner what to look up;
 ## HTTPS
 
 `TLSCertFile` and `TLSKeyFile` serve the main port over TLS from files.
+With your own certificate, an app of its own on port 80 sends clients to HTTPS:
+
+```go
+plain := goichi.New()
+plain.Use(middleware.HTTPSRedirect(443))
+go plain.Listen(":80")
+```
+
 `TLSConfig` takes certificates from elsewhere, and the `autotls` module gets
 them from Let's Encrypt and renews them:
 
@@ -680,6 +688,8 @@ if err := app.Listen(":3000"); err != nil {
 They return nil when the app has stopped, so `log.Fatal(app.Listen(":3000"))` would end
 a clean stop with status 1. Running requests have 5 seconds with `Listen` and 10
 with `ListenGraceful`, or `ServerConfig.ShutdownTimeout`.
+
+`app.Serve(ln)` is `Listen` on a listener you opened yourself, such as a Unix socket.
 
 `app.Stop()` does the same from code, for a Windows service, a test or an app with
 signal handling of its own. It returns when the app has stopped, so a handler calls
