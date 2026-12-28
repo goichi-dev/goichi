@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-28
+
+Requires goichi v0.23.0 or later.
+
 ### Security
 
 - **`ProxyRequest` let trace headers of the client through to the upstream.** It
@@ -14,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   not reach the traces behind it. Headers of the propagator are now replaced as a
   whole, and with `PublicEndpoint` the client's never go upstream. Give
   `ProxyRequest` the same `Config` as `Middleware`.
+  Affected: v0.1.0 to v0.3.0. Without the update, delete the three headers in your own `ModifyRequest` before
+  it calls `ProxyRequest`.
 
 ## [0.3.0] - 2026-12-21
 
@@ -79,7 +85,8 @@ First release. Requires goichi v0.14.0 or later.
 - The query string, headers and bodies are never recorded; the client address
   comes from `Context.ClientIP`; attributes are built only for sampled spans.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/otel/v0.3.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/otel/v0.3.1...HEAD
+[0.3.1]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.3.1
 [0.3.0]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.3.0
 [0.2.1]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.2.1
 [0.2.0]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.2.0
