@@ -17,6 +17,13 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   together, about eight programs, where it kept two. Cloudflare spreads a burst over several instances of a Worker, so much of it
   still pays for the start of a program.
 - The `email` rule no longer uses `regexp`, which makes a Worker 120 KB smaller gzipped. It accepts the same addresses.
+- `Bind` and `Validate` stop after 100 failed checks and end the list with `and more`.
+
+### Security
+
+- `NaN` in a form field, query parameter or header passed the rules `min`, `max` and `len` of a `float64` field, so
+  `?price=NaN` got by `min=1,max=100`. It fails them now, as it did `gt`, `gte`, `lt` and `lte`.
+- A long list of bad items was answered with one message for each: a body of 4 MB made an answer of 38 MB.
 
 ## [0.28.0] - 2026-12-27
 
