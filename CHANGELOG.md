@@ -13,6 +13,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Added
 
+- `Route.ResponseAt` documents the answer of one more status, and `Route.Description` a longer text, both in the API
+  reference that is generated.
+- `Compress` takes a `CompressConfig` with `MinSize` and `Level`. Code that hands `middleware.Compress` itself to a
+  `func() goichi.Middleware` needs `func() goichi.Middleware { return middleware.Compress() }` now.
+
 Package `workers`, all in [docs/workers.md](docs/workers.md):
 
 - `WaitUntil` runs work after the answer, and `Config.Scheduled` runs for cron triggers. Copy the new `worker.mjs`
@@ -20,6 +25,12 @@ Package `workers`, all in [docs/workers.md](docs/workers.md):
 - `RateLimiter` counts with a `ratelimits` binding, and `Assets` answers with a file of the static assets binding.
 - `Client` calls other servers with the rules of `httpclient`, which does not work in a Worker.
 - `PBKDF2` and `VerifyPBKDF2` hash passwords in the runtime.
+
+### Fixed
+
+- A route of the app's own for `GET /favicon.ico` is used; goichi's icon took its place. Behind
+  `Config.JWT` it needs `NoAuth`, as browsers ask for it without a token.
+- A tag with a `"` or a summary with a control character made the generated API reference invalid JSON.
 
 ## [0.28.1] - 2026-12-28
 

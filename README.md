@@ -1331,6 +1331,17 @@ app := goichi.New(goichi.Config{Docs: goichi.DocsConfig{Enable: true, Auto: true
 goichi.Get(app, "/orders/:id", getOrder).Summary("Read an order")
 ```
 
+A route says more about itself with `Description`, in Markdown, and `ResponseAt`,
+once for each status it answers with; `nil` is an answer without a body:
+
+```go
+app.POST("/orders", createOrder).
+	Description("Takes an order and **reserves** its items.").
+	ResponseAt(201, Order{}).
+	ResponseAt(409, OutOfStock{}).
+	ResponseAt(503, nil)
+```
+
 Without `Middleware` anyone who reaches the server can read the page and the
 document. The page loads a fixed version of [Scalar](https://scalar.com) from a
 CDN and the browser checks its hash; `ScalarJSURL` points to a copy of your own.
