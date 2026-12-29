@@ -11,6 +11,17 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- `pubsub/redisbroker` v0.2.0: with `redis.NewFailoverClient` the broker follows Redis Sentinel. It subscribes at the new
+  master within about two seconds, also when the old one stays up, and no longer waits up to 30 seconds after a failover.
+- README: [Redis Sentinel](README.md#redis-sentinel). The Redis modules need Redis 7.0 or later.
+
+### Fixed
+
+- `middleware/redisidempotency` v0.1.1: when the answer of Redis to a new key was lost and the client asked again, the
+  request that held the key was told that it was busy, and its client got `409` until `LockTimeout` was over.
+
 ## [0.30.2] - 2026-12-29
 
 ### Security

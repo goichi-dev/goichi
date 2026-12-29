@@ -1213,6 +1213,41 @@ sharing a Redis server needs its own prefix (`redisbroker.WithPrefix`). A
 message from another program on that channel is delivered as it is; the
 broker's own messages start with `redisbroker.Header` and the id of the sender.
 
+## Redis Sentinel
+
+The Redis modules for sessions, rate limits, cached responses, idempotency keys
+and pub/sub follow a failover when they get a client that asks the Sentinels:
+
+```go
+rdb := redis.NewFailoverClient(&redis.FailoverOptions{
+	MasterName:       "mymaster",
+	SentinelAddrs:    []string{"10.0.0.1:26379", "10.0.0.2:26379", "10.0.0.3:26379"},
+	SentinelPassword: os.Getenv("SENTINEL_PASSWORD"),
+	Password:         os.Getenv("REDIS_PASSWORD"),
+})
+
+app.Use(session.New(session.Config{Store: redisstore.New(rdb)}))
+hub := pubsub.New(pubsub.Config{Broker: redisbroker.New(rdb)})
+```
+
+They need Redis 7.0 or later. Every night [goichi-probes](https://github.com/goichi-dev/goichi-probes)
+kills a master and asks for a failover on Redis 7.0 and on the newest version.
+
+- **How long it takes** is up to the Sentinels: `down-after-milliseconds`, then a
+  second or two for the vote. Leave `MaxRetries` as it is: it sends a command that
+  reached the old master again, to the new one.
+- **The last writes can be lost.** Redis answers before its replicas have a write, so
+  a session, a counted request or the key of a running request may be missing
+  afterwards. `min-replicas-to-write 1` in `redis.conf` makes a master that is cut off
+  from its replicas refuse writes that would be lost. It does not close the gap.
+- **Messages sent during the failover are lost**, as with any break of pub/sub. The
+  broker needs a Redis user that may run `INFO`; without it, it can stay with an old
+  master that is still up.
+- **Protect the Sentinels.** The app sends its Redis password to the address they
+  name, so whoever controls one can collect it. Give them a password of their own
+  (`requirepass` in `sentinel.conf`), keep them out of reach of clients, and use
+  `TLSConfig` where the network is not yours.
+
 ## MCP for AI agents
 
 `mcp.HTTPServer` serves tools, resources and prompts over MCP's Streamable HTTP

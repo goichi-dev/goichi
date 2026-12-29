@@ -10,6 +10,10 @@
 // Each key is one Redis string, "idempotency:<hash>" by default, that Redis
 // expires by itself: after LockTimeout while the request runs, after TTL once
 // it has an answer.
+//
+// Redis copies a write to its replicas after it has answered. When a replica becomes
+// the master in between, the key is lost and a retry runs again; min-replicas-to-write
+// in redis.conf makes that rarer.
 package redisidempotency
 
 import (
@@ -23,9 +27,11 @@ import (
 const defaultPrefix = "idempotency:"
 
 var (
+	// A client sends a command again when the answer was lost, so the key can be this
+	// token's already.
 	reserve = redis.NewScript(`
 local v = redis.call('GET', KEYS[1])
-if v then return v end
+if v and v ~= 'L' .. ARGV[1] then return v end
 redis.call('SET', KEYS[1], 'L' .. ARGV[1], 'PX', ARGV[2])
 return false
 `)
@@ -59,8 +65,9 @@ func WithPrefix(prefix string) Option {
 	return func(s *Store) { s.prefix = prefix }
 }
 
-// New returns a Store on client: a *redis.Client, *redis.ClusterClient or
-// *redis.Ring. It panics if client is nil.
+// New returns a Store on client: a *redis.Client, also one of
+// redis.NewFailoverClient for Redis Sentinel, *redis.ClusterClient or
+// *redis.Ring. It panics if client is nil. Needs Redis 7.0 or later.
 func New(client redis.UniversalClient, opts ...Option) *Store {
 	if client == nil {
 		panic("redisidempotency: client is nil")
