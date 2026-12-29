@@ -2,9 +2,11 @@ package json
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 // maxDepth is how deep arrays and objects may nest. Reading one inside another
@@ -51,6 +53,20 @@ func tooDeep(data []byte) bool {
 		case c == ']' || c == '}':
 			depth--
 		}
+	}
+	return false
+}
+
+// DeepToken reports whether a JWT nests deeper than its reader can follow. The library that
+// reads one calls encoding/json itself, before it checks the signature.
+func DeepToken(raw string) bool {
+	for range 2 {
+		part, rest, _ := strings.Cut(raw, ".")
+		b, _ := base64.RawURLEncoding.DecodeString(strings.TrimRight(part, "="))
+		if tooDeep(b) {
+			return true
+		}
+		raw = rest
 	}
 	return false
 }

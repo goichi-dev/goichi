@@ -69,6 +69,9 @@ compatibility_date = "2026-09-01"
 - A header sent twice arrives as one, its values joined by a comma, where a server reads the first.
 - The WebSocket handlers of goichi, gRPC, MQTT and everything else that listens on a port or takes over a connection do
   not work. Streams and server-sent events do, and `workers.Hub` sends to browsers over WebSockets.
+- **An open stream holds its program**, some 10 MB of the 128 MB a Worker has, so a dozen server-sent event streams fill it
+  and one client can open them. Use `workers.Hub` for what stays open, and streams for answers that end.
+- A body has 60 seconds to arrive and takes no program until it is there. A slower one is answered 408.
 - Variables, secrets and bindings come from `workers.Env`.
 
 ## What a Worker has and a server does not
@@ -163,14 +166,15 @@ r.PUT("/images/:name", func(c goichi.Context) error {
 	if kind != "image/jpeg" && kind != "image/png" {
 		return &goichi.HTTPError{Status: 400, Message: "send a JPEG or a PNG"}
 	}
-	if err := images.Put("images/"+c.Param("name"), c.Body(), kind); err != nil {
+	key := "images/" + userID(c) + "/" + c.Param("name")
+	if err := images.Put(key, c.Body(), kind); err != nil {
 		return err
 	}
 	return c.NoContent()
 }, signedIn)
 
-r.GET("/images/:name", func(c goichi.Context) error {
-	if err := images.Send(c, "images/"+c.Param("name")); err != nil {
+r.GET("/images/:user/:name", func(c goichi.Context) error {
+	if err := images.Send(c, "images/"+c.Param("user")+"/"+c.Param("name")); err != nil {
 		return err
 	}
 	c.SetHeader("Cache-Control", "public, max-age=86400")
@@ -184,6 +188,7 @@ binding = "IMAGES"
 bucket_name = "my-images"
 ```
 
+`Put` writes over what is there, so keep the files of one user under a name that no other can choose, here `userID` of your login.
 `Send` answers 404 without an object and 304 when the client has it already, and the file does not pass through the memory of the
 program. All but PDF files get `Content-Security-Policy: sandbox`, so that HTML or SVG somebody uploaded runs no scripts on your
 site; set the header again after `Send` for pages of your own. `Get` reads up to 32 MiB into memory, `Delete` takes any number of
@@ -235,6 +240,9 @@ What a browser sends is dropped, but for the text `ping`, which the room answers
 was away has missed what was sent meanwhile, so load the state again after every connect. A connection that has expired
 gets no message and is closed with the code `4001` when the next one would be sent on it; one that `Disconnect` closes gets
 the same code.
+
+A room does not count the connections of a user, and each text a browser sends other than `ping` wakes it: put
+`workers.RateLimiter` before `Connect`, with the user as its key.
 
 ### Queues
 
@@ -370,6 +378,9 @@ in a secret (`wrangler secret put ANTHROPIC_KEY`) and out of what you log.
 Package `webpush` works in a Worker as on a server, see the [README](../README.md#push-notifications). A message takes
 some 3 ms of CPU, so send to many subscribers from a queue. The Worker needs the `compatibility_date` of the client above.
 
+A Worker does not see which address a name leads to, so an endpoint under a name of your own network is called, if the Worker can
+reach it. Name the push services you take in `AllowHosts`, or set the compatibility flag `global_fetch_strictly_public`.
+
 ### Passwords
 
 ```go
@@ -381,7 +392,8 @@ ok, err := workers.VerifyPBKDF2([]byte(password), salt, 100_000, hash)
 ```
 
 The runtime computes PBKDF2-HMAC-SHA-256 itself. Cloudflare refuses more than 100,000 iterations and `wrangler dev` does not, so
-goichi refuses them in both.
+goichi refuses them in both. That is less than the 600,000 OWASP recommends for this hash: ask for long passwords, limit the
+rate of logins, and run the password through HMAC with a secret of the Worker first, so that a stolen database alone is no use.
 
 ## CPU time and size
 

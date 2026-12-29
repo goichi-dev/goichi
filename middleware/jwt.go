@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/goichi-dev/goichi/internal/netutil"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -157,6 +158,9 @@ func ValidateJWT(raw, secret string) (JWTClaims, string) {
 	}
 	if raw == "" {
 		return nil, "missing or empty token"
+	}
+	if json.DeepToken(raw) {
+		return nil, "invalid token"
 	}
 	tok, err := jwt.Parse(raw, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {

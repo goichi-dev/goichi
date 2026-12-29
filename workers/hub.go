@@ -5,9 +5,11 @@ package workers
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/goichi-dev/goichi"
 	"github.com/goichi-dev/goichi/core"
@@ -78,6 +80,9 @@ func (h *Hub) Connect(c goichi.Context, connection Connection) error {
 	if !origin.Allowed(c.RequestCtx, connection.AllowedOrigins) {
 		return &core.HTTPError{Status: core.StatusForbidden, Message: "origin not allowed"}
 	}
+	if !valid(h.room, connection.Tags) {
+		return errNotUTF8("Connect")
+	}
 	if len(connection.Tags) > maxTags {
 		return errors.New("workers: Hub.Connect: a connection has up to 10 tags")
 	}
@@ -108,31 +113,38 @@ func (h *Hub) Connect(c goichi.Context, connection Connection) error {
 // Send sends message as JSON to the connections that have one of the tags, once to each, and
 // returns how many there were.
 func (h *Hub) Send(tags []string, message any) (int, error) {
-	return h.send("Send", list(tags), message)
+	return h.send("Send", false, tags, message)
 }
 
 // SendAll sends message as JSON to every connection of the room and returns how many there
 // were.
 func (h *Hub) SendAll(message any) (int, error) {
-	return h.send("SendAll", nil, message)
+	return h.send("SendAll", true, nil, message)
 }
 
 // Disconnect closes the connections that have one of the tags with the code 4001, such as those
 // of a user who was locked out, and returns how many there were.
 func (h *Hub) Disconnect(tags ...string) (int, error) {
-	return h.order("Disconnect", list(tags), nil)
+	return h.order("Disconnect", false, tags, nil)
 }
 
-func (h *Hub) send(call string, tags, message any) (int, error) {
+func (h *Hub) send(call string, all bool, tags []string, message any) (int, error) {
 	text, err := json.Marshal(message)
 	if err != nil {
 		return 0, fmt.Errorf("workers: Hub.%s: %w", call, err)
 	}
-	return h.order(call, tags, string(text))
+	return h.order(call, all, tags, string(text))
 }
 
-func (h *Hub) order(call string, tags, text any) (int, error) {
-	count, err := await(host.Call("order", h.binding, h.room, tags, text))
+func (h *Hub) order(call string, all bool, tags []string, text any) (int, error) {
+	if !valid(h.room, tags) {
+		return 0, errNotUTF8(call)
+	}
+	var some any // null is everybody, an empty list nobody
+	if !all {
+		some = list(tags)
+	}
+	count, err := await(host.Call("order", h.binding, h.room, some, text))
 	if err != nil {
 		return 0, fmt.Errorf("workers: Hub.%s: %w", call, err)
 	}
@@ -140,6 +152,16 @@ func (h *Hub) order(call string, tags, text any) (int, error) {
 		return 0, missing("durable_objects", h.binding)
 	}
 	return count.Int(), nil
+}
+
+// valid keeps two names apart that JavaScript would read as one: it puts the same character in
+// the place of every byte that is not UTF-8.
+func valid(room string, tags []string) bool {
+	return utf8.ValidString(room) && !slices.ContainsFunc(tags, func(tag string) bool { return !utf8.ValidString(tag) })
+}
+
+func errNotUTF8(call string) error {
+	return fmt.Errorf("workers: Hub.%s: the name of a room and a tag have to be UTF-8", call)
 }
 
 func list(tags []string) []any {

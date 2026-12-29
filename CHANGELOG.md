@@ -11,6 +11,21 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.30.2] - 2026-12-29
+
+### Security
+
+All of these concern Workers only, and need the new `worker.mjs` in your build.
+
+- A request took a program, some 10 MB of the 128 MB a Worker has, before its body was there: a dozen clients that send
+  slowly filled the Worker. It takes one when the body has arrived now, and a body has 60 seconds to do so (`408`). A
+  body that broke off also cost the next request a new program.
+- A JWT nested some 7,000 deep ended the program before its signature was checked. It is refused with `401`.
+- `workers.Hub` took names of rooms and tags that are not UTF-8, which JavaScript turns into one and the same name. They
+  are an error now.
+- A header the runtime refuses, such as one with a NUL a client sent, ended the program. The request is answered 500 alone.
+- A client that sent nothing yet made the Worker take 256 KB for its body; it is 16 KB now.
+
 ## [0.30.1] - 2026-12-29
 
 ### Changed
@@ -607,7 +622,8 @@ These affect versions up to 0.25.0.
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.30.1...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.30.2...HEAD
+[0.30.2]: https://github.com/goichi-dev/goichi/releases/tag/v0.30.2
 [0.30.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.30.1
 [0.30.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.30.0
 [0.29.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.29.0

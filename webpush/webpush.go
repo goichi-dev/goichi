@@ -238,7 +238,8 @@ func (s *Sender) PublicKey() string { return s.public }
 // Send encrypts m for the browser of the subscription and gives it to its push service.
 // The error is ErrGone for a subscription to delete, a *StatusError for another refusal, and
 // one of its own for a subscription that is malformed, which a client can send you: only
-// https URLs are called, and no address outside the public Internet.
+// https URLs are called, and no address outside the public Internet. A Worker sees only an
+// address that stands in the URL, not the one a name leads to: set Config.AllowHosts there.
 func (s *Sender) Send(ctx context.Context, to Subscription, m Message) error {
 	origin, err := s.origin(to.Endpoint)
 	if err != nil {
