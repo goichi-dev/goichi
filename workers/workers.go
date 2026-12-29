@@ -58,6 +58,11 @@ type Config struct {
 	// time it was due. Only Cloudflare can start it, no request can. An error or a
 	// panic is logged and marks the run as failed; Cloudflare does not repeat it.
 	Scheduled func(cron string, at time.Time) error
+	// Queue runs for each message of the queues the Worker consumes, one after the
+	// other. An error or a panic is logged and has that message alone delivered again, until
+	// the max_retries of its queue. A message can arrive twice, so work that must not be
+	// done twice has to look at its ID or at what it holds.
+	Queue func(m *Message) error
 }
 
 // NewRouter returns a Router with panic recovery and security headers
@@ -109,6 +114,7 @@ func Serve(r *goichi.Router, configs ...Config) {
 		"waits":     js.FuncOf(func(js.Value, []js.Value) any { return len(tasks.queue) > 0 && !tasks.running }),
 		"work":      js.FuncOf(func(js.Value, []js.Value) any { go tasks.run(); return nil }),
 		"scheduled": js.FuncOf(func(_ js.Value, args []js.Value) any { settled(); go schedule(config.Scheduled, args); return nil }),
+		"message":   js.FuncOf(func(_ js.Value, args []js.Value) any { settled(); go receive(config.Queue, args); return nil }),
 	})
 	select {}
 }

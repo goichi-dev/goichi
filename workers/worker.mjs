@@ -94,6 +94,11 @@ function services(app, env) {
       await bucket.delete(keys);
       return true;
     },
+    async enqueue(name, bodies) {
+      if (typeof env[name]?.sendBatch !== "function") return undefined;
+      await env[name].sendBatch(bodies.map((body) => ({ body: JSON.parse(body), contentType: "json" })));
+      return true;
+    },
     async object(name, key, headOnly) {
       const bucket = bucketOf(env, name);
       if (!bucket) return undefined;
@@ -281,6 +286,20 @@ function respond(app, method, status, head, body, next, stop) {
   return new Response(noBody.has(status) || method === "HEAD" ? null : body, { status, headers, encodeBody });
 }
 
+// run has a program do what no request asked for, and throws when that failed.
+async function run(env, ctx, begin) {
+  const app = take(env);
+  app.ctx = ctx;
+  try {
+    await new Promise((resolve, reject) => {
+      app.end = () => reject(new Error("goichi: the program ended"));
+      begin(app, (failed) => (failed ? reject(new Error(failed)) : resolve()));
+    });
+  } finally {
+    finish(app);
+  }
+}
+
 warm();
 
 export default {
@@ -306,15 +325,18 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    const app = take(env);
-    app.ctx = ctx;
-    try {
-      await new Promise((resolve, reject) => {
-        app.end = () => reject(new Error("goichi: the program ended"));
-        app.scheduled(event.cron, event.scheduledTime, (failed) => (failed ? reject(new Error(failed)) : resolve()));
-      });
-    } finally {
-      finish(app);
+    await run(env, ctx, (app, done) => app.scheduled(event.cron, event.scheduledTime, done));
+  },
+
+  async queue(batch, env, ctx) {
+    for (const message of batch.messages) {
+      try {
+        const body = JSON.stringify(message.body) ?? "null";
+        await run(env, ctx, (app, done) => app.message(batch.queue, message.id, message.attempts, message.timestamp.getTime(), body, done));
+        message.ack();
+      } catch (error) {
+        message.retry();
+      }
     }
   },
 };
