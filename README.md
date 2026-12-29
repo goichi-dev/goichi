@@ -707,6 +707,18 @@ be combined with `EnablePortMultiplexing`. What lives in memory, such as rate li
 and sessions, is then kept per process. `Stop` in a handler stops the process that
 runs it, and the first process starts another: send that one SIGTERM to stop them all.
 
+### In Kubernetes
+
+- **Leave `Multiprocess` off in a pod**, as it is by default, and let the autoscaler add pods. The first process and
+  each child run `main`, so with 4 children in each of 3 pods every timer, worker and job that the program starts by
+  itself runs 15 times. The children also share the memory limit of one pod.
+- With it off, those jobs still run once **in every pod**. A job that must run once needs a lock that all pods share, such as
+  `pg_try_advisory_xact_lock` in the transaction that does the work
+  ([example](https://github.com/goichi-dev/goichi-orm/blob/master/docs/running.md#more-than-one-instance)), or a `CronJob` of its own.
+- What lives in memory is per pod: share [rate limits](#rate-limits), [sessions](#sessions), the
+  [cache](#a-cache-shared-by-every-instance) and [messages](#publish-and-subscribe) through Redis.
+- Outside a pod, `app.IsMaster()` is false in a child of `Multiprocess`: start such jobs only where it is true.
+
 `c.Context()` follows that: a query of a running request goes on and is cancelled
 only when the time is over, while an answer that streams (`SSE`) or a WebSocket,
 which would never finish, is told at once. Outside a shutdown, such an answer's

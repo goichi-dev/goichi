@@ -32,7 +32,10 @@ import (
 
 // ServerConfig controls the HTTP listener and process model.
 type ServerConfig struct {
-	AppName      string
+	AppName string
+	// Multiprocess runs NumChildren processes on one port, one per CPU when it is
+	// 0. Each runs main again, with the timers and workers it starts, so leave it
+	// off in a pod and add pods instead.
 	Multiprocess bool
 	NumChildren  int
 	// ShowStartup set to false prints nothing about the app at startup.
