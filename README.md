@@ -1224,6 +1224,12 @@ rdb := redis.NewFailoverClient(&redis.FailoverOptions{
 	SentinelAddrs:    []string{"10.0.0.1:26379", "10.0.0.2:26379", "10.0.0.3:26379"},
 	SentinelPassword: os.Getenv("SENTINEL_PASSWORD"),
 	Password:         os.Getenv("REDIS_PASSWORD"),
+
+	// Without these the app can stay with a Sentinel that no longer answers.
+	Dialer:        (&net.Dialer{Timeout: time.Second}).DialContext,
+	DialerRetries: 1,
+	ReadTimeout:   time.Second,
+	DialTimeout:   15 * time.Second,
 })
 
 app.Use(session.New(session.Config{Store: redisstore.New(rdb)}))
@@ -1231,10 +1237,15 @@ hub := pubsub.New(pubsub.Config{Broker: redisbroker.New(rdb)})
 ```
 
 They need Redis 7.0 or later. Every night [goichi-probes](https://github.com/goichi-dev/goichi-probes)
-kills a master and asks for a failover on Redis 7.0 and on the newest version.
+takes the master away in four ways, on Redis 7.0 and on the newest version.
 
+- **Keep the four timeouts.** go-redis (seen with v9.24.1) asks one Sentinel, and when
+  that one goes silent, as when its machine loses power together with the master, it
+  never asks another ([go-redis#4065](https://github.com/redis/go-redis/issues/4065)).
+  With these limits it does: the time to connect and to read has to be well below
+  `DialTimeout`, which is the time for the whole search.
 - **How long it takes** is up to the Sentinels: `down-after-milliseconds`, then a
-  second or two for the vote. Leave `MaxRetries` as it is: it sends a command that
+  second or two for the vote, and up to ten more when the Sentinel in use is gone too. Leave `MaxRetries` as it is: it sends a command that
   reached the old master again, to the new one.
 - **The last writes can be lost.** Redis answers before its replicas have a write, so
   a session, a counted request or the key of a running request may be missing
@@ -1244,9 +1255,11 @@ kills a master and asks for a failover on Redis 7.0 and on the newest version.
   broker needs a Redis user that may run `INFO`; without it, it can stay with an old
   master that is still up.
 - **Protect the Sentinels.** The app sends its Redis password to the address they
-  name, so whoever controls one can collect it. Give them a password of their own
+  name, so whoever controls one can collect it, or stop the app with a broken answer. Give them a password of their own
   (`requirepass` in `sentinel.conf`), keep them out of reach of clients, and use
-  `TLSConfig` where the network is not yours.
+  TLS where the network is not yours. With a `Dialer`, go-redis ignores `TLSConfig` and
+  connects in clear text: use the `DialContext` of a `tls.Dialer` that has the
+  configuration and the `net.Dialer` above.
 
 ## MCP for AI agents
 
