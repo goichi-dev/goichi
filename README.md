@@ -37,8 +37,9 @@ whichever protocol the caller speaks.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
 - **Reverse proxy, HTTP and TCP** — forward routes to upstream services, and proxy raw byte streams (Postgres, MySQL, Redis) with load balancing, health checks and stream inspection hooks.
+- **Push notifications** — Web Push to browsers without a service in between, encrypted and signed by package `webpush`.
 - **Built-in API docs** — generate OpenAPI documentation from your routes.
-- **Cloudflare Workers** — the routes of a REST app also run as a Worker, compiled to WebAssembly; starting one takes more CPU than the free plan allows, see [docs/workers.md](docs/workers.md). For a new Worker look at [goichi-rs](https://github.com/goichi-dev/goichi-rs) first: in Rust the same kind of app stays within it.
+- **Cloudflare Workers** — the routes of a REST app also run as a Worker, compiled to WebAssembly, with files in R2, queues, cron runs and WebSockets every instance can send to; starting one takes more CPU than the free plan allows, see [docs/workers.md](docs/workers.md). For a new Worker look at [goichi-rs](https://github.com/goichi-dev/goichi-rs) first: in Rust the same kind of app stays within it.
 
 ## Install
 
@@ -1277,6 +1278,37 @@ A request takes at most 30 seconds and an answer at most 10 MiB. Redirects are
 returned, not followed, unless `MaxRedirects` is set; on the way to another
 origin tokens, cookies and bodies stay behind. `HTTP2: true` is for a server that
 requires HTTP/2.
+
+## Push notifications
+
+Package `webpush` reaches browsers that allowed notifications, also while no page of the site is open. It
+needs no account with anybody, and works in a Cloudflare Worker too:
+
+```go
+import "github.com/goichi-dev/goichi/webpush"
+
+push, err := webpush.New(webpush.Config{
+	PrivateKey: os.Getenv("VAPID_PRIVATE_KEY"),
+	Subject:    "mailto:admin@example.com",
+})
+
+err = push.Send(ctx, subscription, webpush.Message{
+	Body:    []byte(`{"title":"A new order"}`),
+	TTL:     5 * time.Minute,
+	Urgency: webpush.High,
+})
+if errors.Is(err, webpush.ErrGone) {
+	// the user took the permission back: delete the subscription
+}
+```
+
+`webpush.NewKey` makes the private key, once: subscriptions belong to it. A page passes `push.PublicKey()` as
+`applicationServerKey` to `pushManager.subscribe` and sends you the result, which a `webpush.Subscription` binds from
+its JSON. The body is encrypted for that browser, up to 3,993 bytes, and reaches the `push` event of its service worker as it is.
+
+The URL in a subscription comes from the client. `Send` calls `https` only and no address outside the public Internet;
+`Config.AllowHosts` narrows it to the push services you name. Store a subscription for a signed-in user only, and only a few for each: every
+one costs a request. A refusal other than `ErrGone` is a `*webpush.StatusError`.
 
 ## net/http handlers
 

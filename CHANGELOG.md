@@ -10,6 +10,7 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Added
 
+- Package `webpush` sends Web Push notifications to browsers, from a server and from a Cloudflare Worker.
 - `workers.NewHub` keeps WebSockets open in a Durable Object that sleeps between messages, and sends to all of them or to
   those with a tag.
 - `workers.NewQueue` sends messages to a queue of Cloudflare, and `workers.Config.Queue` works through them, each delivered
