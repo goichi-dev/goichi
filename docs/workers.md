@@ -428,8 +428,10 @@ globalThis.context = { env };
 ```js
 // entry.mjs: the order matters
 import "./d1.mjs";
-export { default } from "./build/worker.mjs";
+export { default, GoichiHub } from "./build/worker.mjs";
 ```
+
+`GoichiHub` is the class of [`workers.NewHub`](#messages-to-browsers); Cloudflare looks for it in the file `main` names.
 
 `main` opens the database once for each program, which does not wait for it:
 
