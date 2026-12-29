@@ -15,7 +15,8 @@
 //
 // With redis.NewFailoverClient, for Redis Sentinel, it also returns when another
 // server became the master: the old one can stay up and keep the subscription for a
-// while, without the messages. The Redis user of the client needs INFO for that.
+// while, without the messages. The Redis user of the client needs INFO for that. The
+// README of goichi has the timeouts such a client needs.
 package redisbroker
 
 import (

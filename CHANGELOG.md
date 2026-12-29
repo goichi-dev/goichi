@@ -15,7 +15,8 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 - `pubsub/redisbroker` v0.2.0: with `redis.NewFailoverClient` the broker follows Redis Sentinel. It subscribes at the new
   master within about two seconds, also when the old one stays up, and no longer waits up to 30 seconds after a failover.
-- README: [Redis Sentinel](README.md#redis-sentinel). The Redis modules need Redis 7.0 or later.
+- README: [Redis Sentinel](README.md#redis-sentinel), with the timeouts go-redis needs to leave a Sentinel that went
+  silent. The Redis modules need Redis 7.0 or later.
 
 ### Fixed
 
