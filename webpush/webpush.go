@@ -276,7 +276,11 @@ func (s *Sender) origin(endpoint string) (string, error) {
 	if u.Scheme != "https" && (u.Scheme != "http" || !s.isPlain(u.Hostname())) {
 		return "", errors.New("webpush: the endpoint is not an https URL")
 	}
-	return u.Scheme + "://" + strings.ToLower(u.Host), nil
+	host := strings.TrimSuffix(strings.ToLower(u.Host), ":")
+	if u.Scheme == "https" {
+		host = strings.TrimSuffix(host, ":443")
+	}
+	return u.Scheme + "://" + host, nil
 }
 
 func (s *Sender) isPlain(host string) bool {
