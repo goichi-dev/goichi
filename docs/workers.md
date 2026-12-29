@@ -310,6 +310,11 @@ set. An address in a URL that is not public is refused, in any way of writing it
 `AllowHosts` when a client has a say in the URL, or at least the compatibility flag `global_fetch_strictly_public`, and keep in mind that in
 `wrangler dev` a name may lead to your machine. The client needs a `compatibility_date` of 2024-11-11 or later.
 
+### Push notifications
+
+Package `webpush` works in a Worker as on a server, see the [README](../README.md#push-notifications). A message takes
+some 2 ms of CPU, so send to many subscribers from a queue. The Worker needs the `compatibility_date` of the client above.
+
 ### Passwords
 
 ```go
