@@ -67,8 +67,8 @@ compatibility_date = "2026-09-01"
 - JSON may nest 1,000 deep, and `Bind` answers 400 to more: the stack of a Worker is small. A program that runs out of
   it, or that a panic in a goroutine ends, answers 500 and takes no other request with it. The reason is in the log.
 - A header sent twice arrives as one, its values joined by a comma, where a server reads the first.
-- WebSocket, gRPC, MQTT and everything else that listens on a port or takes over a connection does
-  not work. Streams and server-sent events do.
+- The WebSocket handlers of goichi, gRPC, MQTT and everything else that listens on a port or takes over a connection do
+  not work. Streams and server-sent events do, and `workers.Hub` sends to browsers over WebSockets.
 - Variables, secrets and bindings come from `workers.Env`.
 
 ## What a Worker has and a server does not
@@ -188,6 +188,53 @@ bucket_name = "my-images"
 program. All but PDF files get `Content-Security-Policy: sandbox`, so that HTML or SVG somebody uploaded runs no scripts on your
 site; set the header again after `Send` for pages of your own. `Get` reads up to 32 MiB into memory, `Delete` takes any number of
 keys. Lists, parts of an object and uploads in parts are methods of `workers.Env("IMAGES")`.
+
+### Messages to browsers
+
+`workers.Hub` keeps WebSockets open and sends to them from any request, cron run or queue:
+
+```go
+var shop = workers.NewHub("HUB", "shop")
+
+r.GET("/live", func(c goichi.Context) error {
+	user, err := signedIn(c)
+	if err != nil {
+		return err
+	}
+	return shop.Connect(c, workers.Connection{
+		Tags:  []string{"staff", "user-" + user.ID},
+		Until: user.Expires,
+	})
+})
+
+r.POST("/orders", func(c goichi.Context) error {
+	// ...
+	if _, err := shop.Send([]string{"staff"}, goichi.Map{"event": "order", "id": id}); err != nil {
+		return err
+	}
+	return c.NoContent()
+})
+```
+
+```toml
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "GoichiHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GoichiHub"]
+```
+
+A room is one Durable Object that all of its messages go through. It sleeps while nothing is sent, with its
+connections open. Browsers reach a room by the route you give them only: check who asks before `Connect`, and take the
+tags from what you know about the user, not from the request. A page of any site can open a WebSocket with the cookies of
+yours, so only pages of the request's own host may connect unless you list others.
+
+What a browser sends is dropped, but for the text `ping`, which the room answers `pong` without waking up. A browser that
+was away has missed what was sent meanwhile, so load the state again after every connect. A connection that has expired
+gets no message and is closed with the code `4001` when the next one would be sent on it; one that `Disconnect` closes gets
+the same code.
 
 ### Queues
 
