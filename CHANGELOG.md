@@ -10,6 +10,8 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ### Added
 
+- `workers.NewQueue` sends messages to a queue of Cloudflare, and `workers.Config.Queue` works through them, each delivered
+  again on its own when it fails.
 - `workers.NewBucket` stores, reads, deletes and sends files in a bucket of Cloudflare R2.
 
 ### Fixed

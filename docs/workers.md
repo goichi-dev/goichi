@@ -189,6 +189,50 @@ program. All but PDF files get `Content-Security-Policy: sandbox`, so that HTML 
 site; set the header again after `Send` for pages of your own. `Get` reads up to 32 MiB into memory, `Delete` takes any number of
 keys. Lists, parts of an object and uploads in parts are methods of `workers.Env("IMAGES")`.
 
+### Queues
+
+```go
+type Mail struct {
+	To    string `json:"to"`
+	Order int64  `json:"order"`
+}
+
+var mails = workers.NewQueue[Mail]("MAILS")
+
+r.POST("/orders", func(c goichi.Context) error {
+	// ...
+	return mails.Send(Mail{To: order.Email, Order: order.ID})
+})
+
+workers.Serve(r, workers.Config{
+	Queue: func(m *workers.Message) error {
+		var mail Mail
+		if err := m.Bind(&mail); err != nil {
+			return err
+		}
+		return send(context.Background(), mail)
+	},
+})
+```
+
+```toml
+[[queues.producers]]
+binding = "MAILS"
+queue = "my-mails"
+
+[[queues.consumers]]
+queue = "my-mails"
+max_retries = 3
+dead_letter_queue = "my-lost-mails"
+```
+
+Messages are worked through one after the other. An error or a panic has that message alone delivered again, up to `max_retries`
+times, after which it goes to the dead letter queue, or is gone without one. A message can arrive twice, so work that must not be done
+twice has to look at the message. `Message.Queue` tells several queues apart.
+
+A message is JSON of up to 127,900 bytes. Its integers must fit a number of JavaScript, up to 2^53: `Send` refuses larger
+ones, which would arrive changed. Send those as strings.
+
 ### Calls to other servers
 
 Package `httpclient` opens connections itself and does not work in a Worker. `workers.Client` has its rules on the

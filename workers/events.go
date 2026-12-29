@@ -80,23 +80,12 @@ func guarded(work func()) (err error) {
 }
 
 func schedule(run func(string, time.Time) error, args []js.Value) {
-	cron, at, done := args[0].String(), time.UnixMilli(int64(args[1].Float())), args[2]
-	tasks = afterwards{}
-	defer func() { tasks.over = len(tasks.queue) == 0 }()
-	var err error
-	if run == nil {
-		err = errors.New("Config.Scheduled is not set")
-	} else if crash := guarded(func() { err = run(cron, at) }); crash != nil {
-		log.Printf("[PANIC] scheduled %s: %v", cron, crash)
-		done.Invoke("goichi: the scheduled run panicked")
-		return
+	cron, at := args[0].String(), time.UnixMilli(int64(args[1].Float()))
+	var job func() error
+	if run != nil {
+		job = func() error { return run(cron, at) }
 	}
-	if err != nil {
-		log.Printf("[ERROR] scheduled %s: %s", cron, logtext.Value(err))
-		done.Invoke("goichi: the scheduled run failed")
-		return
-	}
-	done.Invoke()
+	event("scheduled "+cron, "Config.Scheduled", job, args[2])
 }
 
 // await returns what a promise resolves to, or the error it fails with.
