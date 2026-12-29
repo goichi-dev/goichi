@@ -8,6 +8,7 @@ const noBody = new Set([101, 204, 205, 304]);
 // large one of them may have grown. A Worker has 128 MB for everything.
 const maxIdleMemory = 64 << 20;
 const maxMemory = 32 << 20;
+const piece = 256 << 10;
 
 const joinHeader = "goichi-connection";
 
@@ -257,20 +258,29 @@ function crashed() {
 }
 
 async function read(request, maxBody) {
-  if (request.body && Number(request.headers.get("content-length")) > maxBody) return undefined;
-  return collect(request.body, maxBody);
+  const length = request.headers.get("content-length");
+  if (request.body && Number(length) > maxBody) return undefined;
+  return collect(request.body, maxBody, length);
 }
 
 // collect reads a stream to its end: null when there is none, undefined when it holds
-// more than max bytes.
-async function collect(stream, max) {
+// more than max bytes. It asks for large pieces, as each one costs CPU. The length somebody
+// announced only makes the first piece smaller.
+async function collect(stream, max, length) {
   if (!stream) return null;
+  const reader = stream.getReader({ mode: "byob" });
   const chunks = [];
   let size = 0;
-  for await (const chunk of stream) {
-    size += chunk.length;
+  const told = Number.parseInt(length);
+  let want = told >= 0 && told < piece ? told + 1 : piece;
+  for (;;) {
+    const { value } = await reader.readAtLeast(want, new Uint8Array(want));
+    const got = value?.length ?? 0;
+    size += got;
     if (size > max) return undefined;
-    chunks.push(chunk);
+    if (got > 0) chunks.push(value);
+    if (got < want) break;
+    want = piece;
   }
   if (chunks.length === 1) return chunks[0];
   const body = new Uint8Array(size);

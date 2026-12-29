@@ -368,7 +368,7 @@ in a secret (`wrangler secret put ANTHROPIC_KEY`) and out of what you log.
 ### Push notifications
 
 Package `webpush` works in a Worker as on a server, see the [README](../README.md#push-notifications). A message takes
-some 2 ms of CPU, so send to many subscribers from a queue. The Worker needs the `compatibility_date` of the client above.
+some 3 ms of CPU, so send to many subscribers from a queue. The Worker needs the `compatibility_date` of the client above.
 
 ### Passwords
 
@@ -390,6 +390,10 @@ API: 12 to 42 ms for a request that starts a program, 1 to 3 ms for one that a f
 request in a data center and those that overlap start one, and Cloudflare decides how long a program is kept. The free
 plan allows 10 ms per request, so an app that may not fail needs the paid plan or a server.
 Read `cpuTime` in `wrangler tail --format json` for yours; `wrangler dev` does not show it.
+
+In a program that runs already, a file from R2 took 2 to 4 ms whatever its size, reading the body of a request 1 ms up to
+100 KB, 3 ms for 1 MB and 13 ms for 4 MB, and a push notification some 3 ms for each subscriber. A queue hands over up to ten messages in one
+event, and their CPU counts together: set `max_batch_size` for work that takes several milliseconds.
 
 A REST app is about 2.6 MB gzipped, and the free plan takes 3 MB. Measure with
 `gzip -9c build/app.wasm | wc -c`.
