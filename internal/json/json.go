@@ -26,3 +26,7 @@ func Unmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
 func NewEncoder(w io.Writer) *Encoder { return json.NewEncoder(w) }
 
 func NewDecoder(r io.Reader) *Decoder { return json.NewDecoder(r) }
+
+// DeepToken reports whether a JWT nests deeper than its reader can follow, which is never
+// the case outside of WebAssembly.
+func DeepToken(string) bool { return false }

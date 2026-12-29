@@ -13,6 +13,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -133,6 +134,9 @@ func newVerifyKey(key crypto.PublicKey) (*verifyKey, error) {
 func (v *JWTVerifier) Verify(raw string) (JWTClaims, string) {
 	if raw == "" {
 		return nil, "missing or empty token"
+	}
+	if json.DeepToken(raw) {
+		return nil, "invalid token"
 	}
 	claims := jwt.MapClaims{}
 	tok, err := v.parser.ParseWithClaims(raw, claims, v.keyFor)

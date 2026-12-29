@@ -8,13 +8,19 @@ const noBody = new Set([101, 204, 205, 304]);
 // large one of them may have grown. A Worker has 128 MB for everything.
 const maxIdleMemory = 64 << 20;
 const maxMemory = 32 << 20;
+// How much of a body is asked for at first and at most.
+const firstPiece = 16 << 10;
 const piece = 256 << 10;
+const readTimeout = 60_000;
 
 const joinHeader = "goichi-connection";
 
 // The programs that answered a request and have nothing left to do.
 const idle = [];
 let idleMemory = 0;
+
+// Config.MaxRequestBodySize, once a program has told it.
+let maxBody;
 
 // A Go program answers one request at a time. Timers and streams belong to the
 // request that made them: with one program for all, a client that leaves takes
@@ -54,6 +60,7 @@ function start(env, warming = false) {
   // program may end in another one.
   go._resolveExitPromise = () => {};
   if (!app.handle) throw new Error("goichi: main has to reach workers.Serve without waiting");
+  maxBody = app.maxBody;
   return app;
 }
 
@@ -247,8 +254,8 @@ function warm() {
   }
 }
 
-function tooLarge() {
-  return Response.json({ error: "request body too large" }, { status: 413 });
+function refused(status, error) {
+  return Response.json({ error }, { status });
 }
 
 // The Go program ended before it answered: a panic outside the handler or a stack
@@ -257,30 +264,42 @@ function crashed() {
   return Response.json({ error: "internal server error" }, { status: 500 });
 }
 
-async function read(request, maxBody) {
+// read returns the body of a request, or the answer to one whose body cannot be had.
+async function read(request) {
   const length = request.headers.get("content-length");
-  if (request.body && Number(length) > maxBody) return undefined;
-  return collect(request.body, maxBody, length);
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, readTimeout, refused(408, "request timeout"))));
+  try {
+    const body = request.body && Number(length) > maxBody ? undefined : await Promise.race([collect(request.body, maxBody, length), late]);
+    return body === undefined ? refused(413, "request body too large") : body;
+  } catch {
+    return refused(400, "could not read request body");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // collect reads a stream to its end: null when there is none, undefined when it holds
-// more than max bytes. It asks for large pieces, as each one costs CPU. The length somebody
-// announced only makes the first piece smaller.
+// more than max bytes. It asks for large pieces, as each one costs CPU, once a small one was
+// full: the memory for a piece is taken before anything arrives.
 async function collect(stream, max, length) {
   if (!stream) return null;
   const reader = stream.getReader({ mode: "byob" });
   const chunks = [];
   let size = 0;
   const told = Number.parseInt(length);
-  let want = told >= 0 && told < piece ? told + 1 : piece;
+  let want = told >= 0 && told < firstPiece ? told + 1 : firstPiece;
   for (;;) {
     const { value } = await reader.readAtLeast(want, new Uint8Array(want));
     const got = value?.length ?? 0;
     size += got;
-    if (size > max) return undefined;
+    if (size > max) {
+      reader.cancel().catch(() => {});
+      return undefined;
+    }
     if (got > 0) chunks.push(value);
     if (got < want) break;
-    want = piece;
+    want = Math.min(Math.max(want, firstPiece) * 4, piece);
   }
   if (chunks.length === 1) return chunks[0];
   const body = new Uint8Array(size);
@@ -387,12 +406,12 @@ warm();
 
 export default {
   async fetch(request, env, ctx) {
+    if (maxBody === undefined) drop(take(env));
+    // A program has 10 MB or so of the memory of the Worker: a client that is slow with its
+    // body gets one when the body is there.
+    const body = await read(request);
+    if (body instanceof Response) return body;
     const app = take(env);
-    const body = await read(request, app.maxBody);
-    if (body === undefined) {
-      drop(app);
-      return tooLarge();
-    }
     const url = new URL(request.url);
     let head = "";
     for (const [key, value] of request.headers) head += key + ":" + value + "\n";
@@ -401,7 +420,15 @@ export default {
     const response = await new Promise((resolve) => {
       app.end = () => resolve(crashed());
       app.handle(request.method, url.pathname + url.search, url.host, url.protocol.slice(0, -1),
-        request.headers.get("cf-connecting-ip") ?? "", head, body, (...a) => resolve(respond(app, request.method, ...a)));
+        request.headers.get("cf-connecting-ip") ?? "", head, body, (status, head, body, next, stop) => {
+          try {
+            resolve(respond(app, request.method, status, head, body, next, stop));
+          } catch (error) {
+            console.error("goichi: the answer cannot be sent:", error);
+            stop?.();
+            resolve(crashed());
+          }
+        });
     });
     finish(app);
     return response;

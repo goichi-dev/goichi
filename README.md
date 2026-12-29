@@ -1306,8 +1306,8 @@ if errors.Is(err, webpush.ErrGone) {
 `applicationServerKey` to `pushManager.subscribe` and sends you the result, which a `webpush.Subscription` binds from
 its JSON. The body is encrypted for that browser, up to 3,993 bytes, and reaches the `push` event of its service worker as it is.
 
-The URL in a subscription comes from the client. `Send` calls `https` only and no address outside the public Internet;
-`Config.AllowHosts` narrows it to the push services you name. Store a subscription for a signed-in user only, and only a few for each: every
+The URL in a subscription comes from the client. `Send` calls `https` only and no address outside the public Internet
+(in a Worker only one that stands in the URL itself is seen); `Config.AllowHosts` narrows it to the push services you name. Store a subscription for a signed-in user only, and only a few for each: every
 one costs a request. A refusal other than `ErrGone` is a `*webpush.StatusError`.
 
 ## net/http handlers
