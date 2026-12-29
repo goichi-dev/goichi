@@ -310,6 +310,61 @@ set. An address in a URL that is not public is refused, in any way of writing it
 `AllowHosts` when a client has a say in the URL, or at least the compatibility flag `global_fetch_strictly_public`, and keep in mind that in
 `wrangler dev` a name may lead to your machine. The client needs a `compatibility_date` of 2024-11-11 or later.
 
+#### An API that takes minutes
+
+An API that thinks for minutes needs a longer timeout and a place to wait. A cron run and a queue consumer have 15 minutes, a
+request has the time its client stays, and waiting costs no CPU. This asks Claude from a queue:
+
+```go
+var claude = workers.NewClient(workers.ClientConfig{
+	AllowHosts: []string{"api.anthropic.com"},
+	Timeout:    10 * time.Minute,
+})
+
+func ask(question string) (string, error) {
+	res, err := claude.Do(context.Background(), &workers.Request{
+		Method: "POST",
+		URL:    "https://api.anthropic.com/v1/messages",
+		Header: map[string]string{
+			"x-api-key":         workers.Env("ANTHROPIC_KEY").String(),
+			"anthropic-version": "2026-10-21",
+		},
+		JSON: goichi.Map{
+			"model":      "claude-opus-5-6",
+			"max_tokens": 16000,
+			"messages":   []goichi.Map{{"role": "user", "content": question}},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	if !res.OK() {
+		return "", fmt.Errorf("claude: %d: %.200s", res.Status, res.Body)
+	}
+	var answer struct {
+		StopReason string `json:"stop_reason"`
+		Content    []struct{ Type, Text string }
+	}
+	if err := res.JSON(&answer); err != nil {
+		return "", err
+	}
+	if answer.StopReason != "end_turn" {
+		return "", fmt.Errorf("claude stopped: %s", answer.StopReason)
+	}
+	var text strings.Builder
+	for _, block := range answer.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	return text.String(), nil
+}
+```
+
+`429` and `5xx` are worth another try, which the queue gives when its consumer returns an error; the other `4xx` fail the same way again. A
+file goes to `POST /v1/files` as `multipart/form-data` with the part `file`, and `DELETE /v1/files/:id` removes it. Keep the key
+in a secret (`wrangler secret put ANTHROPIC_KEY`) and out of what you log.
+
 ### Push notifications
 
 Package `webpush` works in a Worker as on a server, see the [README](../README.md#push-notifications). A message takes
