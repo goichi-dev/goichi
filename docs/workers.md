@@ -153,6 +153,42 @@ The answer keeps the status, headers and body of the binding and gets the header
 pass through the memory of the program. With `run_worker_first = ["/api/*"]` Cloudflare sends the other files itself, which costs
 no request, but then without your middleware.
 
+### Files in R2
+
+```go
+var images = workers.NewBucket("IMAGES")
+
+r.PUT("/images/:name", func(c goichi.Context) error {
+	kind := c.Header("Content-Type")
+	if kind != "image/jpeg" && kind != "image/png" {
+		return &goichi.HTTPError{Status: 400, Message: "send a JPEG or a PNG"}
+	}
+	if err := images.Put("images/"+c.Param("name"), c.Body(), kind); err != nil {
+		return err
+	}
+	return c.NoContent()
+}, signedIn)
+
+r.GET("/images/:name", func(c goichi.Context) error {
+	if err := images.Send(c, "images/"+c.Param("name")); err != nil {
+		return err
+	}
+	c.SetHeader("Cache-Control", "public, max-age=86400")
+	return nil
+})
+```
+
+```toml
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "my-images"
+```
+
+`Send` answers 404 without an object and 304 when the client has it already, and the file does not pass through the memory of the
+program. All but PDF files get `Content-Security-Policy: sandbox`, so that HTML or SVG somebody uploaded runs no scripts on your
+site; set the header again after `Send` for pages of your own. `Get` reads up to 32 MiB into memory, `Delete` takes any number of
+keys. Lists, parts of an object and uploads in parts are methods of `workers.Env("IMAGES")`.
+
 ### Calls to other servers
 
 Package `httpclient` opens connections itself and does not work in a Worker. `workers.Client` has its rules on the

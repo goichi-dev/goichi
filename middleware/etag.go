@@ -1,11 +1,11 @@
 package middleware
 
 import (
-	"bytes"
 	"hash/crc32"
 	"strconv"
 
 	"github.com/goichi-dev/goichi/core"
+	"github.com/goichi-dev/goichi/internal/etag"
 )
 
 var etagTable = crc32.MakeTable(crc32.Castagnoli)
@@ -46,25 +46,11 @@ func ETag() core.Middleware {
 				res.Header.SetBytesV("ETag", buf)
 				tag = buf
 			}
-			if etagMatch(c.RequestCtx.Request.Header.PeekCanonical(keyIfNoneMatch), tag) {
+			if etag.Match(c.RequestCtx.Request.Header.PeekCanonical(keyIfNoneMatch), tag) {
 				res.SetStatusCode(core.StatusNotModified)
 				res.ResetBody()
 			}
 			return nil
 		}
 	}
-}
-
-func etagMatch(header, tag []byte) bool {
-	if len(header) == 0 {
-		return false
-	}
-	tag = bytes.TrimPrefix(tag, []byte("W/"))
-	for part := range bytes.SplitSeq(header, []byte(",")) {
-		part = bytes.TrimSpace(part)
-		if bytes.Equal(part, []byte("*")) || bytes.Equal(bytes.TrimPrefix(part, []byte("W/")), tag) {
-			return true
-		}
-	}
-	return false
 }

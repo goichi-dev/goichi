@@ -116,6 +116,12 @@ func Assets(c goichi.Context, binding string) error {
 		return missing("assets", binding)
 	}
 	c.Status(res.Get("status").Int())
+	fill(c, res)
+	return nil
+}
+
+// fill gives the answer of c the headers and the body of res.
+func fill(c goichi.Context, res js.Value) {
 	c.RequestCtx.Response.Header.SetNoDefaultContentType(true)
 	for line := range strings.Lines(res.Get("head").String()) {
 		key, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), ":")
@@ -124,7 +130,6 @@ func Assets(c goichi.Context, binding string) error {
 	if body := res.Get("body"); body.Truthy() {
 		c.RequestCtx.Response.SetBodyStream(&asset{body: body}, -1)
 	}
-	return nil
 }
 
 // asset is a ReadableStream. It goes back to the runtime without passing through the

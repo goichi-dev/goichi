@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/goichi-dev/goichi/internal/etag"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/valyala/fasthttp"
 )
@@ -142,7 +142,7 @@ func (c *Context) sendFS(fsys fs.FS, name, disposition string) error {
 	} else if tag := contentTag(tagBuf[:0], f, info.Size()); tag != nil {
 		modified = time.Time{}
 		h.SetBytesV(headerETag, tag)
-		if noRange && etagMatch(ctx.Request.Header.Peek(headerIfNoneMatch), tag) {
+		if noRange && etag.Match(ctx.Request.Header.Peek(headerIfNoneMatch), tag) {
 			f.Close()
 			ctx.NotModified()
 			return nil
@@ -211,20 +211,6 @@ func contentTag(dst []byte, f fs.File, size int64) []byte {
 	dst = append(dst, '-')
 	dst = strconv.AppendUint(dst, uint64(crc), 36)
 	return append(dst, '"')
-}
-
-func etagMatch(header, tag []byte) bool {
-	if len(header) == 0 {
-		return false
-	}
-	tag = bytes.TrimPrefix(tag, []byte("W/"))
-	for part := range bytes.SplitSeq(header, []byte(",")) {
-		part = bytes.TrimSpace(part)
-		if bytes.Equal(part, []byte("*")) || bytes.Equal(bytes.TrimPrefix(part, []byte("W/")), tag) {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *Context) fileNotFound() error {
