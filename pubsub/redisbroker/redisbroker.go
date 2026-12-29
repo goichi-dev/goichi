@@ -15,7 +15,7 @@
 //
 // With redis.NewFailoverClient, for Redis Sentinel, it also returns when another
 // server became the master: the old one can stay up and keep the subscription for a
-// while, without the messages.
+// while, without the messages. The Redis user of the client needs INFO for that.
 package redisbroker
 
 import (
@@ -40,6 +40,10 @@ const (
 	pingEvery = 5 * time.Second
 	// followEvery is how often Run asks a failover client which server is the master.
 	followEvery = 2 * time.Second
+	// A Hub waits longer after every error that comes within 30 s, so a Run that lost its
+	// server looks for the new master for as long as that by itself.
+	findFor   = 31 * time.Second
+	findEvery = 250 * time.Millisecond
 	// failoverAddr is what redis.NewFailoverClient has for an address.
 	failoverAddr = "FailoverClient"
 )
@@ -54,6 +58,7 @@ type Broker struct {
 	client redis.UniversalClient
 	prefix string
 	id     string
+	ran    atomic.Bool
 }
 
 // Option configures New.
@@ -65,7 +70,9 @@ func WithPrefix(prefix string) Option {
 	return func(b *Broker) { b.prefix = prefix }
 }
 
-// New returns a Broker on client: a *redis.Client or *redis.ClusterClient.
+// New returns a Broker on client: a *redis.Client, also one of
+// redis.NewFailoverClient for Redis Sentinel, or *redis.ClusterClient. Needs Redis
+// 7.0 or later.
 // It panics if client is nil or a *redis.Ring, which sends each PUBLISH to a
 // random shard while a subscription listens on one, so most messages would
 // never arrive.
@@ -102,7 +109,10 @@ func (b *Broker) Run(ctx context.Context, deliver func(topic string, data []byte
 	var master string
 	if failover != nil {
 		var err error
-		if master, err = masterOf(ctx, failover); err != nil && ctx.Err() == nil {
+		if master, err = b.find(ctx, failover); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			return err
 		}
 	}
@@ -143,6 +153,7 @@ func (b *Broker) Run(ctx context.Context, deliver func(topic string, data []byte
 			continue
 		}
 		pinged = false
+		b.ran.Store(true)
 		m, ok := msg.(*redis.Message)
 		if !ok {
 			continue
@@ -165,6 +176,21 @@ func (b *Broker) failover() *redis.Client {
 		return c
 	}
 	return nil
+}
+
+// find is masterOf, but once the broker has run it waits for a server that answers.
+func (b *Broker) find(ctx context.Context, c *redis.Client) (string, error) {
+	for start := time.Now(); ; {
+		master, err := masterOf(ctx, c)
+		if err == nil || !b.ran.Load() || time.Since(start) >= findFor {
+			return master, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(findEvery):
+		}
+	}
 }
 
 // masterOf is the run id of the master that c talks to, or "" for a replica, for a

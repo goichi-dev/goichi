@@ -36,7 +36,9 @@ func WithPrefix(prefix string) Option {
 	return func(s *Store) { s.prefix = prefix }
 }
 
-// New returns a Store on client.
+// New returns a Store on client: a *redis.Client, also one of
+// redis.NewFailoverClient for Redis Sentinel, *redis.ClusterClient or
+// *redis.Ring. Needs Redis 7.0 or later.
 func New(client redis.UniversalClient, opts ...Option) *Store {
 	s := &Store{client: client, prefix: defaultPrefix}
 	for _, o := range opts {
