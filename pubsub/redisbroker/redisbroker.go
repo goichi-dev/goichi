@@ -12,6 +12,10 @@
 //
 // Run returns an error when the connection drops or Redis stops answering
 // its pings, so the Hub reports it to Config.OnError and subscribes again.
+//
+// With redis.NewFailoverClient, for Redis Sentinel, it also returns when another
+// server became the master: the old one can stay up and keep the subscription for a
+// while, without the messages.
 package redisbroker
 
 import (
@@ -20,6 +24,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -33,9 +38,16 @@ const (
 	// pingEvery is how long Run waits for a message before it pings Redis; a
 	// ping without an answer within another pingEvery ends Run.
 	pingEvery = 5 * time.Second
+	// followEvery is how often Run asks a failover client which server is the master.
+	followEvery = 2 * time.Second
+	// failoverAddr is what redis.NewFailoverClient has for an address.
+	failoverAddr = "FailoverClient"
 )
 
-var errNoPong = errors.New("redisbroker: Redis did not answer a ping")
+var (
+	errNoPong = errors.New("redisbroker: Redis did not answer a ping")
+	errMoved  = errors.New("redisbroker: another server is the Redis master now")
+)
 
 // Broker implements goichi's pubsub.Broker on a Redis client.
 type Broker struct {
@@ -86,8 +98,25 @@ func (b *Broker) Publish(ctx context.Context, topic string, data []byte) error {
 // other instances to deliver until ctx ends. It returns an error when the
 // connection drops or Redis stops answering.
 func (b *Broker) Run(ctx context.Context, deliver func(topic string, data []byte)) error {
+	failover := b.failover()
+	var master string
+	if failover != nil {
+		var err error
+		if master, err = masterOf(ctx, failover); err != nil && ctx.Err() == nil {
+			return err
+		}
+	}
 	ps := b.client.PSubscribe(ctx, glob(b.prefix)+"*")
 	defer ps.Close()
+	var moved atomic.Bool
+	if failover != nil {
+		stopFollowing := make(chan struct{})
+		defer close(stopFollowing)
+		go follow(ctx, failover, master, stopFollowing, func() {
+			moved.Store(true)
+			_ = ps.Close()
+		})
+	}
 	stop := context.AfterFunc(ctx, func() { _ = ps.Close() })
 	defer stop()
 	pinged := false
@@ -95,6 +124,9 @@ func (b *Broker) Run(ctx context.Context, deliver func(topic string, data []byte
 		msg, err := ps.ReceiveTimeout(ctx, pingEvery)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if moved.Load() {
+			return errMoved
 		}
 		if err != nil {
 			var ne net.Error
@@ -124,6 +156,46 @@ func (b *Broker) Run(ctx context.Context, deliver func(topic string, data []byte
 			continue
 		}
 		deliver(topic, data)
+	}
+}
+
+// failover is the client when it finds its server through Sentinel, else nil.
+func (b *Broker) failover() *redis.Client {
+	if c, ok := b.client.(*redis.Client); ok && c.Options().Addr == failoverAddr {
+		return c
+	}
+	return nil
+}
+
+// masterOf is the run id of the master that c talks to, or "" for a replica, for a
+// server that still loads and when the user of c may not run INFO.
+func masterOf(ctx context.Context, c *redis.Client) (string, error) {
+	info, err := c.InfoMap(ctx, "server", "replication").Result()
+	var refused redis.Error
+	if errors.As(err, &refused) {
+		return "", nil
+	}
+	if err != nil || info["Replication"]["role"] != "master" {
+		return "", err
+	}
+	return info["Server"]["run_id"], nil
+}
+
+func follow(ctx context.Context, c *redis.Client, master string, stop <-chan struct{}, moved func()) {
+	t := time.NewTicker(followEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		if now, err := masterOf(ctx, c); err == nil && now != "" && now != master {
+			moved()
+			return
+		}
 	}
 }
 
