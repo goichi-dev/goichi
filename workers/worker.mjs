@@ -74,6 +74,36 @@ function services(app, env) {
       const { url, headers } = app.request;
       return answered(await env[name].fetch(new Request(url, { method, headers, redirect: "manual" })));
     },
+    async put(name, key, data, contentType) {
+      const bucket = bucketOf(env, name);
+      if (!bucket) return undefined;
+      await bucket.put(key, data, { httpMetadata: { contentType } });
+      return true;
+    },
+    async read(name, key, limit) {
+      const bucket = bucketOf(env, name);
+      if (!bucket) return undefined;
+      const object = await bucket.get(key);
+      if (!object) return null;
+      if (object.size > limit) throw new Error(`the object has ${object.size} bytes, more than ${limit}`);
+      return new Uint8Array(await object.arrayBuffer());
+    },
+    async remove(name, keys) {
+      const bucket = bucketOf(env, name);
+      if (!bucket) return undefined;
+      await bucket.delete(keys);
+      return true;
+    },
+    async object(name, key, headOnly) {
+      const bucket = bucketOf(env, name);
+      if (!bucket) return undefined;
+      const object = await (headOnly ? bucket.head(key) : bucket.get(key));
+      if (!object) return null;
+      const headers = new Headers({ "content-type": "application/octet-stream" });
+      object.writeHttpMetadata(headers);
+      headers.set("etag", object.httpEtag);
+      return { head: linesOf(headers), body: object.body };
+    },
     fetch(url, method, head, body, limit) {
       const control = new AbortController();
       const answer = call(url, { method, head, body, signal: control.signal }, limit);
@@ -86,14 +116,21 @@ function services(app, env) {
   };
 }
 
+function bucketOf(env, name) {
+  return typeof env[name]?.createMultipartUpload === "function" ? env[name] : undefined;
+}
+
 // answered takes an answer apart. The runtime hands out its body unpacked.
 function answered(response) {
+  return { status: response.status, head: linesOf(response.headers, ["content-length", "content-encoding"]), body: response.body };
+}
+
+function linesOf(headers, without = []) {
   let head = "";
-  for (const [key, value] of response.headers) {
-    if (key === "content-length" || key === "content-encoding") continue;
-    head += key + ":" + value + "\n";
+  for (const [key, value] of headers) {
+    if (!without.includes(key)) head += key + ":" + value + "\n";
   }
-  return { status: response.status, head, body: response.body };
+  return head;
 }
 
 async function call(url, { method, head, body, signal }, limit) {
@@ -239,7 +276,9 @@ function respond(app, method, status, head, body, next, stop) {
       cancel: () => stop(),
     });
   }
-  return new Response(noBody.has(status) || method === "HEAD" ? null : body, { status, headers });
+  // A body with a Content-Encoding is packed already. The runtime would do it once more.
+  const encodeBody = headers.has("content-encoding") ? "manual" : "automatic";
+  return new Response(noBody.has(status) || method === "HEAD" ? null : body, { status, headers, encodeBody });
 }
 
 warm();
