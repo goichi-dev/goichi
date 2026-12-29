@@ -9,6 +9,8 @@ const noBody = new Set([101, 204, 205, 304]);
 const maxIdleMemory = 64 << 20;
 const maxMemory = 32 << 20;
 
+const joinHeader = "goichi-connection";
+
 // The programs that answered a request and have nothing left to do.
 const idle = [];
 let idleMemory = 0;
@@ -99,6 +101,19 @@ function services(app, env) {
       await env[name].sendBatch(bodies.map((body) => ({ body: JSON.parse(body), contentType: "json" })));
       return true;
     },
+    upgrades: () => app.request?.headers.get("upgrade")?.toLowerCase() === "websocket",
+    async connect(name, room, tags, until) {
+      const hub = hubOf(env, name, room);
+      if (!hub) return undefined;
+      const headers = { upgrade: "websocket", [joinHeader]: encodeURIComponent(JSON.stringify({ tags, until })) };
+      app.socket = (await hub.fetch("https://hub/", { headers })).webSocket;
+      if (!app.socket) throw new Error("the room took no connection");
+      return true;
+    },
+    async order(name, room, tags, text) {
+      const hub = hubOf(env, name, room);
+      return hub && (await hub.order(tags, text));
+    },
     async object(name, key, headOnly) {
       const bucket = bucketOf(env, name);
       if (!bucket) return undefined;
@@ -123,6 +138,10 @@ function services(app, env) {
 
 function bucketOf(env, name) {
   return typeof env[name]?.createMultipartUpload === "function" ? env[name] : undefined;
+}
+
+function hubOf(env, name, room) {
+  return typeof env[name]?.idFromName === "function" ? env[name].get(env[name].idFromName(room)) : undefined;
 }
 
 // answered takes an answer apart. The runtime hands out its body unpacked.
@@ -187,7 +206,7 @@ function release(app) {
   const memory = app.go._inst.exports.mem.buffer.byteLength;
   if (memory > maxMemory || idleMemory + memory > maxIdleMemory) return;
   app.end = app.worked = () => {};
-  app.ctx = app.request = undefined;
+  app.ctx = app.request = app.socket = undefined;
   app.memory = memory;
   idleMemory += memory;
   idle.push(app);
@@ -265,6 +284,7 @@ async function collect(stream, max) {
 
 function respond(app, method, status, head, body, next, stop) {
   const headers = headersOf(head);
+  if (status === 101) return new Response(null, { status, headers, webSocket: app.socket });
   if (next) {
     app.streams = true;
     body = new ReadableStream({
@@ -297,6 +317,59 @@ async function run(env, ctx, begin) {
     });
   } finally {
     finish(app);
+  }
+}
+
+function close(socket, code, reason) {
+  try {
+    socket.close(code, reason);
+  } catch {}
+}
+
+// GoichiHub is the room of a workers.Hub. No Go program runs in it.
+export class GoichiHub extends runtime.DurableObject {
+  constructor(state, env) {
+    super(state, env);
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  fetch(request) {
+    const { tags, until } = JSON.parse(decodeURIComponent(request.headers.get(joinHeader)));
+    const { 0: client, 1: server } = new WebSocketPair();
+    this.ctx.acceptWebSocket(server, [...new Set(tags)]);
+    server.serializeAttachment(until);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // order sends text, or closes the connections when there is none.
+  order(tags, text) {
+    const found = tags ? tags.flatMap((tag) => this.ctx.getWebSockets(tag)) : this.ctx.getWebSockets();
+    let count = 0;
+    for (const socket of new Set(found)) {
+      const until = socket.deserializeAttachment();
+      if (until !== null && !(until > Date.now())) {
+        close(socket, 4001, "expired");
+        continue;
+      }
+      try {
+        if (text === null) socket.close(4001, "disconnected");
+        else socket.send(text);
+        count++;
+      } catch {
+        close(socket, 1011, "send failed");
+      }
+    }
+    return count;
+  }
+
+  webSocketMessage() {}
+
+  webSocketClose(socket, code) {
+    close(socket, code >= 3000 && code < 5000 ? code : 1000, "closed");
+  }
+
+  webSocketError(socket) {
+    close(socket, 1011, "error");
   }
 }
 

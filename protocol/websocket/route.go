@@ -18,6 +18,7 @@ import (
 	"github.com/goichi-dev/goichi/internal/detached"
 	"github.com/goichi-dev/goichi/internal/json"
 	"github.com/goichi-dev/goichi/internal/logtext"
+	"github.com/goichi-dev/goichi/internal/origin"
 	"github.com/valyala/fasthttp"
 )
 
@@ -136,7 +137,7 @@ func Handle(fn func(c *Conn) error, cfg ...Config) core.Handler {
 	upgrader := websocket.FastHTTPUpgrader{
 		Subprotocols: slices.Clone(conf.Subprotocols),
 		CheckOrigin: func(ctx *fasthttp.RequestCtx) bool {
-			return originAllowed(ctx, conf.AllowedOrigins)
+			return origin.Allowed(ctx, conf.AllowedOrigins)
 		},
 		Error: func(ctx *fasthttp.RequestCtx, status int, _ error) {
 			ctx.SetStatusCode(status)

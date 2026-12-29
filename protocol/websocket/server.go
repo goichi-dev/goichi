@@ -8,6 +8,7 @@ import (
 	"github.com/goichi-dev/goichi/internal/guard"
 	"github.com/goichi-dev/goichi/internal/logtext"
 	"github.com/goichi-dev/goichi/internal/netutil"
+	"github.com/goichi-dev/goichi/internal/origin"
 	"github.com/goichi-dev/goichi/internal/refuse"
 	"github.com/goichi-dev/goichi/middleware"
 	"github.com/valyala/fasthttp"
@@ -15,7 +16,6 @@ import (
 	"net"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -109,39 +109,7 @@ func NewWebSocketServer(config WebSocketConfig) *WebSocketServer {
 // Origin header against the configured allowlist. With no allowlist configured
 // it falls back to a same-origin policy.
 func (ws *WebSocketServer) checkOrigin(ctx *fasthttp.RequestCtx) bool {
-	return originAllowed(ctx, ws.config.AllowedOrigins)
-}
-
-func originAllowed(ctx *fasthttp.RequestCtx, allowed []string) bool {
-	origin := strings.TrimSpace(string(ctx.Request.Header.Peek("Origin")))
-	if origin == "" {
-		// Non-browser clients (and same-origin requests in some cases) omit Origin.
-		return true
-	}
-
-	for _, o := range allowed {
-		if o == "*" || strings.EqualFold(o, origin) {
-			return true
-		}
-	}
-
-	// Fall back to same-origin: compare the Origin host with the request Host.
-	if len(allowed) == 0 {
-		host := string(ctx.Host())
-		if oh := originHost(origin); oh != "" && strings.EqualFold(oh, host) {
-			return true
-		}
-	}
-
-	log.Printf("[WebSocket] Rejected connection from disallowed origin: %q", origin)
-	return false
-}
-
-func originHost(origin string) string {
-	if i := strings.Index(origin, "://"); i >= 0 {
-		return origin[i+3:]
-	}
-	return origin
+	return origin.Allowed(ctx, ws.config.AllowedOrigins)
 }
 
 // checkAuth validates the unified-auth JWT on the upgrade request when a secret
