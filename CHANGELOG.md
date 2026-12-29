@@ -8,6 +8,11 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
+with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
+
+## [0.30.0] - 2026-12-29
+
 ### Added
 
 - Package `webpush` sends Web Push notifications to browsers, from a server and from a Cloudflare Worker.
@@ -17,13 +22,12 @@ While the version is `v0.x`, breaking changes may land in any minor release.
   again on its own when it fails.
 - `workers.NewBucket` stores, reads, deletes and sends files in a bucket of Cloudflare R2.
 
+Copy the new `worker.mjs` into your build of a Worker.
+
 ### Fixed
 
 - In a Worker an answer with a `Content-Encoding`, such as one of `middleware.Compress`, was packed a second time by the
   runtime.
-
-OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
-with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
 ## [0.29.0] - 2026-12-28
 
@@ -596,7 +600,8 @@ These affect versions up to 0.25.0.
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.30.0
 [0.29.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.29.0
 [0.28.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.28.1
 [0.28.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.28.0
