@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-29
+
+Requires goichi v0.23.0 or later.
+
+### Security
+
+- **`ProxyRequest` with `PublicEndpoint` let headers of another propagator than W3C's through**, such as the client's B3
+  headers, for a request that `Filter` leaves out. Affected: v0.1.0 to v0.3.1.
+
 ## [0.3.1] - 2026-12-28
 
 Requires goichi v0.23.0 or later.
@@ -85,7 +94,8 @@ First release. Requires goichi v0.14.0 or later.
 - The query string, headers and bodies are never recorded; the client address
   comes from `Context.ClientIP`; attributes are built only for sampled spans.
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/otel/v0.3.1...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/otel/v0.3.2...HEAD
+[0.3.2]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.3.2
 [0.3.1]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.3.1
 [0.3.0]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.3.0
 [0.2.1]: https://github.com/goichi-dev/goichi/releases/tag/otel/v0.2.1
