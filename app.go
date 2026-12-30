@@ -33,9 +33,9 @@ import (
 // ServerConfig controls the HTTP listener and process model.
 type ServerConfig struct {
 	AppName string
-	// Multiprocess runs NumChildren processes on one port, one per CPU when it is
-	// 0. Each runs main again, with the timers and workers it starts, so leave it
-	// off in a pod and add pods instead.
+	// Multiprocess runs NumChildren processes on one port, GOMAXPROCS when it is 0:
+	// one per CPU the program may use. Each runs main again, with the timers and
+	// workers it starts, so leave it off in a pod and add pods instead.
 	Multiprocess bool
 	NumChildren  int
 	// ShowStartup set to false prints nothing about the app at startup.
@@ -572,7 +572,7 @@ func (a *App) checkMultiprocess() error {
 func (a *App) superviseChildren() error {
 	num := a.Config.Server.NumChildren
 	if num <= 0 {
-		num = runtime.NumCPU()
+		num = runtime.GOMAXPROCS(0)
 	}
 
 	spawn := func() (int, error) {

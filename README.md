@@ -775,7 +775,7 @@ signal handling of its own. It returns when the app has stopped, so a handler ca
 it as `go app.Stop()`. `app.Shutdown(ctx)` takes a limit of your own.
 
 `ServerConfig.Multiprocess` with `ListenGraceful` runs `NumChildren` processes on
-one port, one per CPU by default. It needs `SO_REUSEPORT`, so not Windows, and cannot
+one port, by default one per CPU the program may use (`GOMAXPROCS`). It needs `SO_REUSEPORT`, so not Windows, and cannot
 be combined with `EnablePortMultiplexing`. What lives in memory, such as rate limits
 and sessions, is then kept per process. `Stop` in a handler stops the process that
 runs it, and the first process starts another: send that one SIGTERM to stop them all.
