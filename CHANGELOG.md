@@ -35,6 +35,11 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - `middleware.RequestLog` costs a request less: with bodies kept, 5 allocations where it took 30 for a small JSON body in
   the request and in the answer. What it keeps and masks is the same.
 
+### Fixed
+
+- `ServerConfig.Multiprocess` started one process for every CPU of the machine, also in a container that may use a few of them:
+  80 processes on 6 CPUs. Without `NumChildren` it follows `GOMAXPROCS` now, which knows the limit of the container.
+
 ## [0.31.1] - 2026-12-30
 
 ### Fixed
