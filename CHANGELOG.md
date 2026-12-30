@@ -24,6 +24,13 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - README: [Redis Sentinel](README.md#redis-sentinel), with the timeouts go-redis needs to leave a Sentinel that went
   silent. The Redis modules need Redis 7.0 or later.
 
+### Security
+
+- `proxy` and `httpclient`: bytes a server sent a moment after the end of its answer were taken for the answer to the next
+  request on that connection, which may be of another client. Each connection is looked at before it is used again now,
+  over TLS too, and one with such bytes is closed. On Linux, macOS and BSD this also finds one the server has closed, which
+  took a second of idleness before, so fewer requests fail that cannot be sent twice.
+
 ### Fixed
 
 - `middleware/redisidempotency` v0.1.1: when the answer of Redis to a new key was lost and the client asked again, the
