@@ -13,6 +13,12 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Added
 
+- `middleware.NewRequestLog`: a record of every request, with the bodies when asked, handed in batches to a
+  `RequestLogWriter`. Requests never wait for it, the values of secret names are masked, and the queue is bounded by its size:
+  what does not fit while the writer is away is dropped and counted.
+- `middleware/mongolog` v0.1.0, a module of its own: writes that log to MongoDB 4.4 or later, once each also when a batch is sent again
+  after a failover, and has old records deleted (`KeepFor`).
+- README: [MongoDB](README.md#mongodb), with the official driver in handlers.
 - `pubsub/redisbroker` v0.2.0: with `redis.NewFailoverClient` the broker follows Redis Sentinel. It subscribes at the new
   master within about two seconds, also when the old one stays up, and no longer waits up to 30 seconds after a failover.
 - README: [Redis Sentinel](README.md#redis-sentinel), with the timeouts go-redis needs to leave a Sentinel that went

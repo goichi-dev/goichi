@@ -9,6 +9,7 @@ updates:
       - /pubsub/redisbroker
       - /middleware/redisidempotency
       - /middleware/rediscache
+      - /middleware/mongolog
       - /autotls
     schedule:
       interval: weekly
