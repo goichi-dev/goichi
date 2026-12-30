@@ -3,7 +3,7 @@ module github.com/goichi-dev/goichi/middleware/mongolog
 go 1.27.5
 
 require (
-	github.com/goichi-dev/goichi v0.30.2
+	github.com/goichi-dev/goichi v0.31.0
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 )
 
@@ -22,5 +22,3 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
-
-replace github.com/goichi-dev/goichi => ../..
