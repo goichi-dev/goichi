@@ -30,6 +30,10 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
   request on that connection, which may be of another client. Each connection is looked at before it is used again now,
   over TLS too, and one with such bytes is closed. On Linux, macOS and BSD this also finds one the server has closed, which
   took a second of idleness before, so fewer requests fail that cannot be sent twice.
+- **fasthttp v1.85.0.** Its security fixes reach goichi:
+  - A form of 4 MB made of short fields left some 140 MB with the server after its request. It is given back now.
+  - Trailers that arrive a few bytes at a time took quadratic CPU time.
+  - What a `net/http` handler leaves running after it returned cannot read the next request.
 
 ### Fixed
 
