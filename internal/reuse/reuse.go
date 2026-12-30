@@ -1,6 +1,9 @@
 // Package reuse gives a fasthttp client connections that notice when the server
 // closed them while they were idle. fasthttp finds out only after sending the
 // request, when a POST can no longer be sent again without carrying it out twice.
+//
+// They also notice bytes that came after the end of an answer. The next request
+// on the connection, often of another client, would get those as its answer.
 package reuse
 
 import (
@@ -60,6 +63,7 @@ func configure(dial Dial, streams bool) func(*fasthttp.HostClient) error {
 type conn struct {
 	net.Conn
 	raw     net.Conn
+	look    *look
 	host    *host
 	from    *addr
 	dial    Dial
@@ -83,7 +87,7 @@ func (c *conn) open(timeout time.Duration) error {
 	if err != nil {
 		return err
 	}
-	c.raw, c.Conn = raw, raw
+	c.raw, c.Conn, c.look = raw, raw, newLook(raw)
 	if c.host != nil {
 		c.from = &addr{Addr: raw.RemoteAddr(), conn: c, plain: addrs{local: raw.LocalAddr(), remote: raw.RemoteAddr()}}
 	}
@@ -125,7 +129,7 @@ func (c *conn) Read(b []byte) (int, error) {
 // Write sends a request, on a new connection when the server has closed this one
 // since the last answer.
 func (c *conn) Write(b []byte) (int, error) {
-	if c.answered && time.Since(c.used) >= idleCheck && c.closedByServer() {
+	if c.answered && c.useless() {
 		_ = c.raw.Close()
 		timeout := c.timeout
 		if left := time.Until(c.writeDeadline); !c.writeDeadline.IsZero() && (timeout <= 0 || left < timeout) {
@@ -141,12 +145,24 @@ func (c *conn) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-// closedByServer looks for the end of the connection, or for bytes nobody asked
-// for: both leave it of no use.
-func (c *conn) closedByServer() bool {
-	_ = c.raw.SetReadDeadline(time.Now().Add(peekTime))
+// useless looks for the end of the connection, or for bytes nobody asked for.
+func (c *conn) useless() bool {
+	if c.tls != nil && c.has(c.Conn, time.Unix(1, 0)) { // decrypted already
+		return true
+	}
+	if c.look != nil {
+		if arrived := c.look.now(); arrived || seesEnd {
+			return arrived
+		}
+	}
+	return time.Since(c.used) >= idleCheck && c.has(c.raw, time.Now().Add(peekTime))
+}
+
+// has reports whether from has anything to read until then, its end included.
+func (c *conn) has(from net.Conn, until time.Time) bool {
+	_ = c.raw.SetReadDeadline(until)
 	var b [1]byte
-	n, err := c.raw.Read(b[:])
+	n, err := from.Read(b[:])
 	_ = c.raw.SetReadDeadline(c.readDeadline)
 	return n > 0 || !errors.Is(err, os.ErrDeadlineExceeded)
 }
