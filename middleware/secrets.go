@@ -18,7 +18,10 @@ var (
 		"pwd", "passcode", "authorization", "cookie", "setcookie", "session", "sessionid", "jwt", "otp", "totp", "pin",
 		"codeverifier", "clientassertion", "assertion", "signature", "sig", "cvv", "cvc", "cardnumber",
 	}
-	secretWords = []string{"password", "passwd", "passphrase", "secret", "apikey", "privatekey", "credential"}
+	secretWords = [][]byte{
+		[]byte("password"), []byte("passwd"), []byte("passphrase"), []byte("secret"), []byte("apikey"),
+		[]byte("privatekey"), []byte("credential"),
+	}
 )
 
 type secretNames map[string]struct{}
@@ -52,14 +55,14 @@ func plainName(name string) string {
 
 // has says whether name, or a part of a name such as user[password] or
 // user.password, is secret.
-func (s secretNames) has(name string) bool {
+func (s secretNames) has(name []byte) bool {
 	if s.one(name) {
 		return true
 	}
-	if !strings.ContainsAny(name, "[].") {
+	if !bytes.ContainsAny(name, "[].") {
 		return false
 	}
-	for part := range strings.FieldsFuncSeq(name, func(r rune) bool { return r == '[' || r == ']' || r == '.' }) {
+	for part := range bytes.FieldsFuncSeq(name, func(r rune) bool { return r == '[' || r == ']' || r == '.' }) {
 		if s.one(part) {
 			return true
 		}
@@ -67,13 +70,31 @@ func (s secretNames) has(name string) bool {
 	return false
 }
 
-func (s secretNames) one(name string) bool {
-	name = plainName(name)
-	if _, ok := s[name]; ok || strings.HasSuffix(name, "token") {
+func (s secretNames) one(name []byte) bool {
+	var buf [64]byte
+	plain := buf[:0]
+	for _, b := range name {
+		if b >= utf8.RuneSelf || len(plain) == len(buf) {
+			return s.plain([]byte(plainName(string(name))))
+		}
+		switch {
+		case b == '_' || b == '-' || b == ' ':
+			continue
+		case 'A' <= b && b <= 'Z':
+			b += 'a' - 'A'
+		}
+		plain = append(plain, b)
+	}
+	return s.plain(plain)
+}
+
+// plain is one for a name as plainName writes it.
+func (s secretNames) plain(name []byte) bool {
+	if _, ok := s[string(name)]; ok || bytes.HasSuffix(name, []byte("token")) {
 		return true
 	}
 	for _, w := range secretWords {
-		if strings.Contains(name, w) {
+		if bytes.Contains(name, w) {
 			return true
 		}
 	}
@@ -83,7 +104,7 @@ func (s secretNames) one(name string) bool {
 // path masks the parameters of a route with a secret name, such as :token.
 func (s secretNames) path(path string, params []core.Param) string {
 	for _, p := range params {
-		if p.Value != "" && s.one(p.Key) {
+		if p.Value != "" && s.one([]byte(p.Key)) {
 			path = strings.ReplaceAll(path, p.Value, secretMask)
 		}
 	}
@@ -97,7 +118,11 @@ func (s secretNames) body(contentType, body []byte, limit int) keptText {
 		return keptText{}
 	}
 	mime, _, _ := bytes.Cut(contentType, []byte(";"))
-	mime = bytes.ToLower(bytes.TrimSpace(mime))
+	mime = bytes.TrimSpace(mime)
+	if string(mime) == "application/json" {
+		return s.json(body, limit)
+	}
+	mime = bytes.ToLower(mime)
 	switch {
 	case bytes.Equal(mime, []byte("application/json")) || bytes.HasSuffix(mime, []byte("+json")):
 		return s.json(body, limit)
@@ -110,31 +135,44 @@ func (s secretNames) body(contentType, body []byte, limit int) keptText {
 // form masks a query string or a URL-encoded form. There code is that of a login
 // with OAuth; in JSON it mostly is the code of an error.
 func (s secretNames) form(raw []byte, limit int) keptText {
-	var out strings.Builder
+	var buf [256]byte
+	out := buf[:0]
 	for pair := range bytes.SplitSeq(raw, []byte("&")) {
-		if out.Len() > limit {
+		if len(out) > limit {
 			break
 		}
 		if len(pair) == 0 {
 			continue
 		}
-		if out.Len() > 0 {
-			out.WriteByte('&')
+		if len(out) > 0 {
+			out = append(out, '&')
 		}
 		name, value, has := bytes.Cut(pair, []byte("="))
-		out.Write(name)
+		out = append(out, name...)
 		if !has {
 			continue
 		}
-		out.WriteByte('=')
-		plain, err := url.QueryUnescape(string(name))
-		if err != nil || plain == "code" || s.has(plain) {
-			out.WriteString(secretMask)
+		out = append(out, '=')
+		if s.formName(name) {
+			out = append(out, secretMask...)
 			continue
 		}
-		out.Write(value)
+		out = append(out, value...)
 	}
-	return cutText([]byte(out.String()), limit, false)
+	return cutText(out, limit, false)
+}
+
+// formName says whether the value of a name in a form is masked, as it is when
+// the name cannot be read.
+func (s secretNames) formName(name []byte) bool {
+	if bytes.ContainsAny(name, "%+") {
+		plain, err := url.QueryUnescape(string(name))
+		if err != nil {
+			return true
+		}
+		name = []byte(plain)
+	}
+	return string(name) == "code" || s.has(name)
 }
 
 func cutText(b []byte, limit int, cut bool) keptText {
