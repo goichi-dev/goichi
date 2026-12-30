@@ -42,6 +42,31 @@ func (g *Group) DELETE(path string, h Handler, m ...Middleware) *Route {
 	return g.router.addRoute("DELETE", g.fullPath(path), h, g.merge(m)...)
 }
 
+func (g *Group) HEAD(path string, h Handler, m ...Middleware) *Route {
+	return g.router.addRoute("HEAD", g.fullPath(path), h, g.merge(m)...)
+}
+
+func (g *Group) OPTIONS(path string, h Handler, m ...Middleware) *Route {
+	return g.router.addRoute("OPTIONS", g.fullPath(path), h, g.merge(m)...)
+}
+
+// NotFound answers the requests below the group's prefix that no route takes, behind
+// the group's middleware. Without it they skip that middleware, as the app answers
+// them, and a client without a token learns from a 404 which paths do not exist:
+//
+//	admin := app.Group("/admin", auth)
+//	admin.NotFound(nil) // 401 without a token, for paths that do not exist too
+//
+// The status is already 404 when h runs. A nil h leaves the answer to the app's
+// SetNotFound, and a path that exists for other methods is always answered by
+// SetMethodNotAllowed, also behind the group's middleware. An OPTIONS request to a path that
+// exists is still answered with 204. SetJWTAuth does not run here: give the
+// group middleware.JWT. Of nested groups the innermost with a NotFound answers;
+// a second NotFound for the same prefix panics.
+func (g *Group) NotFound(h Handler) {
+	g.router.addUnknown(g.fullPath(""), h, g.merge(nil))
+}
+
 func (g *Group) ANY(path string, h Handler, m ...Middleware) Routes {
 	methods := []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"}
 	routes := make(Routes, len(methods))

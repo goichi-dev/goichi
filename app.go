@@ -68,6 +68,14 @@ type ServerConfig struct {
 	// (4096). Requests with larger headers get 431.
 	ReadBufferSize int
 
+	// RequestError gives the answer to a request the server could not read, which
+	// no route, middleware or SetErrorHandler ever sees: 400 for a malformed one,
+	// 413 for a body over MaxRequestBodySize, 431 for headers over ReadBufferSize
+	// and 408 for one that came too slowly, where there is still an answer to give. It is
+	// called once for each of them when the app starts, before any request, and
+	// an empty body keeps goichi's {"error":"..."}.
+	RequestError func(status int) (contentType string, body []byte)
+
 	// TrustedProxies lists the reverse proxies, as IP addresses or CIDR ranges, or
 	// "unix" for the proxy that connects to a Unix socket given to App.Serve,
 	// whose ProxyHeader Context.ClientIP believes. Empty trusts nobody, and
@@ -292,7 +300,7 @@ func New(configs ...Config) *App {
 		app.Router.Proxies = trust
 	}
 
-	if config.JSON.Marshal != nil || config.JSON.Unmarshal != nil {
+	if config.JSON.Marshal != nil || config.JSON.Unmarshal != nil || config.JSON.RequireContentType {
 		codec := config.JSON
 		app.Router.JSONCodec = &codec
 	}
@@ -437,6 +445,19 @@ func (a *App) PATCH(path string, h Handler, m ...Middleware) *Route {
 // DELETE registers a handler for DELETE requests to path.
 func (a *App) DELETE(path string, h Handler, m ...Middleware) *Route {
 	return a.Router.DELETE(path, h, m...)
+}
+
+// HEAD registers a handler for HEAD requests to path. Without one the GET route
+// of the path answers them, and its body is left out.
+func (a *App) HEAD(path string, h Handler, m ...Middleware) *Route {
+	return a.Router.HEAD(path, h, m...)
+}
+
+// OPTIONS registers a handler for OPTIONS requests to path. Without one the router
+// answers them with 204 and the Allow header. A CORS preflight does not reach
+// either when middleware.CORS is installed.
+func (a *App) OPTIONS(path string, h Handler, m ...Middleware) *Route {
+	return a.Router.OPTIONS(path, h, m...)
 }
 
 // ANY registers the same handler for every common HTTP method.
@@ -714,7 +735,7 @@ func (a *App) newServer() *fasthttp.Server {
 		MaxConnsPerIP:         a.Config.Server.MaxConnsPerIP,
 		MaxRequestsPerConn:    a.Config.Server.MaxRequestsPerConn,
 		ReadBufferSize:        a.Config.Server.ReadBufferSize,
-		ErrorHandler:          netutil.RequestError,
+		ErrorHandler:          netutil.RequestErrorWith(a.Config.Server.RequestError),
 		CloseOnShutdown:       true,
 		Name:                  a.Config.Server.ServerHeader,
 		NoDefaultServerHeader: a.Config.Server.ServerHeader == "",

@@ -11,8 +11,27 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Security
+
+- `middleware.CORS` asked `AllowOriginFunc` about any text in `Origin`, and sent it back when the function allowed it. A check
+  by pattern or by suffix can be led past with characters some browsers keep in a host name, such as
+  `https://app.example.com'.evil.example`. The function is only asked about a scheme, a host of letters, digits, `-`, `.` and `_`
+  or an IP address, and a port.
+
+### Added
+
+- `Group.NotFound`: a group answers the paths and methods below it that no route takes, behind its own middleware. A client
+  without a token could tell by a `404` which paths do not exist.
+- `HEAD` and `OPTIONS` on `App`, `Group` and `Router`, for a route of their own; `ANY` was the only way.
+- `ServerConfig.RequestError`: the body for a request that could not be read, `400`, `408`, `413` or `431`, in the form the rest of an API
+  has.
+- `JSONCodec.RequireContentType`: `Bind` refuses a body that does not say it is JSON or a form. By default it is still
+  tried as JSON.
+
 ### Changed
 
+- `middleware.CORS` answers an `OPTIONS` request only when it is a preflight, with `Origin` and `Access-Control-Request-Method`. Any
+  other goes on to the route, or gets the `204` with an `Allow` header the router sends without CORS.
 - `middleware.RequestLog` costs a request less: with bodies kept, 5 allocations where it took 30 for a small JSON body in
   the request and in the answer. What it keeps and masks is the same.
 

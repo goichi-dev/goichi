@@ -1,6 +1,7 @@
 package netutil
 
 import (
+	"bytes"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -27,7 +28,29 @@ var TooLarge = time.Unix(0, 413)
 
 // RequestError answers a request that could not be read. It is the ErrorHandler of
 // every fasthttp.Server in goichi.
-func RequestError(ctx *fasthttp.RequestCtx, err error) {
+func RequestError(ctx *fasthttp.RequestCtx, err error) { requestError(ctx, err, nil) }
+
+type refusal struct {
+	contentType string
+	body        []byte
+}
+
+// RequestErrorWith is RequestError with the answers of an app. They are asked for once,
+// before there is a request: what is sent depends on nothing a client wrote.
+func RequestErrorWith(answer func(status int) (contentType string, body []byte)) func(*fasthttp.RequestCtx, error) {
+	if answer == nil {
+		return RequestError
+	}
+	answers := make(map[int]refusal, 4)
+	for _, status := range [...]int{core.StatusBadRequest, fasthttp.StatusRequestTimeout, fasthttp.StatusRequestEntityTooLarge, fasthttp.StatusRequestHeaderFieldsTooLarge} {
+		if ct, body := answer(status); len(body) > 0 {
+			answers[status] = refusal{contentType: ct, body: bytes.Clone(body)}
+		}
+	}
+	return func(ctx *fasthttp.RequestCtx, err error) { requestError(ctx, err, answers) }
+}
+
+func requestError(ctx *fasthttp.RequestCtx, err error, answers map[int]refusal) {
 	status, msg := core.StatusBadRequest, "malformed request"
 	if _, ok := errors.AsType[*fasthttp.ErrSmallBuffer](err); ok {
 		status, msg = fasthttp.StatusRequestHeaderFieldsTooLarge, "request header too large"
@@ -37,7 +60,12 @@ func RequestError(ctx *fasthttp.RequestCtx, err error) {
 		status, msg = fasthttp.StatusRequestTimeout, "request timeout"
 	}
 	ctx.SetStatusCode(status)
-	_ = core.WriteJSONError(ctx, msg)
+	if own, ok := answers[status]; ok {
+		ctx.SetContentType(own.contentType)
+		ctx.SetBody(own.body)
+	} else {
+		_ = core.WriteJSONError(ctx, msg)
+	}
 	tooLarge := status == fasthttp.StatusRequestEntityTooLarge || status == fasthttp.StatusRequestHeaderFieldsTooLarge
 	if conn := ctx.Conn(); tooLarge && conn != nil {
 		_ = conn.SetReadDeadline(TooLarge)

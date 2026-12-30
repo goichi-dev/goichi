@@ -19,6 +19,9 @@ var (
 	fileHeaderType  = reflect.TypeFor[*multipart.FileHeader]()
 	fileHeadersType = reflect.TypeFor[[]*multipart.FileHeader]()
 	bindPlans       sync.Map
+
+	errContentType = errors.New("the Content-Type of the body is neither JSON nor a form")
+	errNoBody      = errors.New("the body is empty")
 )
 
 // BindError reports a request Bind could not read: a malformed body, or a
@@ -83,6 +86,8 @@ func (f *formValues) files(key string) []*multipart.FileHeader {
 // against the struct's validate tags, or by the app's own validator when it has
 // one.
 //
+// JSONCodec.RequireContentType makes Bind refuse a body of another type instead.
+//
 // A body or value that cannot be read is a *BindError and a failed check a
 // *ValidationError; returned from a handler they become 400 and 422.
 func (c *Context) Bind(v any) error {
@@ -112,6 +117,14 @@ func (c *Context) Bind(v any) error {
 		form = &formValues{mf: mf}
 	default:
 		body := c.RequestCtx.PostBody()
+		if c.Codec != nil && c.Codec.RequireContentType {
+			switch isJSON := isJSONType(ct); {
+			case !isJSON && len(body) > 0:
+				return &BindError{Err: errContentType}
+			case isJSON && len(body) == 0:
+				return &BindError{Err: errNoBody}
+			}
+		}
 		if len(body) == 0 {
 			break
 		}
@@ -492,6 +505,20 @@ func hasMediaType(ct []byte, mt string) bool {
 		return false
 	}
 	return len(ct) == len(mt) || ct[len(mt)] == ';' || ct[len(mt)] == ' '
+}
+
+// isJSONType reports whether ct is application/json or application/<name>+json.
+func isJSONType(ct []byte) bool {
+	if i := bytes.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	ct = bytes.Trim(ct, " \t")
+	const app, suffix = "application/", "+json"
+	if len(ct) < len(app) || !bytes.EqualFold(ct[:len(app)], []byte(app)) {
+		return false
+	}
+	name := ct[len(app):]
+	return bytes.EqualFold(name, []byte("json")) || len(name) > len(suffix) && bytes.EqualFold(name[len(name)-len(suffix):], []byte(suffix))
 }
 
 // headerList reads the lines of a header as one comma-separated list, as RFC

@@ -128,6 +128,16 @@ app.SetNotFound(func(c goichi.Context) error {
 })
 ```
 
+A group can do so for the paths below it, behind its own middleware. Without that a
+client with no token gets `401` for the paths that exist and `404` for the others,
+and so learns which is which:
+
+```go
+admin := app.Group("/admin", auth)
+admin.GET("/users", listUsers)
+admin.NotFound(nil) // /admin/none is a 401 without a token too; nil keeps the app's 404
+```
+
 `SetMethodNotAllowed` does the same for a `405`, and `SetErrorHandler` replaces the
 answer to every error a handler returns. `app.EnableHealthCheck("/health")` adds a
 liveness endpoint that needs no token.
@@ -197,7 +207,9 @@ the types are looked at once, when the route is added.
 body is read by its `Content-Type`: a form (`application/x-www-form-urlencoded`
 or `multipart/form-data`) fills the fields tagged `form`, anything else is
 decoded as JSON. Fields tagged `query`, `param` and `header` come from the URL
-and the headers, never from the body unless they also have a `json` tag:
+and the headers, never from the body unless they also have a `json` tag. With
+`JSON: goichi.JSONCodec{RequireContentType: true}` in the `Config` a body that does
+not say it is JSON is a `400` instead of being tried as JSON:
 
 ```go
 type CreateOrder struct {
@@ -432,7 +444,8 @@ app.Use(middleware.CORS(middleware.CORSConfig{
 
 With `AllowCredentials` every allowed origin can act as the signed-in user, so
 combining it with `"*"` or `"null"` panics at startup, and an `AllowOriginFunc`
-must compare the whole origin. Clients that send a token in `Authorization` do
+must compare the whole origin. It is only asked about text that is written as an
+origin. Clients that send a token in `Authorization` do
 not need it.
 
 ### Logging
@@ -663,6 +676,18 @@ defaults. After a `413` or `431` the connection is closed, but goichi first read
 for up to 30 seconds, or `ReadTimeout` when that is shorter: a client that is still
 sending gets the answer and not a connection reset. GraphQL, MCP and WebSocket
 servers on a port of their own do so too.
+
+No route or middleware sees a request that could not be read, nor does
+`SetErrorHandler`. To answer it as the rest of your API does, give the body for
+each status. It is asked for once, when the app starts:
+
+```go
+goichi.ServerConfig{
+	RequestError: func(status int) (string, []byte) { // 400, 408, 413 or 431
+		return "application/json", fmt.Appendf(nil, `{"code":"HTTP_%d"}`, status)
+	},
+}
+```
 
 Responses carry no `Server` header, which would tell a scanner what to look up;
 `ServerHeader` sets one.
