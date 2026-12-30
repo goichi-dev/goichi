@@ -1361,6 +1361,10 @@ app.OnShutdown(func() {
 - **Ask for majority on MongoDB 4.4.** There a write counts before another member of the
   replica set has it, and is gone when the primary dies in that moment: use
   `SetWriteConcern(writeconcern.Majority())`, the default from MongoDB 5.0 on.
+- **Room for a primary that hangs.** One that dies is replaced in seconds. While one hangs, the other
+  members may go on reading from it for up to a minute (`oplogInitialFindMaxSeconds` of `mongod`), and
+  no write reaches a majority until they stop. Set `MaxBytes` of the request log to what comes in that
+  time, or records are dropped.
 - **Close the request log first.** `OnShutdown` runs its functions in order, so register
   `requests.Close` before `Disconnect`.
 
