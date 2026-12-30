@@ -88,7 +88,8 @@ type RequestLogConfig struct {
 	Writer RequestLogWriter
 	// Bodies keeps the bodies of requests and answers too. They often hold
 	// personal data: name what must not be stored in Secrets, and see to who
-	// can read the log.
+	// can read the log. A program built with GOEXPERIMENT=nojsonv2 keeps no
+	// JSON.
 	Bodies bool
 	// MaxBody is the longest body kept, 64 KiB by default. The rest is cut.
 	MaxBody int
