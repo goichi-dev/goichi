@@ -27,9 +27,7 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 ### Security
 
 - **fasthttp v1.85.0.** Its security fixes reach goichi:
-  - The proxy closes a connection to an upstream whose answer had both `Content-Length` and `Transfer-Encoding`, or was
-    followed by more bytes. The rest could be taken for the answer to the next request.
-  - A form of millions of short fields left some 130 MB with the server after its request. It is given back now.
+  - A form of 4 MB made of short fields left some 140 MB with the server after its request. It is given back now.
   - Trailers that arrive a few bytes at a time took quadratic CPU time.
   - What a `net/http` handler leaves running after it returned cannot read the next request.
 
