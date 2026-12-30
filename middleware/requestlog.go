@@ -134,6 +134,9 @@ type RequestLogStats struct {
 //	requests := middleware.NewRequestLog(middleware.RequestLogConfig{Writer: w})
 //	app.Use(requests.Middleware())
 //	app.OnShutdown(requests.Close)
+//
+// It is for servers. A Cloudflare Worker may be stopped once a request is
+// answered, and the records that wait are lost with it.
 type RequestLog struct {
 	conf      RequestLogConfig
 	secrets   secretNames
