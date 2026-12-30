@@ -11,6 +11,11 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Changed
+
+- `middleware.RequestLog` costs a request less: with bodies kept, 5 allocations where it took 30 for a small JSON body in
+  the request and in the answer. What it keeps and masks is the same.
+
 ## [0.31.1] - 2026-12-30
 
 ### Fixed

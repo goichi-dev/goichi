@@ -261,8 +261,8 @@ func (l *RequestLog) record(c *core.Context, start time.Time, status int, panick
 	r := RequestRecord{
 		Time:          start,
 		Duration:      time.Since(start),
-		Method:        shortText(rc.Method()),
-		Path:          shortText([]byte(l.secrets.path(string(rc.Path()), c.Params))),
+		Method:        methodName(rc.Method()),
+		Path:          shortString(l.secrets.path(string(rc.Path()), c.Params)),
 		Query:         l.secrets.form(rc.URI().QueryString(), maxRequestLogText).text,
 		Route:         c.Route,
 		Status:        status,
@@ -371,11 +371,12 @@ func (l *RequestLog) flush(least int) {
 			l.mu.Unlock()
 			return
 		}
-		n := min(len(l.queue), l.conf.BatchSize)
-		batch := slices.Clone(l.queue[:n])
-		clear(l.queue[:n])
-		l.queue = l.queue[n:]
-		if len(l.queue) == 0 {
+		batch := l.queue
+		if n := l.conf.BatchSize; len(batch) > n {
+			batch = slices.Clone(batch[:n])
+			clear(l.queue[:n])
+			l.queue = l.queue[n:]
+		} else {
 			l.queue = nil
 		}
 		l.mu.Unlock()
@@ -460,8 +461,21 @@ func (l *RequestLog) report() {
 }
 
 func shortText(b []byte) string {
-	if len(b) > maxRequestLogText {
-		b = b[:maxRequestLogText]
+	return strings.ToValidUTF8(string(b[:min(len(b), maxRequestLogText)]), "\uFFFD")
+}
+
+func shortString(s string) string {
+	if len(s) > maxRequestLogText {
+		s = strings.Clone(s[:maxRequestLogText])
 	}
-	return strings.ToValidUTF8(string(b), "\uFFFD")
+	return strings.ToValidUTF8(s, "\uFFFD")
+}
+
+func methodName(b []byte) string {
+	for _, m := range [...]string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} {
+		if string(b) == m {
+			return m
+		}
+	}
+	return shortText(b)
 }
