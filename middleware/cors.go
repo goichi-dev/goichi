@@ -1,9 +1,13 @@
 package middleware
 
 import (
+	"bytes"
 	"github.com/goichi-dev/goichi/core"
 	"strings"
 )
+
+// maxOrigin is longer than any origin with a host DNS can hold.
+const maxOrigin = 320
 
 // CORSConfig controls cross-origin access. No origin is allowed until
 // AllowOrigins or AllowOriginFunc is set.
@@ -13,8 +17,9 @@ type CORSConfig struct {
 	// "https://app.example.com". Compare the whole origin: a check for a suffix
 	// without its leading dot also allows https://evilexample.com. It is never
 	// called for a request without an Origin header or for the origin "null",
-	// which any site can send from a sandboxed frame. It runs on every
-	// cross-origin request and must be safe for concurrent use.
+	// which any site can send from a sandboxed frame, nor for a text no browser
+	// sends, such as "https://a.example, https://b.example" or one with a path. It
+	// runs on every cross-origin request and must be safe for concurrent use.
 	AllowOriginFunc func(origin string) bool
 	// AllowMethods lists the methods a page may use besides GET, HEAD and POST,
 	// which browsers always allow. Empty in a CORSConfig of your own allows no
@@ -44,7 +49,8 @@ var DefaultCORSConfig = CORSConfig{
 
 // CORS answers preflight requests and adds the access-control headers. The
 // router dispatches OPTIONS to this middleware automatically, so preflight works
-// without declaring OPTIONS routes. It panics when AllowCredentials is combined
+// without declaring OPTIONS routes. An OPTIONS request that is no preflight, without
+// Origin or Access-Control-Request-Method, goes on to the route. It panics when AllowCredentials is combined
 // with the origin "*" or "null", which would open the app to every site.
 func CORS(cfg ...CORSConfig) core.Middleware {
 	c := DefaultCORSConfig
@@ -75,7 +81,7 @@ func CORS(cfg ...CORSConfig) core.Middleware {
 				}
 			}
 
-			if allowed == "" && c.AllowOriginFunc != nil && len(origin) > 0 && string(origin) != "null" {
+			if allowed == "" && c.AllowOriginFunc != nil && isOrigin(origin) {
 				if o := string(origin); c.AllowOriginFunc(o) {
 					allowed = o
 				}
@@ -102,7 +108,8 @@ func CORS(cfg ...CORSConfig) core.Middleware {
 				}
 			}
 
-			if string(ctx.RequestCtx.Method()) == "OPTIONS" {
+			if string(ctx.RequestCtx.Method()) == "OPTIONS" && len(origin) > 0 &&
+				len(ctx.RequestCtx.Request.Header.PeekCanonical(keyRequestMethod)) > 0 {
 				ctx.RequestCtx.SetStatusCode(core.StatusNoContent)
 				return nil
 			}
@@ -110,6 +117,66 @@ func CORS(cfg ...CORSConfig) core.Middleware {
 			return next(ctx)
 		}
 	}
+}
+
+// isOrigin reports whether b is written as browsers write an origin: a scheme, a
+// host and maybe a port. The host has only the characters of names and addresses,
+// since Safari sends hosts such as "app.example.com'.evil.example", which get past
+// many patterns.
+func isOrigin(b []byte) bool {
+	scheme, host, ok := bytes.Cut(b, []byte("://"))
+	if !ok || len(scheme) == 0 || len(host) == 0 || len(b) > maxOrigin {
+		return false
+	}
+	for i, ch := range scheme {
+		letter := isAlnum(ch) && ch > '9'
+		if !letter && (i == 0 || !isAlnum(ch) && ch != '+' && ch != '-' && ch != '.') {
+			return false
+		}
+	}
+	if host[0] == '[' {
+		end := bytes.IndexByte(host, ']')
+		if end < 0 {
+			return false
+		}
+		for _, ch := range host[1:end] {
+			if !isAlnum(ch) && ch != ':' && ch != '.' {
+				return false
+			}
+		}
+		if host = host[end+1:]; len(host) == 0 {
+			return end > 1
+		}
+		return end > 1 && isPort(host)
+	}
+	if i := bytes.IndexByte(host, ':'); i >= 0 {
+		if !isPort(host[i:]) {
+			return false
+		}
+		host = host[:i]
+	}
+	for _, ch := range host {
+		if !isAlnum(ch) && ch != '-' && ch != '.' && ch != '_' {
+			return false
+		}
+	}
+	return len(host) > 0
+}
+
+func isPort(b []byte) bool {
+	if len(b) < 2 || len(b) > 6 || b[0] != ':' {
+		return false
+	}
+	for _, ch := range b[1:] {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isAlnum(ch byte) bool {
+	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9'
 }
 
 func itoa(n int) string {

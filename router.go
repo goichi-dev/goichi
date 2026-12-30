@@ -3,6 +3,7 @@ package goichi
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -47,6 +48,8 @@ type Router struct {
 	authMiddleware Middleware
 
 	entries []*routeEntry
+	unknown []unknownPaths
+	areas   *node
 
 	// Routes describes every registered route. It backs the generated OpenAPI
 	// document and is safe to read after registration.
@@ -112,6 +115,13 @@ type fallbackHandlers struct {
 	options    Handler
 }
 
+// unknownPaths is a group that answers the requests no route of it takes.
+type unknownPaths struct {
+	prefix  string
+	handler Handler
+	mws     []Middleware
+}
+
 // RouteInfo is the metadata describing a single registered route.
 type RouteInfo struct {
 	Method        string
@@ -174,6 +184,19 @@ func (r *Router) PATCH(path string, h Handler, m ...Middleware) *Route {
 // DELETE registers a handler for DELETE requests to path.
 func (r *Router) DELETE(path string, h Handler, m ...Middleware) *Route {
 	return r.addRoute("DELETE", path, h, m...)
+}
+
+// HEAD registers a handler for HEAD requests to path. Without one the GET route
+// of the path answers them, and its body is left out.
+func (r *Router) HEAD(path string, h Handler, m ...Middleware) *Route {
+	return r.addRoute("HEAD", path, h, m...)
+}
+
+// OPTIONS registers a handler for OPTIONS requests to path. Without one the router
+// answers them with 204 and the Allow header. A CORS preflight does not reach
+// either when middleware.CORS is installed.
+func (r *Router) OPTIONS(path string, h Handler, m ...Middleware) *Route {
+	return r.addRoute("OPTIONS", path, h, m...)
 }
 
 // ANY registers the same handler for every common HTTP method.
@@ -253,6 +276,72 @@ func (r *Router) build() {
 		r.standard[i] = r.trees[m]
 	}
 	r.fallback = r.buildFallbacks()
+
+	for _, u := range r.unknown {
+		if r.areas == nil {
+			r.areas = &node{}
+		}
+		handler := r.unknownHandler(u)
+		path := r.matchPath(u.prefix)
+		keys, _ := routeKeys(path)
+		if path == "/" {
+			r.areas.handler = handler
+		} else {
+			r.areas.insert(path[1:], handler, keys, r.foldCase())
+			path += "/"
+		}
+		r.areas.insert(path[1:]+"*", handler, append(slices.Clone(keys), "*"), r.foldCase())
+	}
+}
+
+// unknownHandler compiles the answer of a group to a path or method none of its
+// routes takes: the global middleware, that of the group, then the 404 or 405.
+func (r *Router) unknownHandler(u unknownPaths) Handler {
+	notFound, notAllowed := u.handler, r.MethodNotAllowed
+	if notFound == nil {
+		notFound = r.NotFound
+	}
+	if notFound == nil {
+		notFound = jsonNotFound
+	}
+	if notAllowed == nil {
+		notAllowed = jsonNotAllowed
+	}
+	h := func(c Context) error {
+		if allow, _ := c.Get(allowLocalsKey).(string); allow != "" {
+			setAllowHeader(c)
+			c.RequestCtx.SetStatusCode(core.StatusMethodNotAllowed)
+			return notAllowed(c)
+		}
+		c.RequestCtx.SetStatusCode(core.StatusNotFound)
+		return notFound(c)
+	}
+	for _, m := range slices.Backward(slices.Concat(r.middlewares, u.mws)) {
+		h = m(h)
+	}
+	return h
+}
+
+func (r *Router) addUnknown(prefix string, h Handler, mws []Middleware) {
+	path := r.matchPath(prefix)
+	if _, err := routeKeys(path); err != nil {
+		panic(err)
+	}
+	if strings.Contains(path, "*") {
+		panic(fmt.Errorf("goichi: NotFound of the group %q: a prefix with a catch-all has nothing below it", prefix))
+	}
+	for _, u := range r.unknown {
+		if have := r.matchPath(u.prefix); have == path || r.foldCase() && strings.EqualFold(have, path) {
+			panic(fmt.Errorf("goichi: NotFound of the group %q is set twice", prefix))
+		}
+	}
+	r.unknown = append(r.unknown, unknownPaths{prefix: prefix, handler: h, mws: mws})
+}
+
+func jsonNotFound(c Context) error { return core.WriteJSONError(c.RequestCtx, "not found") }
+
+func jsonNotAllowed(c Context) error {
+	return core.WriteJSONError(c.RequestCtx, "method not allowed")
 }
 
 // root returns the tree of method. The standard methods are found without
@@ -289,14 +378,10 @@ func (r *Router) buildFallbacks() *fallbackHandlers {
 
 	notFound, notAllowed := r.NotFound, r.MethodNotAllowed
 	if notFound == nil {
-		notFound = func(c Context) error {
-			return core.WriteJSONError(c.RequestCtx, "not found")
-		}
+		notFound = jsonNotFound
 	}
 	if notAllowed == nil {
-		notAllowed = func(c Context) error {
-			return core.WriteJSONError(c.RequestCtx, "method not allowed")
-		}
+		notAllowed = jsonNotAllowed
 	}
 
 	return &fallbackHandlers{
@@ -399,11 +484,23 @@ func (r *Router) HandleRequest(ctx *fasthttp.RequestCtx) {
 			}
 		}
 		allowed = appendIfMissing(allowed, "OPTIONS")
-		r.run(pc, ctx, r.fallback.notAllowed, nil, allowed)
+		r.runUnknown(pc, ctx, path, r.fallback.notAllowed, allowed)
 		return
 	}
 
-	r.run(pc, ctx, r.fallback.notFound, nil, nil)
+	r.runUnknown(pc, ctx, path, r.fallback.notFound, nil)
+}
+
+// runUnknown answers a request no route takes: through the innermost group around
+// path that has a NotFound, or else through fallback.
+func (r *Router) runUnknown(pc *pooledContext, ctx *fasthttp.RequestCtx, path string, fallback Handler, allowed []string) {
+	if r.areas != nil {
+		if handler, params := r.areas.search(path[1:], r.foldCase(), !r.StrictSlash, pc.params[:0]); handler != nil {
+			r.run(pc, ctx, handler, ownValues(path, params), allowed)
+			return
+		}
+	}
+	r.run(pc, ctx, fallback, nil, allowed)
 }
 
 // ownValues points the values of params, which are views into path, at one

@@ -114,6 +114,13 @@ type Middleware func(Handler) Handler
 type JSONCodec struct {
 	Marshal   func(v any) ([]byte, error)
 	Unmarshal func(data []byte, v any) error
+
+	// RequireContentType makes Bind refuse a body that does not say it is JSON
+	// (application/json or a type that ends in +json) or a form, with a BindError, and
+	// an empty body that says it is JSON. Otherwise any body that is no form is
+	// read as JSON. A page of another site can send text/plain without a preflight,
+	// so this also closes one way to forge requests of an app with cookies.
+	RequireContentType bool
 }
 
 // Param is one path parameter of the matched route: its name as registered
