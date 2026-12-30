@@ -3,7 +3,7 @@ module github.com/goichi-dev/goichi/otel
 go 1.27.5
 
 require (
-	github.com/goichi-dev/goichi v0.23.0
+	github.com/goichi-dev/goichi v0.27.2
 	github.com/valyala/fasthttp v1.85.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
