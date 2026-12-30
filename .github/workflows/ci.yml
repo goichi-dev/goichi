@@ -106,6 +106,14 @@ jobs:
           go mod verify
           go build ./...
           go vet ./...
+      - name: middleware/mongolog module
+        working-directory: middleware/mongolog
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+          go mod verify
+          go build ./...
+          go vet ./...
       - name: autotls module
         working-directory: autotls
         run: |
@@ -144,6 +152,9 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: staticcheck (middleware/rediscache)
         working-directory: middleware/rediscache
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: staticcheck (middleware/mongolog)
+        working-directory: middleware/mongolog
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: staticcheck (autotls)
         working-directory: autotls

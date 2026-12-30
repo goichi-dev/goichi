@@ -33,6 +33,7 @@ whichever protocol the caller speaks.
 - **Automatic HTTPS** — certificates from Let's Encrypt, obtained and renewed by the `autotls` module; only your own names are ever sent to the CA, and a broken setup backs off instead of spending its rate limits.
 - **Retries and webhooks** — an `Idempotency-Key` request runs once and its retries get the same answer; webhook signatures checked for Standard Webhooks, GitHub, Stripe, Slack and LINE.
 - **Many instances, one app** — rate limits, sessions, cached responses, idempotency keys and pub/sub can live in Redis, so every instance behind a balancer behaves as one, and each documents what it does while Redis is down.
+- **A log of every request** — one record per request, in batches and behind the answers, to MongoDB or a writer of your own; passwords and tokens are masked, and its memory is bounded while the database is down.
 - **Server-side sessions** — lazy creation, server-made 256-bit IDs that cannot be planted, ID rotation on login, idle and absolute timeouts.
 - **Secure by default** — panic recovery and security headers are installed for you, CORS allows no origins until you configure it, and errors never leak internals to clients.
 - **Correct HTTP by default** — automatic `OPTIONS` (so CORS preflight works without extra routes), `405` with an `Allow` header, and `HEAD` served from the matching `GET`.
@@ -464,6 +465,53 @@ func audit(next goichi.Handler) goichi.Handler {
 	}
 }
 ```
+
+### Keeping a record of every request
+
+`NewRequestLog` hands a record of each request to a writer: time, duration, method,
+path, query, route, status, address, user agent, request ID and sizes, and with
+`Bodies` what was sent and answered. The module `middleware/mongolog` writes them to
+MongoDB, and for another place `RequestLogWriter` is one method:
+
+```go
+client, err := mongo.Connect(options.Client().ApplyURI(os.Getenv("MONGO_URI")))
+if err != nil {
+	log.Fatal(err)
+}
+w := mongolog.New(client.Database("app").Collection("requests"))
+if err := w.KeepFor(ctx, 90*24*time.Hour); err != nil {
+	log.Fatal(err)
+}
+
+requests := middleware.NewRequestLog(middleware.RequestLogConfig{
+	Writer:    w,
+	Bodies:    true,
+	Secrets:   []string{"national_id"},
+	SkipPaths: []string{"/healthz"},
+	Fields: func(c goichi.Context) map[string]string {
+		user, _ := c.JWTClaims["sub"].(string)
+		return map[string]string{"user": user}
+	},
+})
+app.Use(requests.Middleware())
+app.OnShutdown(requests.Close)
+```
+
+- **A request never waits for it.** Records go into a queue and one goroutine writes
+  them, up to 500 at a time and at most a second later (`BatchSize`, `FlushEvery`).
+- **Its memory is bounded.** The queue takes 16 MiB (`MaxBytes`). While the database is
+  away the records wait there and go in when it is back; what does not fit is dropped,
+  counted in `requests.Stats()` and reported once a minute in the standard log.
+- **Secrets are masked** in JSON, forms, the query and route parameters: names that contain
+  `password`, `secret`, `api_key` or `credential` or end in `token`, some more such as
+  `otp` and `pin`, and your `Secrets`. Headers are not kept, and neither are bodies of
+  other types, compressed ones and streams. A secret inside a text is not seen, such as a
+  password written into a GraphQL query: use variables, or `Skip` those requests.
+- **Bodies are personal data.** Leave `Bodies` off unless you need them, name what must not
+  be stored, let `KeepFor` delete old records and limit who can read the collection.
+  A body longer than 64 KiB (`MaxBody`) is cut and marked.
+- **Register it early**, before middleware that may answer by itself such as `JWT`, and
+  after `Compress`, or the bodies it sees are compressed.
 
 ### Metrics
 
@@ -1260,6 +1308,66 @@ takes the master away in four ways, on Redis 7.0 and on the newest version.
   TLS where the network is not yours. With a `Dialer`, go-redis ignores `TLSConfig` and
   connects in clear text: use the `DialContext` of a `tls.Dialer` that has the
   configuration and the `net.Dialer` above.
+
+## MongoDB
+
+goichi has no layer of its own for MongoDB: the official driver
+(`go.mongodb.org/mongo-driver/v2`) maps structs, pools connections and follows the
+primary by itself. Make one client for the app:
+
+```go
+client, err := mongo.Connect(options.Client().
+	ApplyURI(os.Getenv("MONGO_URI")).
+	SetTimeout(5 * time.Second))
+if err != nil {
+	log.Fatal(err)
+}
+users := client.Database("app").Collection("users")
+
+app.GET("/users/:id", func(c goichi.Context) error {
+	id, err := bson.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		return &goichi.HTTPError{Status: 404, Message: "not found"}
+	}
+	var u User
+	err = users.FindOne(c.Context(), bson.D{{Key: "_id", Value: id}}).Decode(&u)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return &goichi.HTTPError{Status: 404, Message: "not found"}
+	}
+	if err != nil {
+		return err
+	}
+	return c.JSON(u)
+})
+
+app.GET("/readyz", func(c goichi.Context) error {
+	if err := client.Ping(c.Context(), nil); err != nil {
+		return &goichi.HTTPError{Status: 503, Message: "not ready"}
+	}
+	return c.Text("ok")
+})
+
+app.OnShutdown(func() {
+	_ = client.Disconnect(context.Background())
+})
+```
+
+- **Set a timeout.** Without `SetTimeout` a query waits 30 seconds for a server that is
+  gone. `c.Context()` ends when the request does, so its queries do not go on without it.
+- **Bind into types, never into a filter.** `{"password": {"$ne": null}}` matches every
+  user when the JSON of a client reaches a filter as `any`, `bson.M` or `map[string]any`.
+  A `string` field answers it with 400. Values from `c.Param` and `c.Query` are always
+  text. Never build `$where` or the name of a field from what a client sent.
+- **Ask for majority on MongoDB 4.4.** There a write counts before another member of the
+  replica set has it, and is gone when the primary dies in that moment: use
+  `SetWriteConcern(writeconcern.Majority())`, the default from MongoDB 5.0 on.
+- **Close the request log first.** `OnShutdown` runs its functions in order, so register
+  `requests.Close` before `Disconnect`.
+
+`middleware/mongolog` needs MongoDB 4.4 or later. Every night
+[goichi-probes](https://github.com/goichi-dev/goichi-probes) kills, freezes and steps down
+the primary under load, on MongoDB 4.4 and on the newest version, and counts that each
+request is there once.
 
 ## MCP for AI agents
 
