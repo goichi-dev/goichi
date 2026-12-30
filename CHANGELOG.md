@@ -24,6 +24,15 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 - README: [Redis Sentinel](README.md#redis-sentinel), with the timeouts go-redis needs to leave a Sentinel that went
   silent. The Redis modules need Redis 7.0 or later.
 
+### Security
+
+- **fasthttp v1.85.0.** Its security fixes reach goichi:
+  - The proxy closes a connection to an upstream whose answer had both `Content-Length` and `Transfer-Encoding`, or was
+    followed by more bytes. The rest could be taken for the answer to the next request.
+  - A form of millions of short fields left some 130 MB with the server after its request. It is given back now.
+  - Trailers that arrive a few bytes at a time took quadratic CPU time.
+  - What a `net/http` handler leaves running after it returned cannot read the next request.
+
 ### Fixed
 
 - `middleware/redisidempotency` v0.1.1: when the answer of Redis to a new key was lost and the client asked again, the
