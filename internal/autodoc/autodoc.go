@@ -78,12 +78,16 @@ type Route struct {
 
 // Options are the parts of a document that do not come from the routes.
 // ErrorBody says that errors are answered with goichi's {"error": "..."} body.
+// Describe are asked in turn for the description of a field without a doc tag,
+// and CheckExample says whether a value in JSON fits the field and its rules.
 type Options struct {
-	Title     string
-	Desc      string
-	Version   string
-	Security  string
-	ErrorBody bool
+	Title        string
+	Desc         string
+	Version      string
+	Security     string
+	ErrorBody    bool
+	Describe     []func(owner reflect.Type, field reflect.StructField) string
+	CheckExample func(field reflect.StructField, value []byte, quoted bool) error
 }
 
 type kv struct {
@@ -94,35 +98,37 @@ type kv struct {
 type obj []kv
 
 type schema struct {
-	Ref                  string          `json:"$ref,omitempty"`
-	Type                 any             `json:"type,omitempty"`
-	Format               string          `json:"format,omitempty"`
-	ContentEncoding      string          `json:"contentEncoding,omitempty"`
-	ContentMediaType     string          `json:"contentMediaType,omitempty"`
-	Description          string          `json:"description,omitempty"`
-	Enum                 []any           `json:"enum,omitempty"`
-	Const                json.RawMessage `json:"const,omitempty"`
-	Pattern              string          `json:"pattern,omitempty"`
-	MinLength            *uint64         `json:"minLength,omitempty"`
-	MaxLength            *uint64         `json:"maxLength,omitempty"`
-	MinItems             *uint64         `json:"minItems,omitempty"`
-	MaxItems             *uint64         `json:"maxItems,omitempty"`
-	MinProperties        *uint64         `json:"minProperties,omitempty"`
-	MaxProperties        *uint64         `json:"maxProperties,omitempty"`
-	Minimum              *float64        `json:"minimum,omitempty"`
-	ExclusiveMinimum     *float64        `json:"exclusiveMinimum,omitempty"`
-	Maximum              *float64        `json:"maximum,omitempty"`
-	ExclusiveMaximum     *float64        `json:"exclusiveMaximum,omitempty"`
-	Items                *schema         `json:"items,omitempty"`
-	Properties           obj             `json:"properties,omitempty"`
-	AdditionalProperties *schema         `json:"additionalProperties,omitempty"`
-	Required             []string        `json:"required,omitempty"`
-	AnyOf                []*schema       `json:"anyOf,omitempty"`
-	AllOf                []*schema       `json:"allOf,omitempty"`
-	Not                  *schema         `json:"not,omitempty"`
+	Ref                  string            `json:"$ref,omitempty"`
+	Type                 any               `json:"type,omitempty"`
+	Format               string            `json:"format,omitempty"`
+	ContentEncoding      string            `json:"contentEncoding,omitempty"`
+	ContentMediaType     string            `json:"contentMediaType,omitempty"`
+	Description          string            `json:"description,omitempty"`
+	Examples             []json.RawMessage `json:"examples,omitempty"`
+	Enum                 []any             `json:"enum,omitempty"`
+	Const                json.RawMessage   `json:"const,omitempty"`
+	Pattern              string            `json:"pattern,omitempty"`
+	MinLength            *uint64           `json:"minLength,omitempty"`
+	MaxLength            *uint64           `json:"maxLength,omitempty"`
+	MinItems             *uint64           `json:"minItems,omitempty"`
+	MaxItems             *uint64           `json:"maxItems,omitempty"`
+	MinProperties        *uint64           `json:"minProperties,omitempty"`
+	MaxProperties        *uint64           `json:"maxProperties,omitempty"`
+	Minimum              *float64          `json:"minimum,omitempty"`
+	ExclusiveMinimum     *float64          `json:"exclusiveMinimum,omitempty"`
+	Maximum              *float64          `json:"maximum,omitempty"`
+	ExclusiveMaximum     *float64          `json:"exclusiveMaximum,omitempty"`
+	Items                *schema           `json:"items,omitempty"`
+	Properties           obj               `json:"properties,omitempty"`
+	AdditionalProperties *schema           `json:"additionalProperties,omitempty"`
+	Required             []string          `json:"required,omitempty"`
+	AnyOf                []*schema         `json:"anyOf,omitempty"`
+	AllOf                []*schema         `json:"allOf,omitempty"`
+	Not                  *schema           `json:"not,omitempty"`
 }
 
 type jfield struct {
+	owner  reflect.Type
 	name   string
 	tagged bool
 	index  []int
@@ -141,6 +147,11 @@ type gen struct {
 	inline  map[reflect.Type]bool
 	filled  map[string]bool
 	unknown bool
+
+	opts    Options
+	where   string
+	missing []string
+	err     error
 }
 
 func (o obj) MarshalJSON() ([]byte, error) {
@@ -175,16 +186,17 @@ func (o obj) find(k string) int {
 	return -1
 }
 
-// Build returns the OpenAPI 3.1 document of routes.
-func Build(opts Options, routes []Route) ([]byte, error) {
-	g := newGen(nil)
+// Build returns the OpenAPI 3.1 document of routes, and what in it has no
+// description.
+func Build(opts Options, routes []Route) ([]byte, []string, error) {
+	g := newGen(nil, opts)
 	security := ""
 	if _, ok := securitySchemes[opts.Security]; ok {
 		security = opts.Security
 	}
 	paths, err := g.paths(routes, security != "", opts.ErrorBody)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	info := obj{{"title", opts.Title}}
 	if opts.Desc != "" {
@@ -203,25 +215,27 @@ func Build(opts Options, routes []Route) ([]byte, error) {
 	if len(components) > 0 {
 		doc = append(doc, kv{"components", components})
 	}
-	return json.Marshal(doc)
+	b, err := json.Marshal(doc)
+	return b, g.missing, err
 }
 
 // Merge adds routes to spec, an OpenAPI 3.1 document in JSON. A path and method
 // spec already describes is an error; a schema name spec already uses is left
-// to it and the routes' schema takes another.
-func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
+// to it and the routes' schema takes another. The list is of what the routes
+// leave without a description; spec itself is not looked at.
+func Merge(spec []byte, opts Options, routes []Route) ([]byte, []string, error) {
 	top, err := parseObj(spec)
 	if err != nil {
-		return nil, fmt.Errorf("the Spec: %w", err)
+		return nil, nil, fmt.Errorf("the Spec: %w", err)
 	}
 	var components, schemas obj
 	if i := top.find("components"); i >= 0 {
 		if components, err = parseObj(top[i].v.(json.RawMessage)); err != nil {
-			return nil, fmt.Errorf("the Spec's components: %w", err)
+			return nil, nil, fmt.Errorf("the Spec's components: %w", err)
 		}
 		if j := components.find("schemas"); j >= 0 {
 			if schemas, err = parseObj(components[j].v.(json.RawMessage)); err != nil {
-				return nil, fmt.Errorf("the Spec's schemas: %w", err)
+				return nil, nil, fmt.Errorf("the Spec's schemas: %w", err)
 			}
 		}
 	}
@@ -229,17 +243,17 @@ func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
 	for _, e := range schemas {
 		reserved[e.k] = true
 	}
-	g := newGen(reserved)
+	g := newGen(reserved, opts)
 	var paths obj
 	if i := top.find("paths"); i >= 0 {
 		if paths, err = parseObj(top[i].v.(json.RawMessage)); err != nil {
-			return nil, fmt.Errorf("the Spec's paths: %w", err)
+			return nil, nil, fmt.Errorf("the Spec's paths: %w", err)
 		}
 	}
 	for _, p := range paths {
 		item, err := parseObj(p.v.(json.RawMessage))
 		if err != nil {
-			return nil, fmt.Errorf("the Spec's path %s: %w", p.k, err)
+			return nil, nil, fmt.Errorf("the Spec's path %s: %w", p.k, err)
 		}
 		for _, op := range item {
 			var o struct {
@@ -250,9 +264,9 @@ func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
 			}
 		}
 	}
-	auto, err := g.paths(routes, true, errorBody)
+	auto, err := g.paths(routes, true, opts.ErrorBody)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	shapes := make(map[string]string, len(paths))
@@ -261,7 +275,7 @@ func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
 	}
 	for _, p := range auto {
 		if other, ok := shapes[shape(p.k)]; ok && other != p.k {
-			return nil, fmt.Errorf("the Spec's path %s and the typed route path %s are one path with different parameter names", other, p.k)
+			return nil, nil, fmt.Errorf("the Spec's path %s and the typed route path %s are one path with different parameter names", other, p.k)
 		}
 		i := paths.find(p.k)
 		if i < 0 {
@@ -270,11 +284,11 @@ func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
 		}
 		item, err := parseObj(paths[i].v.(json.RawMessage))
 		if err != nil {
-			return nil, fmt.Errorf("the Spec's path %s: %w", p.k, err)
+			return nil, nil, fmt.Errorf("the Spec's path %s: %w", p.k, err)
 		}
 		for _, op := range p.v.(obj) {
 			if item.find(op.k) >= 0 {
-				return nil, fmt.Errorf("%s %s is both in the Spec and a typed route", strings.ToUpper(op.k), p.k)
+				return nil, nil, fmt.Errorf("%s %s is both in the Spec and a typed route", strings.ToUpper(op.k), p.k)
 			}
 			item = append(item, op)
 		}
@@ -286,7 +300,8 @@ func Merge(spec []byte, routes []Route, errorBody bool) ([]byte, error) {
 		components = set(components, "schemas", schemas)
 		top = set(top, "components", components)
 	}
-	return json.Marshal(top)
+	b, err := json.Marshal(top)
+	return b, g.missing, err
 }
 
 func set(o obj, k string, v any) obj {
@@ -328,12 +343,12 @@ func parseObj(b []byte) (obj, error) {
 	return o, nil
 }
 
-func newGen(reserved map[string]bool) *gen {
+func newGen(reserved map[string]bool, opts Options) *gen {
 	used := make(map[string]bool, len(reserved))
 	for k := range reserved {
 		used[k] = true
 	}
-	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}, walk: map[reflect.Type]bool{}, inline: map[reflect.Type]bool{}}
+	return &gen{names: map[reflect.Type]string{}, used: used, defs: map[reflect.Type]*schema{}, opIDs: map[string]bool{}, walk: map[reflect.Type]bool{}, inline: map[reflect.Type]bool{}, opts: opts}
 }
 
 func (g *gen) schemas() obj {
@@ -353,7 +368,14 @@ func (g *gen) paths(routes []Route, security, errorBody bool) (obj, error) {
 			return nil, fmt.Errorf("%s and %s are one path with different parameter names", other, p)
 		}
 		shapes[shape(p)] = p
+		g.where = r.Method + " " + r.Path
+		if r.Summary == "" {
+			g.missing = append(g.missing, g.where+" has no summary")
+		}
 		op := g.operation(r, keys, security, errorBody)
+		if g.err != nil {
+			return nil, fmt.Errorf("%s: %w", g.where, g.err)
+		}
 		method := strings.ToLower(r.Method)
 		i := paths.find(p)
 		if i < 0 {
@@ -489,7 +511,7 @@ func (g *gen) operation(r Route, keys []string, security, errorBody bool) obj {
 func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []formField) {
 	var query, header []obj
 	var form []formField
-	pathFields := map[string]reflect.StructField{}
+	pathFields := map[string]ownedField{}
 	seen := map[string]bool{}
 	open := map[reflect.Type]bool{}
 	var walk func(t reflect.Type, optional bool)
@@ -509,21 +531,21 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []formField) {
 				continue
 			}
 			if sf.Tag.Get("form") != "" {
-				form = append(form, formField{sf, optional})
+				form = append(form, formField{t, sf, optional})
 			}
 			if key := sf.Tag.Get("query"); key != "" {
 				if !seen["q"+key] {
 					seen["q"+key] = true
-					query = append(query, g.optionalIf(g.param(sf, key, "query"), optional))
+					query = append(query, g.optionalIf(g.param(t, sf, key, "query"), optional))
 				}
 			} else if key := sf.Tag.Get("param"); key != "" {
 				if _, ok := pathFields[key]; !ok {
-					pathFields[key] = sf
+					pathFields[key] = ownedField{t, sf}
 				}
 			} else if key := sf.Tag.Get("header"); key != "" {
 				if !seen["h"+strings.ToLower(key)] && !slices.Contains(ignoredHeaders, strings.ToLower(key)) {
 					seen["h"+strings.ToLower(key)] = true
-					header = append(header, g.optionalIf(g.param(sf, key, "header"), optional))
+					header = append(header, g.optionalIf(g.param(t, sf, key, "header"), optional))
 				}
 			}
 		}
@@ -531,21 +553,91 @@ func (g *gen) inputs(in reflect.Type, keys []string) ([]obj, []formField) {
 	walk(in, false)
 	params := make([]obj, 0, len(keys)+len(query)+len(header))
 	for _, key := range keys {
-		if sf, ok := pathFields[key]; ok {
-			p := g.param(sf, pathName(key), "path")
+		if f, ok := pathFields[key]; ok {
+			p := g.param(f.owner, f.sf, pathName(key), "path")
 			p[2].v = true
 			params = append(params, p)
 			continue
 		}
+		g.lacks("path "+pathName(key), "")
 		params = append(params, obj{{"name", pathName(key)}, {"in", "path"}, {"required", true}, {"schema", &schema{Type: "string"}}})
 	}
 	params = append(params, query...)
 	return append(params, header...), form
 }
 
+// ownedField is a field with the struct it is declared in, which an embedded
+// field does not have in common with the struct it is found through.
+type ownedField struct {
+	owner reflect.Type
+	sf    reflect.StructField
+}
+
+// describe is the description of a field: its doc tag, or the first that one of
+// the app's own sources has. Without one the field is noted as missing.
+func (g *gen) describe(owner reflect.Type, sf reflect.StructField, what string) string {
+	if d := sf.Tag.Get("doc"); d != "" {
+		return d
+	}
+	for _, ask := range g.opts.Describe {
+		if d := strings.TrimSpace(ask(owner, sf)); d != "" {
+			return d
+		}
+	}
+	g.lacks(what, " ("+owner.String()+"."+sf.Name+")")
+	return ""
+}
+
+func (g *gen) lacks(what, field string) {
+	if m := g.where + ": " + what + field + " has no description"; !slices.Contains(g.missing, m) {
+		g.missing = append(g.missing, m)
+	}
+}
+
+// example is the value of the example tag in JSON, as it stands in the tag for
+// a type JSON writes without quotes and as a string for the others. A value the
+// field cannot hold, or its validate rules refuse, is an error.
+func (g *gen) example(owner reflect.Type, sf reflect.StructField, quoted bool) json.RawMessage {
+	text, ok := sf.Tag.Lookup("example")
+	if !ok || g.err != nil {
+		return nil
+	}
+	fail := func(err error) json.RawMessage {
+		g.err = fmt.Errorf("the example %q of %s.%s: %w", text, owner, sf.Name, err)
+		return nil
+	}
+	if sf.Type == fileHeaderType || sf.Type == fileHeadersType {
+		return fail(errors.New("a file has no example"))
+	}
+	base := sf.Type
+	for base.Kind() == reflect.Pointer && base.Name() == "" {
+		base = base.Elem()
+	}
+	str, err := json.Marshal(text)
+	if err != nil {
+		return fail(err)
+	}
+	tries := [][]byte{str}
+	if !quoted && base.Kind() != reflect.String && json.Valid([]byte(text)) {
+		tries = [][]byte{[]byte(text), str}
+	}
+	var first error
+	for _, v := range tries {
+		err := g.opts.CheckExample(sf, v, quoted)
+		if err == nil {
+			return v
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return fail(first)
+}
+
 // formField is a field tagged form, optional when it is in an embedded struct
 // pointer, which stays nil when the request has none of its fields.
 type formField struct {
+	owner    reflect.Type
 	sf       reflect.StructField
 	optional bool
 }
@@ -559,16 +651,18 @@ func (g *gen) optionalIf(p obj, optional bool) obj {
 	return p
 }
 
-func (g *gen) param(sf reflect.StructField, name, in string) obj {
+func (g *gen) param(owner reflect.Type, sf reflect.StructField, name, in string) obj {
 	s, required := g.fieldSchema(sf, false, false)
 	if g.optional(sf) {
 		required = false
 	}
 	p := obj{{"name", name}, {"in", in}, {"required", required}}
-	if d := sf.Tag.Get("doc"); d != "" {
+	if d := g.describe(owner, sf, in+" "+name); d != "" {
 		p = append(p, kv{"description", d})
 	}
-	s.Description = ""
+	if v := g.example(owner, sf, false); v != nil {
+		p = append(p, kv{"example", v})
+	}
 	return append(p, kv{"schema", s})
 }
 
@@ -611,8 +705,9 @@ func (g *gen) requestBody(in reflect.Type, form []formField) obj {
 				s, req = g.fieldSchema(sf, false, false)
 				file = false
 			}
-			if d := sf.Tag.Get("doc"); d != "" {
-				s.Description = d
+			s.Description = g.describe(ff.owner, sf, "form "+name)
+			if v := g.example(ff.owner, sf, false); v != nil {
+				s.Examples = []json.RawMessage{v}
 			}
 			multi.Properties = append(multi.Properties, kv{name, s})
 			if ff.optional || g.optional(sf) {
@@ -816,7 +911,10 @@ func (g *gen) ref(t reflect.Type) *schema {
 		name = g.name(t)
 		g.names[t] = name
 		g.order = append(g.order, t)
+		where := g.where
+		g.where = "schema " + name
 		g.defs[t] = g.structSchema(t, nil)
+		g.where = where
 	}
 	return &schema{Ref: "#/components/schemas/" + name}
 }
@@ -876,11 +974,14 @@ func (g *gen) structSchema(t reflect.Type, skip func(reflect.StructField) bool) 
 			g.inline[et] = true
 			in := g.structSchema(et, skip)
 			delete(g.inline, et)
-			in.Description = fs.Description
 			if fs.AnyOf != nil {
 				in = nullable(in)
 			}
 			fs = in
+		}
+		fs.Description = g.describe(f.owner, f.sf, f.name)
+		if v := g.example(f.owner, f.sf, f.quoted); v != nil {
+			fs.Examples = []json.RawMessage{v}
 		}
 		s.Properties = append(s.Properties, kv{f.name, fs})
 		if required {
@@ -974,9 +1075,6 @@ func (g *gen) fieldSchema(sf reflect.StructField, quoted, null bool) (*schema, b
 	}
 	if null && !required && (isPtr || base.Kind() == reflect.Slice || base.Kind() == reflect.Map) {
 		s = nullable(s)
-	}
-	if d := sf.Tag.Get("doc"); d != "" {
-		s.Description = d
 	}
 	return s, required
 }
@@ -1355,7 +1453,7 @@ func jsonFields(t reflect.Type, skip func(reflect.StructField) bool) []jfield {
 					}
 				}
 				if name != "" || !sf.Anonymous || ft.Kind() != reflect.Struct {
-					f := jfield{name: name, tagged: name != "", index: index, sf: sf, quoted: quoted}
+					f := jfield{owner: it.typ, name: name, tagged: name != "", index: index, sf: sf, quoted: quoted}
 					if f.name == "" {
 						f.name = sf.Name
 					}

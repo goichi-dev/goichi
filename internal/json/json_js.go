@@ -71,6 +71,8 @@ func DeepToken(raw string) bool {
 	return false
 }
 
+func Valid(data []byte) bool { return json.Valid(data) }
+
 func NewEncoder(w io.Writer) *Encoder { return json.NewEncoder(w) }
 
 func NewDecoder(r io.Reader) *Decoder { return json.NewDecoder(r) }
