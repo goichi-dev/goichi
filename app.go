@@ -10,9 +10,11 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"reflect"
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -205,6 +207,12 @@ type DocsConfig struct {
 	// has SetDefaults, it is called once on an empty In at startup, and a field
 	// it fills is not required.
 	Auto bool
+	// DescribeFields are asked, in this order, for the description of a field that
+	// has no doc tag, each time with the struct that declares the field; the first
+	// text wins and "" passes the question on. ColumnComments of goichi-orm and the
+	// function that cmd/fieldcomments writes are made for it. The page shows what
+	// they return, so give it no text that is meant for the team only. With Auto.
+	DescribeFields []func(owner reflect.Type, field reflect.StructField) string
 	// Middleware guards the page and the document, which anyone can read
 	// otherwise.
 	Middleware []Middleware
@@ -828,6 +836,8 @@ func (a *App) registerAllDocs() error {
 			Auto:        a.Config.Docs.Auto,
 			Version:     a.Config.Docs.Version,
 			Middleware:  a.Config.Docs.Middleware,
+
+			DescribeFields: a.Config.Docs.DescribeFields,
 		})
 		if err != nil {
 			return err
@@ -847,7 +857,7 @@ func (a *App) registerSingleDoc(config DocsConfig) error {
 	switch {
 	case config.Auto:
 		var err error
-		if schema, err = a.autoSchema(config); err != nil {
+		if schema, _, err = a.autoSchema(config); err != nil {
 			return fmt.Errorf("goichi: the docs at %q: %w", config.Path, err)
 		}
 	case schema == nil:
@@ -875,7 +885,64 @@ func (a *App) registerSingleDoc(config DocsConfig) error {
 	return nil
 }
 
-func (a *App) autoSchema(config DocsConfig) ([]byte, error) {
+// MissingDocs lists what the documents with Auto leave unsaid: each field and
+// parameter without a description and each route without a Summary, with the Go
+// field to mend. A test that wants an empty list keeps a document complete:
+//
+//	for _, m := range app.MissingDocs() {
+//		t.Error(m)
+//	}
+//
+// Routes that are not in the document, and the Spec it adds to, are not looked
+// at. An app that has no document with Auto, or whose document cannot be built,
+// gets that as the only entry, so the test does not pass for nothing.
+func (a *App) MissingDocs() []string {
+	configs := slices.Clone(a.docsConfigs)
+	if a.Config.Docs.Enable {
+		configs = append([]DocsConfig{a.Config.Docs}, configs...)
+	}
+	var missing []string
+	auto := false
+	for _, config := range configs {
+		if !config.Auto {
+			continue
+		}
+		auto = true
+		_, m, err := a.autoSchema(config)
+		if err != nil {
+			return []string{fmt.Sprintf("the docs at %q: %v", config.Path, err)}
+		}
+		for _, s := range m {
+			if !slices.Contains(missing, s) {
+				missing = append(missing, s)
+			}
+		}
+	}
+	if !auto {
+		return []string{"the app has no docs with Auto"}
+	}
+	return missing
+}
+
+// checkExample reports why value, in JSON, is no example of field: the field
+// cannot hold it, or the app's validation refuses it.
+func (a *App) checkExample(field reflect.StructField, value []byte, quoted bool) error {
+	opt := ""
+	if quoted {
+		opt = ",string"
+	}
+	field = reflect.StructField{Name: "V", Type: field.Type, Tag: reflect.StructTag(`json:"example` + opt + `" validate:` + strconv.Quote(field.Tag.Get("validate")))}
+	v := reflect.New(reflect.StructOf([]reflect.StructField{field})).Interface()
+	if err := json.Unmarshal(slices.Concat([]byte(`{"example":`), value, []byte(`}`)), v); err != nil {
+		return err
+	}
+	if a.Config.Validator != nil {
+		return a.Config.Validator(v)
+	}
+	return core.Validate(v)
+}
+
+func (a *App) autoSchema(config DocsConfig) ([]byte, []string, error) {
 	var routes []autodoc.Route
 	for _, r := range a.Router.Routes {
 		if r.in == nil || r.HideDoc || (config.Filter != nil && !config.Filter(r)) {
@@ -901,15 +968,16 @@ func (a *App) autoSchema(config DocsConfig) ([]byte, error) {
 			More:    r.Responses,
 		})
 	}
-	errorBody := a.Router.ErrorHandler == nil
+	opts := autodoc.Options{Title: config.Title, Desc: config.Desc, Version: config.Version, ErrorBody: a.Router.ErrorHandler == nil, Describe: config.DescribeFields, CheckExample: a.checkExample}
 	if config.Spec != nil {
-		return autodoc.Merge(config.Spec, routes, errorBody)
+		return autodoc.Merge(config.Spec, opts, routes)
 	}
 	security := config.Security
 	if security == openapi.SecurityNone {
 		security = a.Config.Security
 	}
-	return autodoc.Build(autodoc.Options{Title: config.Title, Desc: config.Desc, Version: config.Version, Security: string(security), ErrorBody: errorBody}, routes)
+	opts.Security = string(security)
+	return autodoc.Build(opts, routes)
 }
 
 func (a *App) generateSchema(config DocsConfig) string {

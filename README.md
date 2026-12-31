@@ -1566,7 +1566,7 @@ app.AddDocs(goichi.DocsConfig{
 With `Auto`, the document is built from the [typed handlers](#typed-handlers)
 when the app starts, as OpenAPI 3.1: paths, parameters, request bodies and
 answers come from `In` and `Out` and their `json`, `query`, `param`, `header`,
-`form`, `validate` and `doc` tags, so the document says what the route checks.
+`form`, `validate`, `doc` and `example` tags, so the document says what the route checks.
 Routes added with `GET`, `POST` and the other methods are left out. With `Spec`
 too, the typed routes are added to that OpenAPI 3.1 document:
 
@@ -1574,6 +1574,50 @@ too, the typed routes are added to that OpenAPI 3.1 document:
 app := goichi.New(goichi.Config{Docs: goichi.DocsConfig{Enable: true, Auto: true, Title: "Orders"}})
 goichi.Get(app, "/orders/:id", getOrder).Summary("Read an order")
 ```
+
+### Descriptions of fields
+
+The page says what a field means with the first of these that has a text:
+
+1. the tag `doc` of the field;
+2. the functions in `DescribeFields`, in the order you list them.
+
+```go
+goichi.DocsConfig{
+	Enable: true,
+	Auto:   true,
+	DescribeFields: []func(reflect.Type, reflect.StructField) string{
+		orm.ColumnComments(Unit{}, Asset{}),
+		apidocs.FieldComments,
+	},
+}
+```
+
+- `orm.ColumnComments` belongs to [goichi-orm](https://github.com/goichi-dev/goichi-orm): the `comment=` of the columns.
+- `apidocs.FieldComments` is in a file you generate, as a compiled program no longer has its comments. It holds the comment above a
+  field, or else the one after it on its line; `TODO`, `FIXME` and the like are left out:
+
+  ```bash
+  go run github.com/goichi-dev/goichi/cmd/fieldcomments -o apidocs/fields.go
+  ```
+
+  In CI the same command with `-check` fails when the file is out of date.
+- **Whoever can open the page reads these texts**, so pass on none that is for the team only.
+
+The tag `example` shows a value: `example:"A-001"`, `example:"5"`, `example:"[1, 2]"`. The app does not start with one that the field
+cannot hold or that its `validate` rules refuse.
+
+`MissingDocs` lists what nothing describes yet. A test keeps the page complete:
+
+```go
+func TestDocsAreComplete(t *testing.T) {
+	for _, m := range newApp().MissingDocs() {
+		t.Error(m)
+	}
+}
+```
+
+### More about a route
 
 A route says more about itself with `Description`, in Markdown, and `ResponseAt`,
 once for each status it answers with; `nil` is an answer without a body:

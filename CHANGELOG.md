@@ -11,6 +11,14 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- `DocsConfig.DescribeFields`: where the docs with `Auto` find the description of a field that has no `doc` tag, such as the comments
+  of its column (`orm.ColumnComments` of goichi-orm) or of the code. See [Descriptions of fields](README.md#descriptions-of-fields).
+- The command `cmd/fieldcomments` writes the comments beside struct fields into a Go file for `DescribeFields`; `-check` is for CI.
+- The tag `example`, for the docs with `Auto`. An example the field cannot hold, or its `validate` rules refuse, is an error at startup.
+- `App.MissingDocs` lists the fields, parameters and routes the docs with `Auto` say nothing about, for a test.
+
 ## [0.32.0] - 2026-12-31
 
 ### Security
