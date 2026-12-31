@@ -209,8 +209,8 @@ type DocsConfig struct {
 	Auto bool
 	// DescribeFields are asked, in this order, for the description of a field that
 	// has no doc tag, each time with the struct that declares the field; the first
-	// text wins and "" passes the question on. ColumnComments of goichi-orm and the
-	// function that cmd/fieldcomments writes are made for it. The page shows what
+	// text wins and "" passes the question on. The function that cmd/fieldcomments
+	// writes and ColumnComments of goichi-orm are made for it. The page shows what
 	// they return, so give it no text that is meant for the team only. With Auto.
 	DescribeFields []func(owner reflect.Type, field reflect.StructField) string
 	// Middleware guards the page and the document, which anyone can read

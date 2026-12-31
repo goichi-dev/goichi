@@ -592,7 +592,7 @@ func (g *gen) describe(owner reflect.Type, sf reflect.StructField, what string) 
 func (g *gen) lacks(what, field string) {
 	place, end := g.where+": ", field+" has no description"
 	if field == "" {
-		place += what
+		place += what + end
 	}
 	if !slices.ContainsFunc(g.missing, func(m string) bool { return strings.HasPrefix(m, place) && strings.HasSuffix(m, end) }) {
 		g.missing = append(g.missing, g.where+": "+what+end)

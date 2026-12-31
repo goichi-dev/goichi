@@ -1587,13 +1587,14 @@ goichi.DocsConfig{
 	Enable: true,
 	Auto:   true,
 	DescribeFields: []func(reflect.Type, reflect.StructField) string{
-		orm.ColumnComments(Unit{}, Asset{}),
 		apidocs.FieldComments,
+		orm.ColumnComments(Unit{}, Asset{}),
 	},
 }
 ```
 
-- `orm.ColumnComments` belongs to [goichi-orm](https://github.com/goichi-dev/goichi-orm): the `comment=` of the columns.
+A field that none of them describes stays without a description; nothing makes you write one.
+
 - `apidocs.FieldComments` is in a file you generate, as a compiled program no longer has its comments. It holds the comment above a
   field, or else the one after it on its line; `TODO`, `FIXME` and the like are left out:
 
@@ -1602,12 +1603,14 @@ goichi.DocsConfig{
   ```
 
   In CI the same command with `-check` fails when the file is out of date.
+- `orm.ColumnComments` belongs to [goichi-orm](https://github.com/goichi-dev/goichi-orm): the `comment=` of the columns, also for a
+  field of a request with the name of a column. It stands last, as the comment beside a field knows that field better.
 - **Whoever can open the page reads these texts**, so pass on none that is for the team only.
 
 The tag `example` shows a value: `example:"A-001"`, `example:"5"`, `example:"[1, 2]"`. The app does not start with one that the field
 cannot hold or that its `validate` rules refuse.
 
-`MissingDocs` lists what nothing describes yet. A test keeps the page complete:
+`MissingDocs` lists what nothing describes yet. An app that wants a complete page can test for it:
 
 ```go
 func TestDocsAreComplete(t *testing.T) {
