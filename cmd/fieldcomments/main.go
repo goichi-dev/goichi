@@ -177,10 +177,16 @@ func (r *reader) file(name string) error {
 	if err != nil {
 		return err
 	}
-	pkg := path.Join(r.module, filepath.ToSlash(rel))
+	r.types(f, path.Join(r.module, filepath.ToSlash(rel)))
 	if f.Name.Name == "main" {
-		pkg = "main"
+		r.types(f, "main")
 	}
+	return nil
+}
+
+// types reads the structs of a file under the path reflection has for its
+// package. A package main has two: its own in a test, and "main" in a program.
+func (r *reader) types(f *ast.File, pkg string) {
 	for _, decl := range f.Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok {
 			r.local(pkg, fn)
@@ -196,7 +202,6 @@ func (r *reader) file(name string) error {
 			}
 		}
 	}
-	return nil
 }
 
 // local keeps the types declared inside a function out: reflection gives them

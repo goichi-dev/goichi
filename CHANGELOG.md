@@ -11,12 +11,15 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+## [0.33.0] - 2026-12-31
+
 ### Added
 
 - `DocsConfig.DescribeFields`: where the docs with `Auto` find the description of a field that has no `doc` tag, such as the comments
-  of its column (`orm.ColumnComments` of goichi-orm) or of the code. See [Descriptions of fields](README.md#descriptions-of-fields).
+  of the code or of its column (`orm.ColumnComments` of goichi-orm). See [Descriptions of fields](README.md#descriptions-of-fields).
 - The command `cmd/fieldcomments` writes the comments beside struct fields into a Go file for `DescribeFields`; `-check` is for CI.
 - The tag `example`, for the docs with `Auto`. An example the field cannot hold, or its `validate` rules refuse, is an error at startup.
+  If your structs have such tags for swag: an example of a list is JSON here, `example:"[\"a\",\"b\"]"`, not `a,b`.
 - `App.MissingDocs` lists the fields, parameters and routes the docs with `Auto` say nothing about, for a test.
 
 ## [0.32.0] - 2026-12-31
@@ -698,7 +701,8 @@ These affect versions up to 0.25.0.
 - [v0.16 to v0.21](docs/changelog/v0.16-v0.21.md)
 - [v0.1 to v0.15](docs/changelog/v0.1-v0.15.md)
 
-[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/goichi-dev/goichi/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.33.0
 [0.32.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.32.0
 [0.31.1]: https://github.com/goichi-dev/goichi/releases/tag/v0.31.1
 [0.31.0]: https://github.com/goichi-dev/goichi/releases/tag/v0.31.0
