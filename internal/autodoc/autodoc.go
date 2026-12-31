@@ -588,9 +588,14 @@ func (g *gen) describe(owner reflect.Type, sf reflect.StructField, what string) 
 	return ""
 }
 
+// lacks notes a gap once, also for a field both a JSON body and a form have.
 func (g *gen) lacks(what, field string) {
-	if m := g.where + ": " + what + field + " has no description"; !slices.Contains(g.missing, m) {
-		g.missing = append(g.missing, m)
+	place, end := g.where+": ", field+" has no description"
+	if field == "" {
+		place += what
+	}
+	if !slices.ContainsFunc(g.missing, func(m string) bool { return strings.HasPrefix(m, place) && strings.HasSuffix(m, end) }) {
+		g.missing = append(g.missing, g.where+": "+what+end)
 	}
 }
 

@@ -134,6 +134,13 @@ func (r *reader) findModule() error {
 }
 
 func (r *reader) walk(dir string) error {
+	rel, err := filepath.Rel(r.root, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s is outside of the module in %s", dir, r.root)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil && dir != r.root {
+		return fmt.Errorf("%s is another module: run the command there", dir)
+	}
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -167,8 +174,8 @@ func (r *reader) file(name string) error {
 		return nil
 	}
 	rel, err := filepath.Rel(r.root, filepath.Dir(name))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("%s is outside of the module in %s", name, r.root)
+	if err != nil {
+		return err
 	}
 	pkg := path.Join(r.module, filepath.ToSlash(rel))
 	if f.Name.Name == "main" {
