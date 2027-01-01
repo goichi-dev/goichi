@@ -11,6 +11,21 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- `Route.ResponseContentType`: the type of what a typed handler returns as `[]byte` or `string`, such as `image/jpeg`, in the
+  answer and in the docs with `Auto`.
+- `Route.NoAuthDoc`: the docs show a route without a lock in an app that checks its callers with middleware of its own and sets
+  `DocsConfig.Security`. `NoAuth` refuses to start there, as there is no JWT auth to opt out of.
+- `Route.ResponseAt` takes several types, for a status whose body is one of them.
+
+### Changed
+
+- A typed handler that returns `[]byte` or `string` keeps the `Content-Type` it has set itself. It was replaced by
+  `application/octet-stream` or `text/plain` without a word. One that middleware set ahead of the handler is still replaced.
+- The docs with `Auto` leave out the default status of a typed handler that returns a `Reply` once `ResponseAt` names a status from
+  200 to 299. A `POST` that answers `200` showed `201` too. Name the default with `ResponseAt` as well if the handler also uses it.
+
 ## [0.33.0] - 2026-12-31
 
 ### Added

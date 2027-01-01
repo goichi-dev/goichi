@@ -63,6 +63,11 @@ func (a *App) checkAuth() error {
 		if a.jwtVerify == nil {
 			return errors.New("SetJWTAuth was given no key, so every protocol would be open: Secret is empty and none of PublicKey, Keys and JWKSURL is set")
 		}
+		for _, r := range a.Router.Routes {
+			if r.noAuthDoc && !r.NoAuth {
+				return fmt.Errorf("%s %s is marked NoAuthDoc but JWT auth asks for a token there: use NoAuth to open it", r.Method, r.Path)
+			}
+		}
 		return nil
 	}
 	if a.Config.JWT.Enabled() {

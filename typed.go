@@ -64,12 +64,13 @@ type Reply[T any] struct {
 }
 
 type replier interface {
-	handler(call any, status int, kind outKind) Handler
+	handler(call any, status int, kind outKind, bodyType *string) Handler
 }
 
-func (Reply[T]) handler(call any, status int, kind outKind) Handler {
+func (Reply[T]) handler(call any, status int, kind outKind, bodyType *string) Handler {
 	f := call.(func(Context) (Reply[T], error))
 	return func(c Context) error {
+		dropType(c, bodyType)
 		r, err := f(c)
 		if err != nil {
 			return err
@@ -78,19 +79,20 @@ func (Reply[T]) handler(call any, status int, kind outKind) Handler {
 			if r.Status < 200 || r.Status > 599 {
 				return fmt.Errorf("goichi: Reply status %d is outside 200-599", r.Status)
 			}
-			return writeOut(c, r.Status, kind, r.Body)
+			return writeOut(c, r.Status, kind, bodyType, r.Body)
 		}
-		return writeOut(c, status, kind, r.Body)
+		return writeOut(c, status, kind, bodyType, r.Body)
 	}
 }
 
 type typedRoute struct {
-	handler Handler
-	in, out reflect.Type
+	handler  Handler
+	in, out  reflect.Type
+	bodyType *string
 }
 
 func (t typedRoute) record(r *Route) *Route {
-	r.info.in, r.info.out = t.in, t.out
+	r.info.in, r.info.out, r.info.bodyType = t.in, t.out, t.bodyType
 	return r
 }
 
@@ -98,7 +100,9 @@ func (t typedRoute) record(r *Route) *Route {
 // with Context.Bind, which also validates it, unless In is a struct without
 // fields such as struct{}. Out is the answer: a string is sent as text/plain, a
 // []byte as application/octet-stream, a struct without fields as 204 with no
-// body, a Reply with its own status, and anything else as JSON with status 200.
+// body, a Reply with its own status, and anything else as JSON with status 200. A
+// string or []byte goes out as another type when h sets the Content-Type itself or
+// the route has a ResponseContentType.
 // A query, param, header or form field of In whose type Bind cannot fill, such
 // as time.Time, panics here instead of staying empty on every request.
 // An error from Bind or h is answered as if a plain handler had returned it:
@@ -163,8 +167,13 @@ func newTypedRoute[In, Out any](method, path string, h func(Context, In) (Out, e
 	kind := outKindOf(bodyT)
 	status := defaultStatus(method, kind)
 
+	var bodyType *string
+	if kind == outText || kind == outBytes {
+		bodyType = new(string)
+	}
+
 	read := readIn[In](bind)
-	t := typedRoute{in: inT, out: outT}
+	t := typedRoute{in: inT, out: outT, bodyType: bodyType}
 	if isReply {
 		var zero Out
 		t.handler = any(zero).(replier).handler(func(c Context) (Out, error) {
@@ -173,10 +182,11 @@ func newTypedRoute[In, Out any](method, path string, h func(Context, In) (Out, e
 				return zero, err
 			}
 			return h(c, in)
-		}, status, kind)
+		}, status, kind, bodyType)
 		return t
 	}
 	t.handler = func(c Context) error {
+		dropType(c, bodyType)
 		in, err := read(c)
 		if err != nil {
 			return err
@@ -185,7 +195,7 @@ func newTypedRoute[In, Out any](method, path string, h func(Context, In) (Out, e
 		if err != nil {
 			return err
 		}
-		return writeOut(c, status, kind, out)
+		return writeOut(c, status, kind, bodyType, out)
 	}
 	return t
 }
@@ -319,20 +329,44 @@ func outKindOf(t reflect.Type) outKind {
 	return outJSON
 }
 
-func writeOut[T any](c Context, status int, kind outKind, v T) error {
+func writeOut[T any](c Context, status int, kind outKind, bodyType *string, v T) error {
 	if res := &c.RequestCtx.Response; res.StatusCode() >= 400 && (res.IsBodyStream() || len(res.Body()) > 0) {
 		return nil
 	}
 	switch kind {
 	case outText:
 		c.RequestCtx.SetStatusCode(status)
+		if ct := chosenType(c, *bodyType); ct != "" {
+			return c.Bytes(ct, []byte(any(v).(string)))
+		}
 		return c.Text(any(v).(string))
 	case outBytes:
 		c.RequestCtx.SetStatusCode(status)
-		return c.Bytes("", any(v).([]byte))
+		return c.Bytes(chosenType(c, *bodyType), any(v).([]byte))
 	case outEmpty:
 		c.RequestCtx.SetStatusCode(status)
 		return nil
 	}
 	return c.Status(status).JSON(v)
+}
+
+// dropType takes away a Content-Type that middleware has set ahead of a handler that
+// returns text or bytes, so that chosenType finds only one of the handler's own.
+func dropType(c Context, bodyType *string) {
+	if bodyType != nil {
+		c.RequestCtx.Response.Header.SetContentType("")
+	}
+}
+
+// chosenType is the Content-Type the handler has set, or else that of the route. The
+// header is asked without fasthttp's default, which looks like a choice otherwise.
+func chosenType(c Context, route string) string {
+	h := &c.RequestCtx.Response.Header
+	h.SetNoDefaultContentType(true)
+	own := string(h.ContentType())
+	h.SetNoDefaultContentType(false)
+	if own != "" {
+		return own
+	}
+	return route
 }

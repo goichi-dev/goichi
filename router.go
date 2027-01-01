@@ -136,8 +136,10 @@ type RouteInfo struct {
 	HideDoc       bool
 	ContentType   string
 
-	in, out reflect.Type
-	optsOut bool
+	in, out   reflect.Type
+	bodyType  *string
+	optsOut   bool
+	noAuthDoc bool
 }
 
 // NewRouter returns a Router. See Router.StrictSlash and Router.CaseSensitive

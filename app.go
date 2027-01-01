@@ -949,22 +949,29 @@ func (a *App) autoSchema(config DocsConfig) ([]byte, []string, error) {
 			continue
 		}
 		body := r.out
-		if isReplyType(body) {
+		reply := isReplyType(body)
+		if reply {
 			body = body.Field(1).Type
 		}
 		kind := outKindOf(body)
+		contentType := ""
+		if r.bodyType != nil {
+			contentType = *r.bodyType
+		}
 		routes = append(routes, autodoc.Route{
 			Method:  r.Method,
 			Path:    r.Path,
 			Summary: r.Summary,
 			Desc:    r.Description,
 			Tags:    r.Tags,
-			NoAuth:  r.NoAuth,
+			NoAuth:  r.NoAuth || r.noAuthDoc,
 			In:      r.in,
 			Bind:    r.in.NumField() > 0,
 			Out:     body,
 			Kind:    [...]autodoc.Kind{outJSON: autodoc.JSON, outText: autodoc.Text, outBytes: autodoc.Bytes, outEmpty: autodoc.Empty}[kind],
 			Status:  defaultStatus(r.Method, kind),
+			Reply:   reply,
+			Type:    contentType,
 			More:    r.Responses,
 		})
 	}
@@ -1004,7 +1011,7 @@ func (a *App) generateSchema(config DocsConfig) string {
 			ResponseModel: r.ResponseModel,
 			Responses:     r.Responses,
 			RequestModel:  r.RequestModel,
-			NoAuth:        r.NoAuth,
+			NoAuth:        r.NoAuth || r.noAuthDoc,
 			HideDoc:       r.HideDoc,
 			ContentType:   r.ContentType,
 		})
