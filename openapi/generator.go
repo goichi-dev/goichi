@@ -1,6 +1,8 @@
 package openapi
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"html"
 	"maps"
@@ -20,6 +22,10 @@ import (
 const (
 	defaultScalarJSURL     = "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.86.2/dist/browser/standalone.js"
 	defaultScalarIntegrity = "sha384-YuOZ5jIbldSgSuttNfyeouw1g/AT8JOEM2ghjtTg9JAozxF7Ut4FOSqfQXp3LU33"
+
+	defaultSwaggerUIURL        = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0"
+	defaultSwaggerJSIntegrity  = "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"
+	defaultSwaggerCSSIntegrity = "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"
 )
 
 type RouteInfo struct {
@@ -229,12 +235,60 @@ func ScalarCSP(jsURL string) string {
 	if jsURL == "" {
 		jsURL = defaultScalarJSURL
 	}
-	src := "'self'"
-	if u, err := url.Parse(jsURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" &&
-		!strings.ContainsAny(u.Host, " ;,'\"") {
-		src += " " + u.Scheme + "://" + u.Host
-	}
+	src := "'self'" + originOf(jsURL)
 	return "default-src 'self'; script-src " + src + "; style-src " + src + " 'unsafe-inline';"
+}
+
+// SwaggerHTML returns the page that shows the document at specURL with Swagger UI,
+// and the Content-Security-Policy it needs. baseURL is the folder that serves
+// swagger-ui-bundle.js and swagger-ui.css; empty means a fixed version on a CDN,
+// which the browser checks against known hashes.
+func SwaggerHTML(pageTitle, specURL string, darkMode bool, baseURL string) (page, csp string) {
+	jsCheck, cssCheck := "", ""
+	if baseURL == "" {
+		baseURL = defaultSwaggerUIURL
+		jsCheck = ` integrity="` + defaultSwaggerJSIntegrity + `" crossorigin="anonymous"`
+		cssCheck = ` integrity="` + defaultSwaggerCSSIntegrity + `" crossorigin="anonymous"`
+	}
+	base := html.EscapeString(strings.TrimRight(baseURL, "/"))
+	class := ""
+	if darkMode {
+		class = ` class="dark-mode"`
+	}
+
+	// validatorUrl is a service of Swagger that reads the document: it stays off.
+	spec, _ := json.Marshal(specURL)
+	start := `SwaggerUIBundle({url:` + string(spec) + `,dom_id:"#swagger-ui",deepLinking:true,validatorUrl:null});`
+	sum := sha256.Sum256([]byte(start))
+
+	page = fmt.Sprintf(`<!doctype html>
+<html%s>
+  <head>
+    <title>%s</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="%s/swagger-ui.css"%s />
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="%s/swagger-ui-bundle.js"%s></script>
+    <script>%s</script>
+  </body>
+</html>`, class, html.EscapeString(pageTitle), base, cssCheck, base, jsCheck, start)
+
+	src := "'self'" + originOf(baseURL)
+	csp = "default-src 'self'; script-src " + src + " 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; style-src " + src + " 'unsafe-inline'; img-src 'self' data:;"
+	return page, csp
+}
+
+// originOf returns " scheme://host" of an absolute http or https URL for a
+// Content-Security-Policy, and "" for any other.
+func originOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || strings.ContainsAny(u.Host, " ;,'\"") {
+		return ""
+	}
+	return " " + u.Scheme + "://" + u.Host
 }
 
 func reflectHeaderParams(model any, skip map[string]bool) string {

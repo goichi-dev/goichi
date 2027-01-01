@@ -1665,6 +1665,20 @@ Without `Middleware` anyone who reaches the server can read the page and the
 document. The page loads a fixed version of [Scalar](https://scalar.com) from a
 CDN and the browser checks its hash; `ScalarJSURL` points to a copy of your own.
 
+[Swagger UI](https://swagger.io/tools/swagger-ui/) can show the same document, beside
+Scalar or in its place:
+
+| Pages | `DocsConfig` |
+|---|---|
+| Scalar | nothing to set |
+| both | `SwaggerPath: "/swagger"` |
+| Swagger UI | `SwaggerPath: "/swagger", DisableScalar: true` |
+
+The document stays at `/openapi.json` under `Path`. Swagger UI is loaded like Scalar;
+`SwaggerUIURL` is the folder of your own copy of `swagger-ui-dist`, for a network
+without the CDN. The app does not start when a page has the path of another page or
+of one of your routes.
+
 ## Testing
 
 `App.Test` sends a request through the app — its middleware, router and

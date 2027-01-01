@@ -11,6 +11,21 @@ While the version is `v0.x`, breaking changes may land in any minor release.
 OpenTelemetry tracing ships as its own module, `github.com/goichi-dev/goichi/otel`,
 with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CHANGELOG.md).
 
+### Added
+
+- `DocsConfig.SwaggerPath`: a page that shows the same document with Swagger UI, beside the one with Scalar, or in its place with
+  `DisableScalar`. `SwaggerUIURL` loads it from a copy of your own instead of the CDN.
+
+### Changed
+
+- The docs with `Auto` name `multipart/form-data` first for a body with a file, and alone when the file is required. They named JSON
+  first, which cannot carry one.
+
+### Fixed
+
+- The docs no longer take a path the app has already. A route of yours at `/docs` or `/docs/openapi.json` was replaced without a word,
+  and of two docs pages with one path the first was lost. Such an app does not start now: give the docs another `Path`.
+
 ## [0.34.0] - 2027-01-01
 
 ### Added

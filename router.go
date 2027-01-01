@@ -427,6 +427,12 @@ func (r *Router) matchPath(path string) string {
 	return path
 }
 
+// samePath says whether a request for path a is always one for path b.
+func (r *Router) samePath(a, b string) bool {
+	a, b = r.matchPath(a), r.matchPath(b)
+	return a == b || r.foldCase() && strings.EqualFold(a, b)
+}
+
 // allowedMethods lists the methods that have a route matching path.
 func (r *Router) allowedMethods(path string) []string {
 	var allowed []string
