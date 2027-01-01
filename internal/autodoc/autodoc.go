@@ -698,6 +698,7 @@ func (g *gen) requestBody(in reflect.Type, form []formField) obj {
 	if len(form) > 0 {
 		urlencoded := &schema{Type: "object"}
 		multi := &schema{Type: "object"}
+		hasFile, needsFile := false, false
 		for _, ff := range form {
 			sf := ff.sf
 			name := sf.Tag.Get("form")
@@ -729,7 +730,9 @@ func (g *gen) requestBody(in reflect.Type, form []formField) obj {
 				multi.Required = append(multi.Required, name)
 				required = true
 			}
-			if !file {
+			if file {
+				hasFile, needsFile = true, needsFile || req
+			} else {
 				urlencoded.Properties = append(urlencoded.Properties, kv{name, s})
 				if req {
 					urlencoded.Required = append(urlencoded.Required, name)
@@ -739,7 +742,16 @@ func (g *gen) requestBody(in reflect.Type, form []formField) obj {
 		if len(urlencoded.Properties) > 0 {
 			content = append(content, kv{"application/x-www-form-urlencoded", obj{{"schema", urlencoded}}})
 		}
-		content = append(content, kv{"multipart/form-data", obj{{"schema", multi}}})
+		// Only multipart/form-data carries a file, and a page offers the first type.
+		part := kv{"multipart/form-data", obj{{"schema", multi}}}
+		switch {
+		case needsFile:
+			content = obj{part}
+		case hasFile:
+			content = append(obj{part}, content...)
+		default:
+			content = append(content, part)
+		}
 	}
 	if len(content) == 0 {
 		return nil

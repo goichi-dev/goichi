@@ -184,6 +184,20 @@ type DocsConfig struct {
 	Security    openapi.SecurityScheme
 	Filter      func(*RouteInfo) bool
 
+	// SwaggerPath is the path of a page that shows the same document with Swagger UI,
+	// such as /swagger, beside the one with Scalar at Path. Empty shows none. The
+	// other fields apply to both pages. The app does not start when a path of the
+	// docs is the path of another route or docs page.
+	SwaggerPath string
+	// DisableScalar leaves out the page at Path, for an app that shows its document
+	// with Swagger UI only. The document stays at /openapi.json under Path.
+	DisableScalar bool
+	// SwaggerUIURL is the folder of a copy of swagger-ui-dist of your own, with
+	// swagger-ui-bundle.js and swagger-ui.css in it, such as /assets/swagger-ui.
+	// Empty loads a fixed version from a CDN, which the browser checks against a
+	// known hash.
+	SwaggerUIURL string
+
 	// Version is the version of the API shown in the document. Empty shows none:
 	// the version the program was built from is not shown unless you set it.
 	Version string
@@ -830,6 +844,7 @@ func (a *App) registerAllDocs() error {
 			PageTitle:   a.Config.Docs.PageTitle,
 			DarkMode:    a.Config.Docs.DarkMode,
 			ScalarJSURL: a.Config.Docs.ScalarJSURL,
+			SwaggerPath: a.Config.Docs.SwaggerPath,
 			Security:    a.Config.Docs.Security,
 			Filter:      a.Config.Docs.Filter,
 			Spec:        a.Config.Docs.Spec,
@@ -837,6 +852,8 @@ func (a *App) registerAllDocs() error {
 			Version:     a.Config.Docs.Version,
 			Middleware:  a.Config.Docs.Middleware,
 
+			DisableScalar:  a.Config.Docs.DisableScalar,
+			SwaggerUIURL:   a.Config.Docs.SwaggerUIURL,
 			DescribeFields: a.Config.Docs.DescribeFields,
 		})
 		if err != nil {
@@ -864,24 +881,46 @@ func (a *App) registerSingleDoc(config DocsConfig) error {
 		schema = []byte(a.generateSchema(config))
 	}
 
-	// Serve the OpenAPI schema as a JSON endpoint
 	jsonPath := config.Path + "/openapi.json"
-	a.Router.GET(jsonPath, func(c Context) error {
+	err := a.docsRoute("Path", jsonPath, func(c Context) error {
 		c.RequestCtx.SetContentType("application/json")
 		c.RequestCtx.Response.SetBodyRaw(schema)
 		return nil
-	}, config.Middleware...).HideDoc().noAuth()
+	}, config.Middleware)
 
-	// Use the JSON endpoint instead of a data URL for Scalar
-	html := openapi.ScalarHTML(config.PageTitle, jsonPath, config.DarkMode, config.ScalarJSURL)
-	csp := openapi.ScalarCSP(config.ScalarJSURL)
+	if err == nil && !config.DisableScalar {
+		page := openapi.ScalarHTML(config.PageTitle, jsonPath, config.DarkMode, config.ScalarJSURL)
+		err = a.docsRoute("Path", config.Path, docsPage(page, openapi.ScalarCSP(config.ScalarJSURL)), config.Middleware)
+	}
+	if err == nil && config.SwaggerPath != "" {
+		page, csp := openapi.SwaggerHTML(config.PageTitle, jsonPath, config.DarkMode, config.SwaggerUIURL)
+		err = a.docsRoute("SwaggerPath", config.swaggerPath(), docsPage(page, csp), config.Middleware)
+	}
+	return err
+}
 
-	a.Router.GET(config.Path, func(c Context) error {
+func (d *DocsConfig) swaggerPath() string {
+	return "/" + strings.TrimPrefix(d.SwaggerPath, "/")
+}
+
+func docsPage(page, csp string) Handler {
+	return func(c Context) error {
 		c.RequestCtx.Response.Header.Set("Content-Security-Policy", csp)
 		c.RequestCtx.SetContentType("text/html; charset=utf-8")
-		c.RequestCtx.SetBodyString(html)
+		c.RequestCtx.SetBodyString(page)
 		return nil
-	}, config.Middleware...).HideDoc().noAuth()
+	}
+}
+
+// docsRoute adds a route of the docs, unless the app or another docs page has that
+// path already: the router would let the docs win without a word.
+func (a *App) docsRoute(option, path string, h Handler, m []Middleware) error {
+	for _, r := range a.Router.Routes {
+		if r.Method == "GET" && a.Router.samePath(r.Path, path) {
+			return fmt.Errorf("goichi: the docs need GET %s, and the app or another docs page has a route there: change DocsConfig.%s", path, option)
+		}
+	}
+	a.Router.GET(path, h, m...).HideDoc().noAuth()
 	return nil
 }
 

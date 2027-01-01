@@ -227,9 +227,18 @@ func (a *App) printStartup(addr string) {
 		log.Print("🔓 JWT auth: off (Config.JWT has no key)")
 	}
 	if a.Config.Docs.Enable {
-		log.Printf("📖 Docs: %s%s", host, a.Config.Docs.Path)
+		logDocs(host, a.Config.Docs)
 	}
 	for _, doc := range a.docsConfigs {
-		log.Printf("📖 Docs: %s%s", host, doc.Path)
+		logDocs(host, doc)
+	}
+}
+
+func logDocs(host string, d DocsConfig) {
+	if !d.DisableScalar {
+		log.Printf("📖 Docs: %s%s", host, d.Path)
+	}
+	if d.SwaggerPath != "" {
+		log.Printf("📖 Swagger UI: %s%s", host, d.swaggerPath())
 	}
 }
