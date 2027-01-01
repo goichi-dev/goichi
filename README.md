@@ -170,6 +170,16 @@ check `422` before the handler runs. A route that reads nothing takes
 | `struct{}` | `204` with no body |
 | `goichi.Reply[T]` | `Body` as above, with `Status` from 200 to 599 (`0` keeps the default, others answer `500`) |
 
+A handler that returns text or bytes of another type says which one: for the whole
+route with `ResponseContentType`, which the [API reference](#api-reference) shows
+too, or for one answer by setting the header, which comes first:
+
+```go
+goichi.Get(app, "/photos/:id", func(c goichi.Context, in PhotoID) ([]byte, error) {
+	return photos.Read(c.Context(), in.ID)
+}).ResponseContentType("image/jpeg")
+```
+
 An error is answered as if a plain handler had returned it. For a status and
 message of your own, return a `*goichi.HTTPError`:
 
@@ -1632,6 +1642,23 @@ app.POST("/orders", createOrder).
 	ResponseAt(409, OutOfStock{}).
 	ResponseAt(503, nil)
 ```
+
+Name several types when the body is one of them: `ResponseAt(200, Session{}, RegisterFirst{})`.
+On a typed handler that returns a `Reply`, a success status named here takes the
+place of the default one, so a `POST` that answers `200` does not show `201` too.
+
+An app that checks its callers with middleware of its own tells the document so
+with `Security`, and marks the routes anyone may call with `NoAuthDoc`. Both are
+for the reader only: they check nothing.
+
+```go
+app := goichi.New(goichi.Config{
+	Docs: goichi.DocsConfig{Enable: true, Auto: true, Security: openapi.SecurityBearer},
+})
+goichi.Post(app, "/login", login).NoAuthDoc()
+```
+
+With goichi's own `Config.JWT` the document follows `NoAuth` by itself.
 
 Without `Middleware` anyone who reaches the server can read the page and the
 document. The page loads a fixed version of [Scalar](https://scalar.com) from a

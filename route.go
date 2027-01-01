@@ -2,8 +2,11 @@ package goichi
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/valyala/fasthttp"
+
+	"github.com/goichi-dev/goichi/internal/autodoc"
 )
 
 type Route struct {
@@ -109,17 +112,45 @@ func (r *Route) ResponseModel(model any) *Route {
 }
 
 // ResponseAt documents another answer of the route: a status and the type of its
-// JSON body, or nil for an answer without one. For status 200 it takes the place of
-// ResponseModel, and on a typed handler that of what its Out says about that status.
+// JSON body, or nil for an answer without one. Name several types when the body is
+// one of them. For status 200 it takes the place of ResponseModel, and on a typed
+// handler that of what its Out says about that status. On a typed handler that
+// returns a Reply, a status from 200 to 299 also takes the place of the method's
+// default, such as 201 of a POST: name that one too when h leaves Status at 0.
 // It panics when status is not between 100 and 599.
-func (r *Route) ResponseAt(status int, model any) *Route {
+func (r *Route) ResponseAt(status int, models ...any) *Route {
 	if status < fasthttp.StatusContinue || status > 599 {
 		panic(fmt.Sprintf("goichi: ResponseAt(%d) of %s %s: no such status", status, r.info.Method, r.info.Path))
 	}
 	if r.info.Responses == nil {
 		r.info.Responses = map[int]any{}
 	}
-	r.info.Responses[status] = model
+	switch len(models) {
+	case 0:
+		r.info.Responses[status] = nil
+	case 1:
+		r.info.Responses[status] = models[0]
+	default:
+		if slices.Contains(models, nil) {
+			panic(fmt.Sprintf("goichi: ResponseAt(%d) of %s %s: nil among several types", status, r.info.Method, r.info.Path))
+		}
+		r.info.Responses[status] = autodoc.AnyOf(slices.Clone(models))
+	}
+	return r
+}
+
+// ResponseContentType is the Content-Type of what a typed handler returns as []byte
+// or string, such as image/png, in the answer and in the document. Without it that is
+// application/octet-stream or text/plain. A Content-Type the handler itself has set
+// comes first. It panics on any other route, and when ct is empty.
+func (r *Route) ResponseContentType(ct string) *Route {
+	if r.info.bodyType == nil {
+		panic(fmt.Sprintf("goichi: ResponseContentType of %s %s: not a typed handler that returns []byte or string", r.info.Method, r.info.Path))
+	}
+	if ct == "" {
+		panic(fmt.Sprintf("goichi: ResponseContentType of %s %s is empty", r.info.Method, r.info.Path))
+	}
+	*r.info.bodyType = ct
 	return r
 }
 
@@ -133,6 +164,22 @@ func (r *Route) RequestModel(model any) *Route {
 func (r *Route) NoAuth() *Route {
 	r.info.optsOut = true
 	return r.noAuth()
+}
+
+// NoAuthDoc shows the route without a lock in the documents of an app that checks
+// its callers with middleware of its own, which DocsConfig.Security tells the
+// documents about. It changes nothing for a request. An app with unified JWT auth
+// that marks a route so refuses to start: NoAuth is the one to use there.
+func (r *Route) NoAuthDoc() *Route {
+	r.info.noAuthDoc = true
+	return r
+}
+
+func (rs Routes) NoAuthDoc() Routes {
+	for _, r := range rs {
+		r.NoAuthDoc()
+	}
+	return rs
 }
 
 func (r *Route) noAuth() *Route {

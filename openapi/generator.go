@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/goichi-dev/goichi/internal/autodoc"
 	"github.com/goichi-dev/goichi/internal/json"
 )
 
@@ -331,6 +332,14 @@ func toOpenAPIPath(path string) string {
 func reflectModel(model any) (schema string, example string) {
 	if model == nil {
 		return `{"type":"object"}`, `{}`
+	}
+	if models, ok := model.(autodoc.AnyOf); ok {
+		schemas := make([]string, len(models))
+		for i, m := range models {
+			schemas[i], _ = reflectModel(m)
+		}
+		_, example = reflectModel(models[0])
+		return `{"anyOf":[` + strings.Join(schemas, ",") + `]}`, example
 	}
 	t := reflect.TypeOf(model)
 	v := reflect.ValueOf(model)

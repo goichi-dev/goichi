@@ -4,6 +4,7 @@ package autodoc
 
 import (
 	"bytes"
+	"cmp"
 	"encoding"
 	"errors"
 	"fmt"
@@ -60,7 +61,8 @@ type Kind uint8
 type category uint8
 
 // Route is one typed route: In is the struct the request is bound into and Out
-// the type of the answer's body, Reply already taken off.
+// the type of the answer's body, Reply already taken off. Type is the content type
+// of a text or byte answer that has one of its own.
 type Route struct {
 	Method  string
 	Path    string
@@ -73,8 +75,13 @@ type Route struct {
 	Out     reflect.Type
 	Kind    Kind
 	Status  int
+	Reply   bool
+	Type    string
 	More    map[int]any
 }
+
+// AnyOf is an answer in Route.More whose body is one of several types.
+type AnyOf []any
 
 // Options are the parts of a document that do not come from the routes.
 // ErrorBody says that errors are answered with goichi's {"error": "..."} body.
@@ -770,20 +777,23 @@ func (g *gen) responses(r Route, errorBody bool) obj {
 	ok := obj{{"description", http.StatusText(r.Status)}}
 	switch r.Kind {
 	case Text:
-		ok = append(ok, kv{"content", obj{{"text/plain", obj{{"schema", &schema{Type: "string"}}}}}})
+		ok = append(ok, kv{"content", obj{{cmp.Or(r.Type, "text/plain"), obj{{"schema", &schema{Type: "string"}}}}}})
 	case Bytes:
-		ok = append(ok, kv{"content", obj{{"application/octet-stream", obj{}}}})
+		ok = append(ok, kv{"content", obj{{cmp.Or(r.Type, "application/octet-stream"), obj{}}}})
 	case JSON:
 		ok = append(ok, kv{"content", obj{{"application/json", obj{{"schema", g.valueOf(r.Out)}}}}})
 	}
 	res := obj{{status, ok}}
+	if r.Reply && ownSuccess(r.More) {
+		res = nil
+	}
 	if r.Bind {
 		res = append(res, bindErrors(errorBody)...)
 	}
 	for _, code := range slices.Sorted(maps.Keys(r.More)) {
 		e := obj{{"description", http.StatusText(code)}}
 		if model := r.More[code]; model != nil {
-			e = append(e, kv{"content", obj{{"application/json", obj{{"schema", g.valueOf(reflect.TypeOf(model))}}}}})
+			e = append(e, kv{"content", obj{{"application/json", obj{{"schema", g.answerOf(model)}}}}})
 		}
 		key := strconv.Itoa(code)
 		if i := slices.IndexFunc(res, func(have kv) bool { return have.k == key }); i >= 0 {
@@ -793,6 +803,28 @@ func (g *gen) responses(r Route, errorBody bool) obj {
 		res = append(res, kv{key, e})
 	}
 	return res
+}
+
+// ownSuccess says whether the app has named the success answers of a Reply itself.
+func ownSuccess(more map[int]any) bool {
+	for code := range more {
+		if code >= 200 && code <= 299 {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *gen) answerOf(model any) *schema {
+	models, ok := model.(AnyOf)
+	if !ok {
+		return g.valueOf(reflect.TypeOf(model))
+	}
+	s := &schema{}
+	for _, m := range models {
+		s.AnyOf = append(s.AnyOf, g.valueOf(reflect.TypeOf(m)))
+	}
+	return s
 }
 
 func bindErrors(errorBody bool) obj {
