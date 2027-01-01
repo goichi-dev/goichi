@@ -172,7 +172,8 @@ check `422` before the handler runs. A route that reads nothing takes
 
 A handler that returns text or bytes of another type says which one: for the whole
 route with `ResponseContentType`, which the [API reference](#api-reference) shows
-too, or for one answer by setting the header, which comes first:
+too. A handler that returns `[]byte` may also set the header for one answer, which
+comes first; text stays `text/plain` unless its route says otherwise:
 
 ```go
 goichi.Get(app, "/photos/:id", func(c goichi.Context, in PhotoID) ([]byte, error) {
