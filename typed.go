@@ -70,7 +70,7 @@ type replier interface {
 func (Reply[T]) handler(call any, status int, kind outKind, bodyType *string) Handler {
 	f := call.(func(Context) (Reply[T], error))
 	return func(c Context) error {
-		dropType(c, bodyType)
+		dropType(c, kind)
 		r, err := f(c)
 		if err != nil {
 			return err
@@ -101,8 +101,9 @@ func (t typedRoute) record(r *Route) *Route {
 // fields such as struct{}. Out is the answer: a string is sent as text/plain, a
 // []byte as application/octet-stream, a struct without fields as 204 with no
 // body, a Reply with its own status, and anything else as JSON with status 200. A
-// string or []byte goes out as another type when h sets the Content-Type itself or
-// the route has a ResponseContentType.
+// string goes out as another type only when the route has a ResponseContentType, so
+// that text never turns into HTML by accident. A []byte also takes the Content-Type
+// that h sets itself.
 // A query, param, header or form field of In whose type Bind cannot fill, such
 // as time.Time, panics here instead of staying empty on every request.
 // An error from Bind or h is answered as if a plain handler had returned it:
@@ -186,7 +187,7 @@ func newTypedRoute[In, Out any](method, path string, h func(Context, In) (Out, e
 		return t
 	}
 	t.handler = func(c Context) error {
-		dropType(c, bodyType)
+		dropType(c, kind)
 		in, err := read(c)
 		if err != nil {
 			return err
@@ -336,8 +337,8 @@ func writeOut[T any](c Context, status int, kind outKind, bodyType *string, v T)
 	switch kind {
 	case outText:
 		c.RequestCtx.SetStatusCode(status)
-		if ct := chosenType(c, *bodyType); ct != "" {
-			return c.Bytes(ct, []byte(any(v).(string)))
+		if *bodyType != "" {
+			return c.Bytes(*bodyType, []byte(any(v).(string)))
 		}
 		return c.Text(any(v).(string))
 	case outBytes:
@@ -351,9 +352,9 @@ func writeOut[T any](c Context, status int, kind outKind, bodyType *string, v T)
 }
 
 // dropType takes away a Content-Type that middleware has set ahead of a handler that
-// returns text or bytes, so that chosenType finds only one of the handler's own.
-func dropType(c Context, bodyType *string) {
-	if bodyType != nil {
+// returns bytes, so that chosenType finds only one of the handler's own.
+func dropType(c Context, kind outKind) {
+	if kind == outBytes {
 		c.RequestCtx.Response.Header.SetContentType("")
 	}
 }

@@ -21,8 +21,9 @@ with its own versions (`otel/vX.Y.Z`) and changelog: [otel/CHANGELOG.md](otel/CH
 
 ### Changed
 
-- A typed handler that returns `[]byte` or `string` keeps the `Content-Type` it has set itself. It was replaced by
-  `application/octet-stream` or `text/plain` without a word. One that middleware set ahead of the handler is still replaced.
+- A typed handler that returns `[]byte` keeps the `Content-Type` it has set itself. It was replaced by `application/octet-stream`
+  without a word. One that middleware set ahead of the handler is still replaced, and a `string` stays `text/plain` unless its route
+  has a `ResponseContentType`, so that text never turns into HTML by accident.
 - The docs with `Auto` leave out the default status of a typed handler that returns a `Reply` once `ResponseAt` names a status from
   200 to 299. A `POST` that answers `200` showed `201` too. Name the default with `ResponseAt` as well if the handler also uses it.
 

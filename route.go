@@ -141,8 +141,9 @@ func (r *Route) ResponseAt(status int, models ...any) *Route {
 
 // ResponseContentType is the Content-Type of what a typed handler returns as []byte
 // or string, such as image/png, in the answer and in the document. Without it that is
-// application/octet-stream or text/plain. A Content-Type the handler itself has set
-// comes first. It panics on any other route, and when ct is empty.
+// application/octet-stream or text/plain. For []byte a Content-Type the handler itself
+// has set comes first; a string always has the type of its route. It panics on any
+// other route, and when ct is empty.
 func (r *Route) ResponseContentType(ct string) *Route {
 	if r.info.bodyType == nil {
 		panic(fmt.Sprintf("goichi: ResponseContentType of %s %s: not a typed handler that returns []byte or string", r.info.Method, r.info.Path))
